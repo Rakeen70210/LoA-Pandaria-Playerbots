@@ -276,6 +276,14 @@ bool OpenLootAction::DoLoot(LootObject& lootObject)
     if (go && go->HasFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_NOT_SELECTABLE))
         return false;
 
+    if (Player::GetDiscoveryClaimId(go))
+    {
+        if (!bot->CanLootDiscovery(go))
+            return false;
+        go->Use(bot);
+        return bot->GetLootGUID() == go->GetGUID();
+    }
+
     if (lootObject.skillId == SKILL_MINING)
         return BotHasSkill(bot, SKILL_MINING) ? botAI->CastSpell(LOOT_SPELL_MINING, bot) : false;
 
@@ -415,7 +423,7 @@ bool StoreLootAction::Execute(Event /*event*/)
             GameObject* go = botAI->GetGameObject(srcGuid);
             if (!go)
                 continue;
-            loot = &go->loot;
+            loot = bot->GetGameObjectLoot(go);
             src = go;
         }
         else if (srcGuid.IsItem())

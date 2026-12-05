@@ -1,0 +1,42 @@
+{
+  "revision": "eversong-pilot-r1",
+  "places": [
+    {
+      "id": "eversong-woods",
+      "name": "Eversong Woods",
+      "records": ["area:3430"],
+      "runtime_candidate": "Eversong Woods|",
+      "sources": ["LoA quest 8475, offer and turn-in: Arthas's invasion and the continuing threat just outside Silvermoon.", "LoA quest 9252, offer, and 9358, offer: pressure on Fairbreeze and the rangers protecting it.", "Warcraft III: Reign of Chaos, Undead Campaign, The Fall of Silvermoon: Arthas uses the well to raise Kel'Thuzad.", "Original patch 2.4 Sunwell Plateau epilogue: Velen reignites the Sunwell; see https://warcraft.wiki.gg/wiki/Sunwell_Plateau_epilogue for a transcript of the scene.", "5.4.8 AreaTable IDs 3430, 3482 and 3487: zone, scar and city; golden canopy is an environmental observation to confirm on the route."],
+      "paragraphs": [
+        "From the road to Silvermoon, the woods look almost untouched. There are gold leaves overhead, pale stone between the trees, and then, suddenly, a strip of black earth. That is the point at which the landscape stops looking like the old kingdom and starts telling you what happened to it.",
+        "When Arthas brought the Scourge into Quel’Thalas, he was after the Sunwell. He used its waters to raise the necromancer Kel’Thuzad. For the elves who survived, losing the well meant losing something their whole way of life had depended on. The Sunwell has since been rekindled, but what was restored on the island was a source of magic, not the country around it.",
+        "You can see that difference on the way south from the city. Fairbreeze is still a village, not a ruin, but the rangers at its edge have work to do. Undead still come in from the scar. The woods have been reclaimed in places; they haven't been made safe. Look where the trees give way, and you'll see just how close those two things can be."
+      ]
+    },
+    {
+      "id": "sunstrider-isle",
+      "name": "Sunstrider Isle",
+      "records": ["area:3431", "area:6455"],
+      "runtime_candidate": "Eversong Woods|Sunstrider Isle",
+      "sources": ["LoA quest 8325, offer: location and old purpose of crystals, former guardian wyrms and post-invasion loss of control.", "LoA quest 8326, offer: influence spreading to the lynxes.", "LoA quest 8327, offer: Erona's work at the Sunspire and hand-off to Lanthan concerning Falthrien Academy.", "5.4.8 AreaTable IDs 3431 and 6455 share a prior key; candidate representation of one place, pending boundary verification."],
+      "paragraphs": [
+        "West of the Sunspire, green crystals hang above the grass. They were put there to power the isle's experiments. The mana wyrms you see around them weren't always pests. They were the guardians.",
+        "After the invasion, the elves could no longer keep the wyrms under control. Then the crystals' influence began to show in the nearby lynxes. That's why Magistrix Erona begins a recruit's education out among the grass and the animals, rather than indoors with the theory.",
+        "The work is still going on. Erona's people are trying to bring the crystals back under control, while her assistant deals with trouble at the old academy. The equipment survived; the care that made it safe didn't. That's what the people at the Sunspire are trying to put right."
+      ]
+    },
+    {
+      "id": "dead-scar-eversong",
+      "name": "The Dead Scar (Eversong Woods)",
+      "records": ["area:3482"],
+      "runtime_candidate": "Eversong Woods|The Dead Scar",
+      "sources": ["LoA quest 8475, offer/turn-in: blighted soil, route of the invasion, present-day patrols and undead coming from Ghostlands.", "LoA quest 8487, offer: formerly functional arcane sanctum, tainted soil and disrupted ley lines; researchers do not yet know if damage is reversible.", "5.4.8 AreaTable ID 3482; Ghostlands and Quel'Danas scars are separate ledger candidates, not an alias for this clip."],
+      "paragraphs": [
+        "Stand at the edge of the Dead Scar and look across. The woods pick up again on the other side, but between them the ground is black. This was the line of Arthas's advance on Silvermoon. It is still a way north for the undead coming out of the Ghostlands.",
+        "The damage goes deeper than the trees. One of the arcane sanctums worked perfectly well before the army came through. Afterwards, the soil was tainted and the magic running beneath it was disrupted. The elves have been taking samples there to find out whether the damage can be undone.",
+        "Until they have an answer, the rangers can only keep watch. Look along the scar rather than across it: what looks like a narrow break in the woods from the road runs a very long way."
+      ]
+    }
+  ],
+  "pronunciation": {"Quel’Thalas": "Kwell Thalass", "Kel’Thuzad": "Kel Thoozad", "Falthrien": "Fal three en"}
+}

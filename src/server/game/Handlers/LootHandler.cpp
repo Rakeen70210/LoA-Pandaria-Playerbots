@@ -95,7 +95,7 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
                 break;
             }
 
-            loot = &go->loot;
+            loot = player->GetGameObjectLoot(go);
             src = go;
         }
         else if (guid.IsItem())
@@ -138,13 +138,13 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPacket& recvData)
             src = creature;
         }
 
-        if (!loot->HasLooter(_player->GetGUID()))
+        if (!loot || !loot->HasLooter(_player->GetGUID()))
             break;
 
         player->StoreLootItem(lootSlot, loot, src, aoeLoot);
 
         // If player is removing the last LootItem, delete the empty container.
-        if (loot->isLooted() && guid.IsItem())
+        if (guid.IsItem() && loot->isLooted())
             player->GetSession()->DoLootRelease(guid);
     }
 
@@ -183,7 +183,7 @@ void WorldSession::HandleLootMoneyOpcode(WorldPacket& /*recvData*/)
 
                 // do not check distance for GO if player is the owner of it (ex. fishing bobber)
                 if (go && ((go->GetOwnerGUID() == player->GetGUID() || go->IsAtInteractDistance(player))))
-                    loot = &go->loot;
+                    loot = player->GetGameObjectLoot(go);
 
                 break;
             }
@@ -434,6 +434,10 @@ void WorldSession::DoLootRelease(ObjectGuid guid)
 
     player->RemoveLootedObject(guid);
 
+    // Closing a personal chest never changes the shared object's loot or respawn state.
+    if (player->ReleaseDiscoveryLoot(guid))
+        return;
+
     if (!player->IsInWorld())
         return;
 
@@ -445,7 +449,9 @@ void WorldSession::DoLootRelease(ObjectGuid guid)
         if (!go || ((go->GetOwnerGUID() != _player->GetGUID() && go->GetGoType() != GAMEOBJECT_TYPE_FISHINGHOLE) && !go->IsAtInteractDistance(_player)))
             return;
 
-        loot = &go->loot;
+        loot = player->GetGameObjectLoot(go);
+        if (!loot)
+            return;
 
         if (go->GetGoType() == GAMEOBJECT_TYPE_DOOR)
         {

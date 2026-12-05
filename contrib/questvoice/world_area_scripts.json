@@ -1,0 +1,257 @@
+{
+  "Dun Morogh": {
+    "": "Snow closes around the road as you climb towards Ironforge. The dwarves have lived in these mountains for generations, and the gnomes are fighting to recover their city beneath them. In between, little villages keep their hearths lit through the long winters.",
+    "Kharanos": "Kharanos is a dwarven village on the road to Ironforge. Its warm inn is a welcome sight after the snowfields, and its defenders keep a close eye on the Frostmane trolls in the hills."
+  },
+  "Ironforge": {
+    "": "Ironforge was cut into the mountain rather than built upon it. Heat still rises from the Great Forge, while the Council of Three Hammers governs in the absence of King Magni. The city brings three dwarven clans together under a roof of solid stone."
+  },
+  "Loch Modan": {
+    "": "The valley takes its name from the loch that once filled it. When the Stonewrought Dam broke during the Cataclysm, much of the water drained into the Wetlands. The dwarves of Thelsamar now look out on mud flats where there used to be open water."
+  },
+  "Wetlands": {
+    "": "Roads across the Wetlands are narrow, muddy and sometimes submerged. Menethil Harbour was flooded after the Cataclysm, but its battered docks still link this corner of Khaz Modan to the wider Alliance."
+  },
+  "Elwynn Forest": {
+    "": "Elwynn is the country just beyond Stormwind's gates. Its farms, mines and abbey supply the capital, though the king's patrols cannot keep every road clear. The Riverpaw gnolls and the kobolds in the mines make for more work than the countryside first suggests.",
+    "Goldshire": "The road from Stormwind branches here. Goldshire's Lion's Pride Inn serves travellers passing between the city and the farms, and its smithy is one of the last places to make repairs before heading deeper into Elwynn.",
+    "Northshire Valley": "Northshire Abbey sits behind the low hills outside Stormwind. New recruits learn the basics here before setting out to defend the rest of Elwynn. The valley's shelter has not spared it from the recent raids."
+  },
+  "Stormwind City": {
+    "": "Stormwind was rebuilt after the First War. Its walls bear much fresher scars now: Deathwing damaged the city, and the old Park was left in ruins. King Varian leads the Alliance from the keep while ships carry supplies and soldiers from the harbour.",
+    "Cathedral Square": "The Cathedral of Light stands at the centre of this square. The priests serve soldiers and townsfolk alike, and the open space below the steps is one of Stormwind's great meeting places.",
+    "Old Town": "Old Town's close lanes make a contrast with the broad approaches to the keep. Stormwind's soldiers drill here, and the city's intelligence service, S I Seven, works out of the quarter as well."
+  },
+  "Westfall": {
+    "": "Westfall was once Stormwind's breadbasket. Its dry fields are now home to displaced families, and the machinery left behind on its farms has outlasted many of their owners. The old Defias cause has found recruits among people the capital has failed."
+  },
+  "Redridge Mountains": {
+    "": "Lakeshire sits on the northern shore of Lake Everstill. The town holds Stormwind's eastern road, but Blackrock orcs occupy positions in the hills, and the people of Redridge have learned not to count on reinforcements arriving in time."
+  },
+  "Duskwood": {
+    "": "Duskwood lies close to Stormwind, but its roads belong to a darker world. Darkshire's Night Watch once guarded the living against the dead with little help from the capital. In these woods, a lantern on the road is no guarantee of safety."
+  },
+  "Deadwind Pass": {
+    "": "The road through Deadwind Pass runs by the tower of Karazhan. Medivh lived there before his death in the First War, and the magic left behind has not gone quiet. The wind that crosses the pass carries little sign of a living settlement."
+  },
+  "Swamp of Sorrows": {
+    "": "The roads here sink into a low, wet forest. The Horde holds Stonard, while the Temple of Atal'Hakkar has sunk below the water. The Atal'ai built it for Hakkar, and its history is older than the banners now flying over the swamp."
+  },
+  "Blasted Lands": {
+    "": "The ground around the Dark Portal has never recovered from what passed through it. In this era the portal is still a road to Outland, where the ruined world of Draenor lies on the other side. Nethergarde and Dreadmaul Keep watch the approaches from opposite sides."
+  },
+  "Badlands": {
+    "": "Wind and sand have cut the Badlands into red canyons. Uldaman lies beneath the northern edge, where titan relics preserve secrets about the dwarves. Black dragons have their own interests in these wastes, quite apart from the excavators."
+  },
+  "Searing Gorge": {
+    "": "Searing Gorge is a landscape of ash and exposed fire. The Dark Iron operations in the Cauldron once served Ragnaros, and the Thorium Brotherhood has established a foothold at Thorium Point. Blackrock Mountain rises at the southern end of the gorge."
+  },
+  "Burning Steppes": {
+    "": "The Burning Steppes lie on the other side of Blackrock Mountain from Searing Gorge. The lava fields remember the summoning of Ragnaros, while the ruined fortresses speak to the wars that followed. Blackrock orcs still hold ground here."
+  },
+  "Arathi Highlands": {
+    "": "These hills were the seat of Arathor, one of the earliest human kingdoms. Its great city is now the ruin of Stromgarde. Remnants of the old kingdom, ogres and the Syndicate all have claims here, and none has reunited the highlands."
+  },
+  "The Hinterlands": {
+    "": "The Wildhammer dwarves make their home at Aerie Peak, where they raise and ride gryphons. Farther east the Revantusk trolls hold a place on the coast, and the Witherbark and Vilebranch hold country inland. The paths between those territories are rarely quiet."
+  },
+  "Hillsbrad Foothills": {
+    "": "Southshore once anchored the Alliance in Hillsbrad. Its poisoned ruins now mark how far the Forsaken have pushed their frontier. Farther uphill the approaches to Alterac pass farms, old battlefields and the remains of settlements that never recovered from the wars."
+  },
+  "Tirisfal Glades": {
+    "": "The forests of Tirisfal surround the ruins of Lordaeron. The Forsaken gather their newly risen at Deathknell and rule from below the ruined capital. Above ground, the Scarlet Crusade refuses to accept that the old kingdom is gone."
+  },
+  "Undercity": {
+    "": "The Forsaken turned the chambers beneath Lordaeron's ruined capital into their own city. Sylvanas rules from below, and the old halls overhead remain a reminder that this was once the seat of a living kingdom."
+  },
+  "Silverpine Forest": {
+    "": "Silverpine runs south from Tirisfal towards the old wall of Gilneas. The Forsaken press along its roads as refugees and worgen fight over the land they have lost. Across the lake, the keeps and villages of Lordaeron have long since fallen into ruin."
+  },
+  "Western Plaguelands": {
+    "": "Much of the Western Plaguelands is beginning to green again. The Argent Crusade and other survivors work to reclaim farms that once fed Lordaeron, while the Forsaken lay claim to Andorhal. Recovery here is neither quick nor peaceful."
+  },
+  "Eastern Plaguelands": {
+    "": "The roads to Stratholme still run through land scarred by the Scourge. At Light's Hope Chapel, the Argent Crusade helps travellers and pushes back against what remains of the undead armies. The fall of the Lich King has not made the country safe overnight."
+  },
+  "Twilight Highlands": {
+    "": "The Twilight Highlands are home to the Wildhammer clans and to Dragonmaw orcs who have joined the Horde. The Twilight's Hammer built a fortress here during the Cataclysm, close to the ancient red dragon roost at Grim Batol. Old enemies live remarkably close to one another."
+  },
+  "Durotar": {
+    "": "Thrall named this dry country for his father, Durotan. Its red ravines hold orc settlements, while the Darkspear have reclaimed their home on the Echo Isles. To the north, the road climbs towards the gates of Orgrimmar.",
+    "Razor Hill": "Razor Hill guards a meeting of roads between the Valley of Trials, the coast and Orgrimmar. Its watchtower gives the Horde a view over the low country, where the rivers and gullies offer few other high points."
+  },
+  "Orgrimmar": {
+    "": "Orgrimmar was founded as a home for the Horde after the Third War. Garrosh has given it heavier gates and a harder edge. In the later days of the Pandaria campaign, the differences between the warchief and the peoples he commands have reached the city itself.",
+    "Valley of Strength": "The main gates lead to the Valley of Strength. Travellers arriving from Durotar pass its shops and meeting places before continuing to the other valleys. The rebuilt gates make the change from the old city especially plain."
+  },
+  "Mulgore": {
+    "": "Wide grasslands and steep bluffs shelter the tauren of Mulgore. Bloodhoof Village lies near Stonebull Lake, while lifts carry travellers up to Thunder Bluff. Here the herds and hunting grounds matter as much to the tauren as the roads connecting their settlements."
+  },
+  "Thunder Bluff": {
+    "": "Thunder Bluff stands on mesas joined by rope bridges. Its heights gave the tauren a lasting refuge after years of wandering, and each rise has its own duties and traditions. The city remains the seat of the Bloodhoof leadership."
+  },
+  "Teldrassil": {
+    "": "Teldrassil is a young World Tree, raised after the Third War off the coast of Kalimdor. The night elves built their new capital among its branches, but the tree's great size has never guaranteed that all its groves are safe."
+  },
+  "Darnassus": {
+    "": "Darnassus is the night elves' capital in this era. Its temples and quiet groves stand among the branches of Teldrassil, far above the sea. Pilgrims come to the Temple of the Moon to honour Elune."
+  },
+  "Darkshore": {
+    "": "The Cataclysm broke the coast of Darkshore and drowned much of Auberdine. The night elves now gather at Lor'danel, looking south over the wreckage of their old port. Forest creatures and hostile forces alike have been driven onto the roads by the upheaval."
+  },
+  "Azshara": {
+    "": "The old night elven ruins still stand along this coast, but much of the bay has been reshaped by the Bilgewater goblins. Their roads and machines now connect the cliffs with Orgrimmar. The older inhabitants of Azshara have not all withdrawn."
+  },
+  "Ashenvale": {
+    "": "Ashenvale has sheltered the night elves for thousands of years. Horde lumber camps have pushed deep into the forest, bringing heavy fighting along the roads. Astranaar and the Warsong settlements stand on opposite sides of a dispute over the trees themselves."
+  },
+  "Felwood": {
+    "": "The Burning Legion's passage left Felwood poisoned long after the demons were driven back. The Emerald Circle works to heal the trees, but corruption still reaches streams, animals and ancient night elven sites. Not everything that grows here has recovered."
+  },
+  "Moonglade": {
+    "": "Moonglade is a refuge of the Cenarion Circle. Druids of the Horde and Alliance meet around Lake Elune'ara, where the customs of the Circle take precedence over the war outside. Nighthaven is the quiet centre of that shared sanctuary."
+  },
+  "Winterspring": {
+    "": "Snow stays on the ground in Winterspring, even when the lower valleys are warm. Everlook's goblins offer shelter to travellers, while furbolgs hold the approaches and blue dragons keep to the mountains farther south."
+  },
+  "Mount Hyjal": {
+    "": "At the summit of Hyjal stands Nordrassil, the World Tree that helped stop the Legion during the Third War. The mountain came under attack again when Ragnaros's forces rose during the Cataclysm. Druids and their allies still keep watch over its recovering slopes."
+  },
+  "Northern Barrens": {
+    "": "The Barrens were split by a vast chasm during the Cataclysm. The Crossroads is still a meeting place for travellers across the northern savannah, and the goblins of Ratchet keep a port open on the coast. Between the settlements, water is more precious than the long roads suggest."
+  },
+  "Southern Barrens": {
+    "": "South of the chasm, the Barrens have become a battlefield. The Alliance road from Theramore once supported soldiers across these plains, and the Horde still holds a line of camps. Between them, strange new growth spreads through the old dry country."
+  },
+  "Stonetalon Mountains": {
+    "": "The passes of Stonetalon link the Barrens with the forests and valleys to the west. Lumber camps and military roads have made those narrow approaches valuable. The violence of the recent fighting can still be seen from the ridges."
+  },
+  "Desolace": {
+    "": "For generations the centaur clans fought over this stony country. The Cataclysm opened new sources of water in places, and the Cenarion Circle is nurturing a green refuge in the centre. Beyond it, the old wastes and the ruins of Maraudon remain."
+  },
+  "Feralas": {
+    "": "Feralas is a deep forest of old roads, towering trees and Highborne ruins. The ruined city of Eldre'Thalas, known to travellers as Dire Maul, still lies under the canopy. Night elf outposts and Horde settlements hold separate clearings in the woods."
+  },
+  "Dustwallow Marsh": {
+    "": "The marsh winds around ruined towers, shifting channels and drowned roads. Theramore once defended the coast, but Garrosh's attack destroyed the city before the great campaign in Pandaria. Farther inland, the black dragon Onyxia made her lair among the wetlands."
+  },
+  "Thousand Needles": {
+    "": "Before the Cataclysm these stone needles rose from a dry canyon. The sea forced its way in and turned the canyon into an inland waterway. Travellers who once walked across the Shimmering Flats now follow routes between the tops of the pillars."
+  },
+  "Tanaris": {
+    "": "The desert around Gadgetzan is dry enough to make every well valuable. The city survives by trading with travellers of either faction, while to the east the bronze dragons guard the Caverns of Time. The dunes hide some roads and preserve others for centuries."
+  },
+  "Un'Goro Crater": {
+    "": "The cliffs of Un'Goro close around a hot, crowded jungle where great beasts roam. Much of the landscape owes its existence to titan experimentation. The volcano at the centre is an easy landmark, even when the trees hide the crater walls."
+  },
+  "Silithus": {
+    "": "The sands of Silithus cover hives of silithid and the roads to Ahn'Qiraj. The gates were opened during the war against the Qiraji, but the Cenarion Circle still keeps watch over the desert. There is little here to soften the memory of that war."
+  },
+  "Uldum": {
+    "": "Uldum was hidden behind titan defences until the Cataclysm opened a way in. A river sustains the tol'vir cities between the dunes, and the great stone works beyond them were built for purposes far older than any of the current kingdoms."
+  },
+  "Eversong Woods": {
+    "": "The blood elves are rebuilding in Eversong after the Scourge cut a road towards their capital. Sunlit woods have returned around many settlements, but the Dead Scar still leads straight through the countryside and splits the city itself."
+  },
+  "Silvermoon City": {
+    "": "Silvermoon is the capital of the blood elves. The restored half of the city is busy again, while the ruins across the Dead Scar bear witness to the Scourge invasion. The people here look north to the restored Sunwell as well as west to their allies in the Horde."
+  },
+  "Ghostlands": {
+    "": "South of Eversong lie the lands most deeply marked by the fall of Quel'Thalas. Tranquillien holds a small, living foothold between abandoned estates. Farther south stands the fortress of Deatholme, a reminder of the Scourge's rule here."
+  },
+  "Isle of Quel'Danas": {
+    "": "The Sunwell lies on this island. The shattered armies that gathered here during the Outland campaign stopped Kil'jaeden from entering Azeroth, and the restored well once again sustains the blood elves. The cost of keeping it can still be read in the island's ruins."
+  },
+  "Azuremyst Isle": {
+    "": "This is where the Exodar came down after the draenei escaped Outland. The crash scattered crystals across the island, changing plants and animals nearby. The draenei now defend a new home here rather than search for another world to flee to."
+  },
+  "Bloodmyst Isle": {
+    "": "The red crystals scattered across Bloodmyst are debris from the Exodar's crash. They have changed the water and the life around it. The draenei stationed at Blood Watch are trying to repair that damage while dealing with enemies who followed them from Outland."
+  },
+  "The Exodar": {
+    "": "The Exodar carried the draenei away from Outland, but the vessel was damaged and crashed on Azuremyst. Its interior has become a city. Velen's people have made a place for study and worship amid the broken machinery of their flight."
+  },
+  "Hellfire Peninsula": {
+    "": "The Dark Portal opens onto a peninsula stripped bare by war and fel magic. Alliance and Horde forts watch the roads around Hellfire Citadel, where rival powers once fought to command the fel orcs. The broken surface of Outland is never far from view."
+  },
+  "Zangarmarsh": {
+    "": "The great lamps of Zangarmarsh are living mushrooms. Their wetlands should be overflowing with water, but the naga built pumps to draw it towards Coilfang Reservoir. Druids at Cenarion Refuge are watching what happens to the marsh as that water disappears."
+  },
+  "Terokkar Forest": {
+    "": "Terokkar surrounds the refuge of Shattrath. Arakkoa keep their own settlements among the trees, while the hills to the south open to the Bone Wastes around Auchindoun. That circle of pale ground marks how much was lost when the old draenei burial complex was destroyed."
+  },
+  "Shattrath City": {
+    "": "Shattrath survived the wars of Draenor and became a refuge under the naaru. The Aldor and the Scryers share the city uneasily. In the Lower City, refugees from distant settlements make up much of its life."
+  },
+  "Nagrand": {
+    "": "This is the Nagrand of Outland, a stretch of old Draenor that still has sweeping grasslands and herds. The Mag'har preserved their ways here, and the Broken of Telaar hold a settlement of their own. Skies broken by floating islands reveal how much the world around them has changed."
+  },
+  "Blade's Edge Mountains": {
+    "": "Stone spikes crowd the paths through Blade's Edge. Ogre clans make their homes among the ridges, and the gronn that tower over them claim some of the same ground. Only a few crossings offer a way through without a long climb."
+  },
+  "Netherstorm": {
+    "": "Netherstorm is a collection of islands where the edge of Outland is coming apart. Blood elves diverted streams of magical energy into mana forges, and the machinery of Tempest Keep still hangs above the far islands. Even the farms here need protection from the air outside."
+  },
+  "Shadowmoon Valley": {
+    "": "This is the Shadowmoon Valley of Outland. Fel fire runs beneath ground changed by Gul'dan, and the Black Temple has outlasted Illidan's rule. At the edge of the valley, villages and camps endure in soil that remembers a much older Draenor."
+  },
+  "Borean Tundra": {
+    "": "The western landing grounds of Northrend open onto tundra, lakes and exposed coast. The Alliance and Horde built separate forts here during the war against the Lich King, while the tuskarr maintained their own settlements. Coldarra lies offshore, where the blue dragonflight once guarded the Nexus."
+  },
+  "Howling Fjord": {
+    "": "The approach to Howling Fjord follows deep water between steep cliffs. The vrykul hold ancient halls above those shores, while human and Forsaken settlements date from the campaign in Northrend. An incoming ship can feel very small beneath the stone walls."
+  },
+  "Dragonblight": {
+    "": "Dragons have come to this frozen plain to die for ages. Wyrmrest Temple rises above the snowfields, surrounded by shrines to the dragonflights. The fighting at the Wrathgate left a much newer scar along the northern approach."
+  },
+  "Grizzly Hills": {
+    "": "The Grizzly Hills are a timber country of rivers, conifers and steep slopes. Furbolgs live around the ruined tree of Vordrassil, and both factions have tried to control the lumber. The old troll fortress of Drak'Tharon watches the road north."
+  },
+  "Zul'Drak": {
+    "": "The stone terraces of Zul'Drak were built by the Drakkari. Under pressure from the Scourge they turned against some of their own loa, and the shrines still bear the cost of those choices. Gundrak stands at the highest end of the old kingdom."
+  },
+  "Sholazar Basin": {
+    "": "Sholazar is warm and green in spite of the ice around it. Titan pillars helped shield its wildlife, and the basin holds creatures found nowhere else in Northrend. The wolvar and the Oracles have very different ideas about who belongs in that sanctuary."
+  },
+  "Crystalsong Forest": {
+    "": "Crystal has overtaken much of this forest, preserving branches in an uncanny stillness. Dalaran floats above the western part of the woods, close to the routes the Kirin Tor used during the Northrend campaign."
+  },
+  "Dalaran": {
+    "": "The Kirin Tor raised their city into the air and moved it to Northrend during the war against the Lich King. This is the Dalaran above Crystalsong Forest, not a later posting. Its towers overlook a country still recovering from the Scourge."
+  },
+  "The Storm Peaks": {
+    "": "The peaks hide some of Northrend's greatest titan works. Ulduar lies in the north, while the sons of Hodir hold their frozen settlements among the mountains. The roads are few, and many of the oldest things here are easier to find from the air."
+  },
+  "Icecrown": {
+    "": "Icecrown is the seat of the Scourge, built around the Frozen Throne. Even after Arthas fell, the citadel and its vast siegeworks remained. The Argent Crusade still has reason to keep watch over a land where victory did not put every dead soldier to rest."
+  },
+  "Wintergrasp": {
+    "": "Wintergrasp's fortress guards a basin of frozen rivers and titan ruins. Both factions fought to hold its workshops and siege engines during the Northrend campaign. The walls are designed for artillery as much as for foot soldiers."
+  },
+  "Vashj'ir": {
+    "": "Vashj'ir is a drowned Highborne city, far below the sea west of the Eastern Kingdoms. Recent fighting drew the fleets into its waters, where they found the naga manoeuvring around an older kingdom. The seafloor here is not a single valley but a long descent through forests of kelp, ruined streets and deep trenches.",
+    "Shimmering Expanse": "The ruins here once belonged to the Highborne who dwelt in Vashj'ir. Among the columns and terraces, the naga have found both a stronghold and a link to their ancestors. The city is ruined, but not deserted.",
+    "Abyssal Depths": "Light fades in the trenches beneath Vashj'ir. The naga have pushed into the depths near the Abyssal Maw, where their campaign reaches beyond the drowned city and into the domain of the elementals."
+  },
+  "The Lost Isles": {
+    "": "The survivors of Kezan's eruption washed up here after escaping in a hurried evacuation. They had barely found shelter before being drawn into fighting between the Horde and Alliance. The wrecks along the coast mark a journey the Bilgewater goblins had not planned to make."
+  },
+  "Ruins of Gilneas": {
+    "": "Gilneas kept itself behind a wall for years. The worgen curse, the Cataclysm and the Forsaken invasion all reached it in spite of that barrier. Many Gilneans have taken refuge with the night elves, while the countryside they left behind still bears the marks of their flight."
+  },
+  "@instance:Deadmines": {
+    "": "The mine tunnels below Moonbrook once supplied Westfall's industry. The Defias turned their deepest chambers into a hidden harbour and built a warship there. When Edwin VanCleef fell, his cause was taken up again by his daughter Vanessa."
+  },
+  "@instance:Karazhan": {
+    "": "Karazhan was the home of Medivh, the last Guardian of Tirisfal. His tower has stood empty of its master since the First War, but not empty of his magic. Its guests, servants and guardians remain bound to the rooms in which they once lived."
+  },
+  "@instance:Temple of the Jade Serpent": {
+    "": "The keepers of this temple honour Yu-lon, the Jade Serpent. The arrival of outsiders and the growing war have given the Sha of Doubt a foothold. A sanctuary that once taught visitors how to recognise doubt now has to defend itself against it."
+  },
+  "@instance:Stormstout Brewery": {
+    "": "The Stormstout family brewed here with grain from the surrounding valley. During the troubles in Pandaria, hozen got into the brewery and the beer elementals ran out of control. Chen Stormstout returns to find that putting the family business right will take more than a recipe."
+  },
+  "@instance:Siege of Orgrimmar": {
+    "": "The siege begins in the wounded Vale and leads to Garrosh's fortified capital. The rebels and the Alliance have come to end his rule, while beneath Orgrimmar he keeps the heart of the ancient one he brought from Pandaria. This is where the campaign over the southern continent returns to the Horde's own doorstep."
+  }
+}

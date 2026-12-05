@@ -9524,6 +9524,43 @@ static std::map<uint32, uint32> GatheringSkillDetail
     { 209462, 1   }, // Rattan Switch, lock 259 (prevent log; still logged 3x on build 86)
 };
 
+uint32 Player::GetDiscoveryClaimId(GameObject const* go)
+{
+    // Opt in only the reserved discovery templates when migrated to chests with their own loot ID.
+    if (!go || go->GetGoType() != GAMEOBJECT_TYPE_CHEST || go->GetGOInfo()->GetLootId() != go->GetEntry())
+        return 0;
+
+    uint32 entry = go->GetEntry();
+    if (entry >= 600001 && entry <= 600003)     // Duskwood: quests 50001-50003
+        return entry - 550000;
+    if (entry >= 610001 && entry <= 610575)     // world discoveries: quests 51001-51575
+        return entry - 559000;
+    return 0;
+}
+
+bool Player::CanLootDiscovery(GameObject const* go) const
+{
+    uint32 claimId = GetDiscoveryClaimId(go);
+    return claimId && m_RewardedQuests.find(claimId) == m_RewardedQuests.end();
+}
+
+Loot* Player::GetGameObjectLoot(GameObject* go)
+{
+    if (!GetDiscoveryClaimId(go))
+        return &go->loot;
+
+    return m_discoveryLoot && m_discoveryLoot->GetGUID() == go->GetGUID() ? m_discoveryLoot.get() : nullptr;
+}
+
+bool Player::ReleaseDiscoveryLoot(ObjectGuid guid)
+{
+    if (!m_discoveryLoot || m_discoveryLoot->GetGUID() != guid)
+        return false;
+
+    m_discoveryLoot.reset();
+    return true;
+}
+
 void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
 {
     if (!isAoE)
@@ -9559,10 +9596,40 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
             return;
         }
 
-        loot = &go->loot;
-        loot->SetGUID(guid);
+        bool const discoveryChest = GetDiscoveryClaimId(go) != 0;
+        if (discoveryChest)
+        {
+            // A MoP client can open a chest with the Open Lock spell (LOOT_SKINNING)
+            // or a direct gameobject use. Both should display a normal chest loot window.
+            if (isAoE || miningOrHerbalism || (lootType != LOOT_CORPSE && lootType != LOOT_SKINNING)
+                || !IsAlive() || !go->isSpawned() || !InSamePhase(go) || !CanLootDiscovery(go))
+            {
+                SendLootRelease(guid);
+                return;
+            }
+            lootType = LOOT_CORPSE;
 
-        if (go->getLootState() == GO_READY)
+            auto personalLoot = std::make_unique<Loot>();
+            personalLoot->SetGUID(guid);
+            if (!personalLoot->FillLoot(go, go->GetGOInfo()->GetLootId(), LootTemplates_Gameobject, this, true, false)
+                || personalLoot->items.size() != 1 || personalLoot->items.front().count != 1
+                || !personalLoot->quest_items.empty() || personalLoot->isLooted())
+            {
+                SendLootRelease(guid);
+                return;
+            }
+
+            m_discoveryLoot = std::move(personalLoot);
+            loot = m_discoveryLoot.get();
+            permission = OWNER_PERMISSION;
+        }
+        else
+        {
+            loot = &go->loot;
+            loot->SetGUID(guid);
+        }
+
+        if (!discoveryChest && go->getLootState() == GO_READY)
         {
             uint32 lootid = go->GetGOInfo()->GetLootId();
             if (Battleground* bg = GetBattleground())
@@ -9650,7 +9717,7 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
             go->SetLootState(GO_ACTIVATED, this);
         }
 
-        if (go->getLootState() == GO_ACTIVATED)
+        if (!discoveryChest && go->getLootState() == GO_ACTIVATED)
         {
             if (Group* group = GetGroup())
             {
@@ -27890,6 +27957,14 @@ void Player::AutoStoreLoot(uint8 bag, uint8 slot, uint32 loot_id, LootStore cons
 
 void Player::StoreLootItem(uint8 lootSlot, Loot* loot, Object* src, AELootResult* lootResult)
 {
+    GameObject* discovery = src ? src->ToGameObject() : nullptr;
+    uint32 claimId = GetDiscoveryClaimId(discovery);
+    if (claimId && (loot != m_discoveryLoot.get() || !IsAlive() || !discovery->isSpawned() || !InSamePhase(discovery) || !CanLootDiscovery(discovery)))
+    {
+        SendEquipError(EQUIP_ERR_LOOT_GONE, nullptr, nullptr);
+        return;
+    }
+
     QuestItem* qitem    = nullptr;
     QuestItem* ffaitem  = nullptr;
     QuestItem* conditem = nullptr;
@@ -27933,6 +28008,21 @@ void Player::StoreLootItem(uint8 lootSlot, Loot* loot, Object* src, AELootResult
     if (msg == EQUIP_ERR_OK)
     {
         Item* newitem = StoreNewItem(dest, item->itemid, true, item->randomPropertyId, item->GetAllowedLooters());
+        if (!newitem)
+            return;
+
+        if (claimId)
+        {
+            // Keep the old rewarded-quest key as a hidden claim record, so existing claims
+            // remain valid without giving XP, starting a quest, or copying claim data.
+            m_RewardedQuests.insert(claimId);
+            m_RewardedQuestsSave[claimId] = true;
+            auto trans = CharacterDatabase.BeginTransaction();
+            _SaveInventory(trans);
+            _SaveQuestStatus(trans);
+            CharacterDatabase.CommitTransaction(trans);
+            discovery->ForceValuesUpdateAtIndex(OBJECT_FIELD_DYNAMIC_FLAGS);
+        }
 
         if (GetZoneId() == 6757 && newitem->GetTemplate()->Quality == ITEM_QUALITY_EPIC)
             SendDisplayToast(newitem, 0, 0, TOAST_TYPE_ITEM, TOAST_DISPLAY_TYPE_UNK);

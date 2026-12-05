@@ -1,0 +1,45 @@
+{
+  "The Wandering Isle": {
+    "": "The Wandering Isle is the shell of Shen-zin Su, a giant turtle who has carried generations of pandaren beyond their old homeland. Here, young students learn the ways of the Tushui and the Huojin. They share the same home, but disagree on when it is wiser to reflect and when it is wiser to act.",
+    "Shang Xi Training Grounds": "Master Shang Xi trains students in these grounds. He starts them with simple exercises, where a student can learn control without risking a real fight. The lessons lead from wooden targets to a challenge against a fellow pupil.",
+    "The Singing Pools": "The spirits of the Singing Pools are said to have been animals in life. Their powers linger in the water. Step into a pool and you may find its old inhabitant had a very different way of moving than you do.",
+    "Temple of Five Dawns": "The Temple of Five Dawns stands at the heart of life on the Wandering Isle. Students come here to practice, and the island's elemental spirits are honored here. The temple's traditions help hold the community together even as its students choose different paths."
+  },
+  "The Jade Forest": {
+    "": "The Jade Forest is where the fleets of the Alliance and the Horde make landfall in Pandaria. Its hills and bamboo forests are home to pandaren, jinyu, and hozen. High above the coast stands the Temple of the Jade Serpent, whose keepers have long understood a danger the newcomers do not: in Pandaria, doubt and hatred can take physical form.",
+    "Dawn's Blossom": "Dawn's Blossom is a pandaren trading village at a crossroads in the Jade Forest. Travelers can rest here before continuing toward the coast or the temple. The fighting that brought outsiders to Pandaria feels a little farther away among its busy stalls.",
+    "Honeydew Village": "Honeydew Village lies in the northern Jade Forest, not far from the Horde's landing. The arrival of soldiers has made this quiet part of the forest a staging point. The Horde will need local allies if it wants to stay.",
+    "Paw'don Village": "Pawdon Village is near the Alliance landing in the southern Jade Forest. Survivors of the fighting on the coast find a foothold here. Beyond the village, roads climb into a country the Alliance knows very little about.",
+    "Temple of the Jade Serpent": "This temple honors Yu-lon, the Jade Serpent and the August Celestial of wisdom. The people of the forest depend on her guidance, but the Sha of Doubt can reach even a place built for reflection."
+  },
+  "Valley of the Four Winds": {
+    "": "The Valley of the Four Winds supplies much of Pandaria with food. Its fertile fields support Halfhill's farmers, and its grain feeds the kettles of the Stormstout Brewery. The farmers have more than the weather to contend with: raids on their crops can undo a season of work in an afternoon."
+  },
+  "Krasarang Wilds": {
+    "": "South of the valley, the roads sink into the forests and marshes of Krasarang. The Temple of the Red Crane stands here, sacred to Chi-Ji, the Celestial of hope. Along the coast, the Alliance and Horde are carving out strongholds, bringing their war ever closer to the temple."
+  },
+  "The Veiled Stair": {
+    "": "The Veiled Stair is a mountain passage between the farmlands and the high country. The Tavern in the Mists offers shelter along the route. Above it, the Terrace of Endless Spring is a sanctuary whose waters have drawn pilgrims for generations."
+  },
+  "Kun-Lai Summit": {
+    "": "Kun-Lai rises from broad plains into Pandaria's highest peaks. The temple of Xuen, the White Tiger, stands in the mountains. The Shado-Pan train in their isolated monastery, while the return of the mogu threatens the people living below."
+  },
+  "Townlong Steppes": {
+    "": "Beyond the Serpent's Spine, the grasslands of Townlong mark the edge of territory the Shado-Pan can reliably defend. The mantid press from the west, and yaungol driven from their own lands press from the other direction. Farther out on the coast, the temple of Niuzao still stands."
+  },
+  "Dread Wastes": {
+    "": "The Dread Wastes are the heart of the mantid empire. Their great trees yield amber, which the mantid use to preserve their champions. The Klaxxi have begun waking those champions out of season: they suspect the Sha has taken hold of their empress, and the swarm is marching ahead of its usual cycle."
+  },
+  "Vale of Eternal Blossoms": {
+    "": "For generations the August Celestials kept the gates of the Vale shut. The mogu once ruled from this valley, and its springs have nourished Pandaria for centuries. The Golden Lotus still guards it, even as the struggle over the waters threatens the place they were sworn to protect."
+  },
+  "Isle of Thunder": {
+    "": "The Thunder King has returned to his old stronghold. From this island, Lei Shen can gather his mogu and call on his Zandalari allies. The Shado-Pan have joined the assault, but the Alliance and Horde have brought their own forces and their rivalry with them."
+  },
+  "Isle of Giants": {
+    "": "Off the northern coast lies the Isle of Giants, where enormous dinosaurs roam away from the roads and farms of Pandaria. Zandalari dinomancers have come to the island too. For them, the beasts are not just a hazard; some can be trained for war."
+  },
+  "Timeless Isle": {
+    "": "The Timeless Isle has reappeared off the coast of the Jade Forest. The Bronze Dragonflight has come to study it, while the four August Celestials offer trials to visitors. Above the beaches, Ordos and his followers hold the fiery sanctuary near the summit."
+  }
+}

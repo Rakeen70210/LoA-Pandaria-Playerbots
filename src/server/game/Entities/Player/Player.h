@@ -2399,6 +2399,12 @@ public:
     void UpdateManaRegen();
     void UpdateRuneRegen();
 
+    // Discovery chests keep their loot window on the looter, never on the shared spawn.
+    static uint32 GetDiscoveryClaimId(GameObject const* go);
+    bool CanLootDiscovery(GameObject const* go) const;
+    Loot* GetGameObjectLoot(GameObject* go);
+    bool ReleaseDiscoveryLoot(ObjectGuid guid);
+
     ObjectGuid GetLootGUID() const { return m_lootGuid; }
     void SetLootGUID(ObjectGuid guid) { m_lootGuid = guid; }
 
@@ -3452,6 +3458,7 @@ protected:
 
     void outDebugValues() const;
     ObjectGuid m_lootGuid;
+    std::unique_ptr<Loot> m_discoveryLoot;
     std::unordered_map<ObjectGuid, ObjectGuid> m_lootView;
 
     uint32 m_team;

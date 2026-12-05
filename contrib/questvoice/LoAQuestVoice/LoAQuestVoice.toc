@@ -1,0 +1,11 @@
+## Interface: 50400
+## Title: LoA Quest Voice
+## Notes: English quest narration for original WoW 5.4.8
+## Version: 0.5.6
+## OptionalDeps: LoAQuestVoice_Pandaria, LoAQuestVoice_Overrides, LoAQuestVoice_Areas, LoAQuestVoice_Legacy, LoAQuestVoice_World, LoAQuestVoice_Solanian, LoAQuestVoice_NPCDialogue
+## SavedVariables: LoAQuestVoiceSettings
+## SavedVariablesPerCharacter: LoAQuestVoiceSeenAreas, LoAQuestVoiceQuestHistory
+
+Player.lua
+Library.lua
+QuestHistory.lua

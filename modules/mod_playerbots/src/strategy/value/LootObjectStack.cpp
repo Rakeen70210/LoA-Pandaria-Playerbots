@@ -113,6 +113,13 @@ void LootObject::Refresh(Player* bot, ObjectGuid lootGUID)
     GameObject* go = botAI->GetGameObject(lootGUID);
     if (go && go->isSpawned() && go->GetGoState() == GO_STATE_READY)
     {
+        if (Player::GetDiscoveryClaimId(go))
+        {
+            if (bot->CanLootDiscovery(go))
+                guid = lootGUID;
+            return;
+        }
+
         // #156: herb/mining nodes are no longer skipped here. GatherStrategy now queues them through
         // "add gathering loot" exactly as AC does (AC Ai/Base/Strategy/LootNonCombatStrategy.cpp:19-23,
         // AC LootObjectStack.cpp has no such skip), so this stack is their only owner again.

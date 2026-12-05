@@ -1151,6 +1151,10 @@ void GameObject::ForcedDespawn(uint32 msTimeToDespawn /*= 0*/)
 
 bool GameObject::ActivateToQuest(Player* target) const
 {
+    // The client uses these same per-viewer activation flags for chest sparkle.
+    if (Player::GetDiscoveryClaimId(this))
+        return target->CanLootDiscovery(this);
+
     if (target->HasQuestForGO(GetEntry()))
         return true;
 
@@ -1368,6 +1372,14 @@ void GameObject::Use(Unit* user)
             player->SendPreparedGossip(this);
             return;
         }
+        case GAMEOBJECT_TYPE_CHEST:                         //3
+            if (Player::GetDiscoveryClaimId(this))
+            {
+                if (Player* player = user->ToPlayer())
+                    player->SendLoot(GetGUID(), LOOT_CORPSE);
+                return;
+            }
+            break;
         case GAMEOBJECT_TYPE_TRAP:                          //6
         {
             GameObjectTemplate const* goInfo = GetGOInfo();

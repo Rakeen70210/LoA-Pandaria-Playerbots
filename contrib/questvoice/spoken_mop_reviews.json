@@ -1,0 +1,23 @@
+{
+  "version": "2.1.3",
+  "reviews": {
+    "area:14": [1411, "", "needs_rewrite", "The conclusion still has Zalazane holding the Echo Isles. The reclamation predates 5.4.8; see 25445, Zalazane's Fall, and the MoP Darkspear starting area."],
+    "area:369": [1411, "thunder ridge", "needs_rewrite", "Still describes Fizzle Darkclaw's old Burning Blade camp in the gorge. Rework around the Cataclysm-flooded basin; see 25187, Lost in the Floods, for the western basin and verify the ridge on the MoP route."],
+    "area:15": [1445, "", "needs_rewrite", "Ends with Theramore as a functioning garrison. The MoP Theramore's Fall scenario depicts its destruction; keep the founding as history, not the ending."],
+    "area:6463": [1445, "", "needs_rewrite", "Same outdoor Dustwallow candidate as area 15. The functioning Theramore garrison is wrong for the post-destruction setting; confirm the runtime boundary separately."],
+    "area:17": [1413, "", "needs_rewrite", "This is the old undivided Barrens story, not a Northern Barrens story. Explain what the Cataclysm split changed and update the 5.4.8 faction context without assuming a 5.3 event is still active."],
+    "area:4709": [1413, "", "needs_rewrite", "This is the old undivided Barrens story, not Southern Barrens. Explain the divide and the Cataclysm-era fighting and settlements in the south."],
+    "area:148": [1439, "", "needs_rewrite", "It tells of restoring the old port but omits the Cataclysm and the move to Lor'danel. See 28490 and 13509 for the 5.4.8 quest setting."],
+    "area:400": [1441, "", "needs_rewrite", "The description relies on a dry salt flat and centaur patrolling the canyon floor. The Cataclysm flooded it; 25515–25516 cover salvage for boats in the submerged zone."],
+    "area:1537": [1455, "", "needs_rewrite", "Says Magni currently rules Ironforge. Retain the city's founding and siege as history; 26112 explicitly names the Council of Three Hammers."],
+    "area:1638": [1456, "", "needs_rewrite", "Ends with Cairne ruling. Cairne belongs in the founding story; 24550 sends players to Baine as the leader of Thunder Bluff."],
+    "area:215": [1412, "", "needs_rewrite", "Present-day framing leaves Cairne ruling the united tribes and foregrounds the old centaur conflict. See 24550 for the Grimtotem crisis and Baine's leadership; check the MoP border and starting-area state."],
+    "area:85": [1420, "", "needs_rewrite", "Names Tyr's Watch and Bandarion Keep in the present: Forever-specific material, not a 5.4.8 account. Verify the actual monastery and Forsaken settlements before adapting the history."],
+    "area:77": [1426, "anvilmar", "fits_mop_preliminary", "The small Coldridge settlement and hall/forge description is compatible with the original map and Anvilmar references (182 and original trainer text). Verify the 5.4.8 interior; short take, not necessarily deep enough for the new standard."],
+    "area:368": [1411, "echo isles", "needs_rewrite", "The audio says Zalazane still controls the islands. The Darkspear reclaimed them before MoP; 25445 and 5.4.8 starter geography establish the change."],
+    "area:6453": [1411, "echo isles", "needs_rewrite", "The same old Echo Isles story is associated by name; verify how this MoP record relates to 368 before binding. Zalazane's contemporary rule must be removed."],
+    "area:442": [1439, "auberdine", "needs_rewrite", "Historic match only: Auberdine is depicted as a thriving port, not the ruins of 5.4.8. Quest 13518 recounts the last refugees leaving. Keep the old port as history."],
+    "area:484": [1441, "freewind post", "needs_rewrite", "The mesa and lifts are useful setting, but the story leaves the post watching the Grimtotem from a distance. 25835–25836 establish the assault on the post itself in the Cataclysm-era quests retained in MoP."],
+    "area:493": [1450, "", "fits_mop_preliminary", "Broad setting, Remulos and Lunar Festival/Omen frame are consistent with the original geography and quest 8868. Cross-check older history and each present-tense claim before reuse; no live or rights approval implied."]
+  }
+}
