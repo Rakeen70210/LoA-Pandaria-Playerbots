@@ -469,20 +469,29 @@ class npc_pile_corpses : public CreatureScript
                 Reset();
             }
 
+            // (horseman-no-piles) the Headless Horseman's version of the dungeon has none of its inhabitants: the instance
+            // hides the pile, and a hidden pile raises no corpses
+            bool HiddenByInstance() const
+            {
+                return !me->IsVisible() && me->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_PC);
+            }
+
             void Reset() override
             {
                 events.Reset();
                 me->RemoveAllAuras();
                 me->ClearUnitState(UNIT_STATE_ROOT);
                 summons.DespawnAll();
-                DoCast(me, SPELL_PILE_OF_CORPSES);
+                if (!HiddenByInstance())
+                    DoCast(me, SPELL_PILE_OF_CORPSES);
             }
 
             void JustEngagedWith(Unit* /*who*/) override
             {
                 me->SetReactState(REACT_PASSIVE);
                 me->AddUnitState(UNIT_STATE_ROOT);
-                DoCast(me, SPELL_PILE_OF_CORPSES);
+                if (!HiddenByInstance())
+                    DoCast(me, SPELL_PILE_OF_CORPSES);
             }
 
             void JustDied(Unit* /*killer*/) override
@@ -791,11 +800,15 @@ class npc_scarlet_zealot : public CreatureScript
                     GetCreatureListWithEntryInGrid(CorpsedScarlet, me, NPC_SCARLET_ZEALOT, 50.0f);
                     GetCreatureListWithEntryInGrid(CorpsedScarlet, me, NPC_SCARLET_JUDICATOR, 50.0f);
 
+                    // Only a body that still lies there can be resurrected: a creature whose corpse already despawned
+                    // (death state DEAD, waiting for its respawn timer) was picked as well, so every Zealot in combat kept
+                    // bringing back long-dead Crusaders from up to 50 yards away. Take the nearest body.
+                    Creature* nearest = nullptr;
                     for (auto&& itr : CorpsedScarlet)
-                        if (!itr->IsAlive()) // ignore alive targets
-                            return itr->GetGUID(); // just take first corpse on our way
+                        if (itr->getDeathState() == CORPSE && (!nearest || me->GetDistance(itr) < me->GetDistance(nearest)))
+                            nearest = itr;
 
-                    return ObjectGuid::Empty;
+                    return nearest ? nearest->GetGUID() : ObjectGuid::Empty;
                 }
         };
 
@@ -955,10 +968,10 @@ class spell_sc_cleave : public SpellScriptLoader
 
                 if (InstanceScript* Iscript = caster->GetInstanceScript())
                 {
+                    // normal mode: the 125% weapon damage of the spell data stands (was a fixed 900-1200,
+                    // half the health of a level 30 player per hit); heroic keeps its fixed value
                     if (Iscript->instance && Iscript->instance->IsHeroic())
                         SetHitDamage(40000);
-                    else 
-                        SetHitDamage(urand(900, 1200));
                 }
             }
 

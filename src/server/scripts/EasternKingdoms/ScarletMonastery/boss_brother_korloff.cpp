@@ -106,6 +106,13 @@ class boss_brother_korloff : public CreatureScript
                 me->GetMap()->SetWorldState(WORLDSTATE_BURNING_MAN, 0);
             }
 
+            // (korloff-kill-lines) his two kill lines are for a kill of a player; they were said with every ability
+            void KilledUnit(Unit* victim) override
+            {
+                if (victim && victim->GetTypeId() == TYPEID_PLAYER)
+                    Talk(TALK_SLAY);
+            }
+
             void JustDied(Unit* killer) override
             {
                 _JustDied();
@@ -143,7 +150,6 @@ class boss_brother_korloff : public CreatureScript
             {
                 if (pointId == EVENT_CHARGE)
                 {
-                    Talk(TALK_SLAY);
                     me->AddAura(SPELL_FIRESTORM_KICK, me);
                 }
             }
@@ -210,7 +216,6 @@ class boss_brother_korloff : public CreatureScript
                             if (Unit* target = me->GetVictim())
                                 me->PrepareChanneledCast(me->GetAngle(target), SPELL_BLAZING_FISTS);
 
-                            Talk(TALK_SLAY);
                             events.ScheduleEvent(EVENT_BLAZING_FISTS, 20 * IN_MILLISECONDS);
                             events.ScheduleEvent(EVENT_BLAZING_FIRST_CANCEL,6500);
                             break;
@@ -285,8 +290,25 @@ struct npc_trigger_scorched_flame : public ScriptedAI
 
     void JustDied(Unit* /*killer*/) override { }
 
+    // the patch never aggroes and never chases
+    void AttackStart(Unit* /*who*/) override { }
+    void MoveInLineOfSight(Unit* /*who*/) override { }
+
     void IsSummonedBy(Unit* summoner) override
     {
+        // the template is level 90 and the damage of 114464 scales with the level of this
+        // trigger, so normal mode (Korloff level 34) burned level 30-38 parties for the level-90 value (~75k per second,
+        // Wowhead MoP Classic spell 114464). The fire field takes the level of the Korloff that drops it.
+        if (summoner)
+            me->SetLevel(summoner->GetLevel());
+        // On retail the fire trail is a stationary patch that stays where it was dropped. The template carries no trigger flags
+        // (unit_flags 0, hostile faction), so the patch used to pick a victim and chase it: the fire followed the players around,
+        // overlapping patches stacked on one target and fleeing out of the fire was impossible. Keep it a passive, unattackable,
+        // unselectable, rooted trigger; the damage aura and the despawn below are untouched.
+        me->SetReactState(REACT_PASSIVE);
+        me->SetUnitFlag(UnitFlags(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_DISABLE_MOVE));
+        me->GetMotionMaster()->Clear();
+        me->GetMotionMaster()->MoveIdle();
         me->CastSpell(me, SPELL_TRIGGER_SCORCHED_EARTH, false);
         me->DespawnOrUnsummon(30000);
         trig = false;
