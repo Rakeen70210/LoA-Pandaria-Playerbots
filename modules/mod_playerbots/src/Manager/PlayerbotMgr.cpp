@@ -1167,8 +1167,8 @@ std::vector<std::string> PlayerbotHolder::HandlePlayerbotCommand(char const* arg
     // #503 (AC Bot/PlayerbotMgr.cpp:1053-1072): "self" hands the player's own character to the bot AI, or takes it back.
     // Fork mappings:
     //  - AC CanBeGameMaster() -> HasPermission(rbac::RBAC_PERM_COMMAND_GM), the mapping PlayerbotAI.cpp/PlayerbotSecurity.cpp use.
-    //  - AC's ~PlayerbotAI erases the AI-map entry (AC PlayerbotAI.cpp:357-358). This fork's destructor does not, so the
-    //    entry is erased here before the delete; otherwise GET_PLAYERBOT_AI(master) would return a freed AI.
+    //  - AC's ~PlayerbotAI erases the AI-map entry (AC PlayerbotAI.cpp:247-248); this fork's does too now, the explicit
+    //    erase before the delete is kept.
     if (!strcmp(cmd, "self") && master)
     {
         if (PlayerbotAI* selfAI = GET_PLAYERBOT_AI(master))
@@ -1396,7 +1396,7 @@ PlayerbotMgr::PlayerbotMgr(Player* const master) : PlayerbotHolder(), master(mas
 PlayerbotMgr::~PlayerbotMgr()
 {
     if (master)
-        sPlayerbotsMgr->RemovePlayerBotData(master->GetGUID(), false);
+        sPlayerbotsMgr->RemovePlayerbotMgr(master->GetGUID(), this);
 }
 
 void PlayerbotMgr::UpdateAIInternal(uint32 elapsed, bool /*minimal*/)
@@ -1692,6 +1692,22 @@ void PlayerbotsMgr::RemovePlayerBotData(ObjectGuid const& guid, bool is_AI)
     }
 }
 
+// Erases the AI-map entry of `guid` only while it still holds `botAI` (a newer login's AI under the same guid stays).
+void PlayerbotsMgr::RemovePlayerbotAI(ObjectGuid const& guid, PlayerbotAIBase const* botAI)
+{
+    auto itr = _playerbotsAIMap.find(guid);
+    if (itr != _playerbotsAIMap.end() && itr->second == botAI)
+        _playerbotsAIMap.erase(itr);
+}
+
+// The same for the manager map: a newer login's PlayerbotMgr under the same guid stays.
+void PlayerbotsMgr::RemovePlayerbotMgr(ObjectGuid const& guid, PlayerbotAIBase const* playerbotMgr)
+{
+    auto itr = _playerbotsMgrMap.find(guid);
+    if (itr != _playerbotsMgrMap.end() && itr->second == playerbotMgr)
+        _playerbotsMgrMap.erase(itr);
+}
+
 PlayerbotAI* PlayerbotsMgr::GetPlayerbotAI(Player* player)
 {
     if (!(sPlayerbotAIConfig->enabled) || !player)
@@ -1705,7 +1721,14 @@ PlayerbotAI* PlayerbotsMgr::GetPlayerbotAI(Player* player)
     if (itr != _playerbotsAIMap.end())
     {
         if (itr->second->IsBotAI())
-            return reinterpret_cast<PlayerbotAI*>(itr->second);
+        {
+            // The map is keyed by guid, so an entry left from an earlier login of the same character would otherwise be
+            // handed to the new Player (e.g. its login packets, sent before OnBotLogin replaces the entry) and act on the
+            // freed one. Only the AI whose bot is this very Player answers for it.
+            PlayerbotAI* botAI = reinterpret_cast<PlayerbotAI*>(itr->second);
+            if (botAI->GetBot() == player)
+                return botAI;
+        }
     }
 
     return nullptr;
@@ -1721,7 +1744,12 @@ PlayerbotMgr* PlayerbotsMgr::GetPlayerbotMgr(Player* player)
     if (itr != _playerbotsMgrMap.end())
     {
         if (!itr->second->IsBotAI())
-            return reinterpret_cast<PlayerbotMgr*>(itr->second);
+        {
+            // As in GetPlayerbotAI: only the manager whose master is this very Player answers for it.
+            PlayerbotMgr* playerbotMgr = reinterpret_cast<PlayerbotMgr*>(itr->second);
+            if (playerbotMgr->GetMaster() == player)
+                return playerbotMgr;
+        }
     }
 
     return nullptr;

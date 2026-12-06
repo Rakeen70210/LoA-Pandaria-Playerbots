@@ -104,6 +104,7 @@
 #include "PoolMgr.h"
 #include "Vignette.h"
 #include "LootLockoutMap.h"
+#include "SmartScriptMgr.h"
 
 #define ZONE_UPDATE_INTERVAL (1*IN_MILLISECONDS)
 
@@ -2759,7 +2760,11 @@ bool Player::IsInAreaTrigger(const AreaTriggerEntry *areaTrigger) const
     switch (areaTrigger->ShapeType)
     {
         case 0: // Sphere
-            if (!IsInDist(&areaTriggerPos, areaTrigger->Radius))
+            // Measured from the player's edge (distance minus combat reach), as TrinityCore 3.3.5, CPP 4.3.4, AzerothCore and
+            // Legion do: the bare centre distance was 1.5 yd stricter than all of them, and the client reports the entry
+            // from its own position while the server still holds the last movement packet. The Forgotten Pools 870
+            // (trigger 216, radius 9, centre on the pool floor 10 yd under the surface) left a swimmer over the bubbles outside.
+            if (GetDistance(areaTriggerPos.GetPositionX(), areaTriggerPos.GetPositionY(), areaTriggerPos.GetPositionZ()) > areaTrigger->Radius)
                 return false;
             break;
         case 1: // Box
@@ -15784,7 +15789,7 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId /*= 0*/, bool 
     }
 }
 
-void Player::SendPreparedGossip(WorldObject* source)
+void Player::SendPreparedGossip(WorldObject* source, bool singleQuestShortcut /*= true*/)
 {
     if (!source)
         return;
@@ -15794,7 +15799,7 @@ void Player::SendPreparedGossip(WorldObject* source)
         // only use quest menu with one quest, otherwise use gossip menu
         if (PlayerTalkClass->GetGossipMenu().Empty() && PlayerTalkClass->GetQuestMenu().GetMenuItemCount() == 1)
         {
-            SendPreparedQuest(source);
+            SendPreparedQuest(source, singleQuestShortcut);
             return;
         }
     }
@@ -16083,14 +16088,23 @@ static bool IsPlainTurnIn(Quest const* quest)
     return true;
 }
 
-void Player::SendPreparedQuest(WorldObject* source)
+void Player::SendPreparedQuest(WorldObject* source, bool singleQuestShortcut /*= true*/)
 {
     QuestMenu& questMenu = PlayerTalkClass->GetQuestMenu();
     if (questMenu.Empty())
         return;
 
+    // The single-quest shortcut below opens the lone quest's page at once: it accepts an auto-accept quest, and a completed
+    // quest with no item objective goes straight to its reward page (SMSG_QUESTGIVER_OFFER_REWARD). When the menu comes back on
+    // its own after a reward (SendQuestGiverMenuAfterReward, singleQuestShortcut false) neither may happen without a click:
+    // mod-playerbots answers the master's OFFER_REWARD by handing that quest in for every bot of the group
+    // (PlayerbotAI.cpp:315). So the quest is sent as a one-line quest list; picking it there works as before
+    // (HandleQuestgiverQueryQuestOpcode). A details page cannot stand in for an auto-accept quest either: the 5.4.8 client
+    // treats one carrying the flag 0x80000 as a quest already taken (QuestFrame.cpp:986 QuestGetAutoAccept, 1282).
+    bool singleQuest = singleQuestShortcut && questMenu.GetMenuItemCount() == 1;
+
     // single element case
-    if (questMenu.GetMenuItemCount() == 1)
+    if (singleQuest)
     {
         QuestMenuItem const& qmi0 = questMenu.GetItem(0);
         uint32 questId = qmi0.QuestId;
@@ -16171,6 +16185,136 @@ void Player::SendPreparedQuest(WorldObject* source)
     }
 }
 
+// The prepared menu has a gossip option, or a quest the player can take or hand in. A quest still in progress alone does not
+// count: its progress page is no offer, and a click on the giver remains the way to see it.
+bool Player::PreparedMenuOffersSomething() const
+{
+    if (!PlayerTalkClass->GetGossipMenu().Empty())
+        return true;
+
+    QuestMenu& questMenu = PlayerTalkClass->GetQuestMenu();
+    for (uint8 i = 0; i < questMenu.GetMenuItemCount(); ++i)
+        if (GetQuestStatus(questMenu.GetItem(i).QuestId) != QUEST_STATUS_INCOMPLETE)
+            return true;
+
+    return false;
+}
+
+// The source's own SmartAI handles gossip hello (event 64). Looked up as SmartScript::GetScript does: the spawn's guid rows,
+// else the entry rows.
+static bool HasSmartGossipHello(WorldObject const* source, std::string const& aiName, uint32 dbGuid, SmartScriptType type)
+{
+    if (aiName != "SmartAI" && aiName != "SmartGameObjectAI")
+        return false;
+
+    SmartAIEventList events = sSmartScriptMgr->GetScript(-int32(dbGuid), type);
+    if (events.empty())
+        events = sSmartScriptMgr->GetScript(int32(source->GetEntry()), type);
+
+    for (SmartScriptHolder const& e : events)
+        if (e.GetEventType() == SMART_EVENT_GOSSIP_HELLO)
+            return true;
+
+    return false;
+}
+
+// After "Complete Quest" the window goes back to the giver's dialogue when it still has anything to offer: quests this player
+// can take or hand in, or gossip options. That is the menu a fresh click on the giver would show, sent through the same script
+// and DB path as that click. With nothing to offer the window stays closed (the QUEST_COMPLETE bits already closed it). The
+// 5.4.8 packet has no bit for this (TC master's LaunchQuest arrives in 6.x), so the server sends the menu itself.
+// Only called from HandleQuestgiverChooseRewardOpcode, and only when neither a follow-up quest nor a reward script sent
+// anything to the window, so playerbots (which call RewardQuest directly) and scripted rewards never get here.
+// The reopened menu never accepts a quest or jumps to a quest page by itself: SendPreparedGossip/SendPreparedQuest run without
+// the single-quest shortcut, so one remaining quest comes back as a one-line quest list.
+void Player::SendQuestGiverMenuAfterReward(ObjectGuid questGiverGuid, Quest const* rewardedQuest)
+{
+    // "Gossip on Quest Completion - Suppress Gossip": Blizzard flagged these turn-ins (52 quests, e.g. 29906 Carp Diem, the
+    // 33337-33379 Vision in Time chain) to end without the giver's dialogue, mostly because a scene or phase change follows.
+    if (rewardedQuest->HasFlagEx(QUEST_FLAGS_EX_SUPPRESS_GOSSIP_COMPLETE))
+        return;
+
+    // still there and usable: a reward hook may have despawned it or taken its flags (SmartAI actions 41, 83)
+    Creature* creature = nullptr;
+    GameObject* go = nullptr;
+    WorldObject* source = nullptr;
+    uint32 menuId = 0;
+    bool scripted = false;  // a C++ script or the SmartAI may build the menu itself, which the DB probe below cannot see
+    if (questGiverGuid.IsAnyTypeCreature())
+    {
+        creature = GetNPCIfCanInteractWith(questGiverGuid, UNIT_NPC_FLAG_NONE);
+        if (creature)
+        {
+            source = creature;
+            menuId = creature->GetGossipMenuId();
+            scripted = creature->GetScriptId() != 0
+                || HasSmartGossipHello(creature, creature->GetAIName(), creature->GetDBTableGUIDLow(), SMART_SCRIPT_TYPE_CREATURE);
+        }
+    }
+    else if (questGiverGuid.IsGameObject())
+    {
+        go = GetGameObjectIfCanInteractWith(questGiverGuid, GAMEOBJECT_TYPE_QUESTGIVER);
+        if (go)
+        {
+            source = go;
+            menuId = go->GetGOInfo()->questgiver.gossipID;
+            scripted = go->GetScriptId() != 0
+                || HasSmartGossipHello(go, go->GetAIName(), go->GetDBTableGUIDLow(), SMART_SCRIPT_TYPE_GAMEOBJECT);
+        }
+    }
+
+    if (!source)
+        return;
+
+    // The reward may have phased the giver out (phaseMgr.NotifyConditionChanged in RewardQuest), e.g. a camp swapped for its
+    // next state: no dialogue from a copy the client is about to remove. The interact checks above test neither.
+    if (!InSamePhase(source) || !CanSeeOrDetect(source))
+        return;
+
+    // Anything to offer in its DB menu with quests, as the click below builds it?
+    bool gossipNpc = creature && creature->HasFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_GOSSIP);
+    PrepareGossipMenu(source, menuId, true);
+    bool offers = PreparedMenuOffersSomething()
+        // a quest flagged to relaunch the gossip on completion reopens it even when only the text is left
+        || (gossipNpc && rewardedQuest->HasFlag(QUEST_FLAGS_LAUNCH_GOSSIP_COMPLETE));
+    PlayerTalkClass->ClearMenus();
+    if (!offers && !scripted)
+        return;
+
+    // What a click does: a gossip NPC gets CMSG_GOSSIP_HELLO (HandleGossipHelloOpcode, NPCHandler.cpp), a quest-only NPC
+    // CMSG_QUESTGIVER_HELLO (HandleQuestgiverHelloOpcode, QuestHandler.cpp), a quest object CMSG_GAMEOBJ_USE (GameObject::Use,
+    // GameObject.cpp:1335-1367). Scripts decide for themselves; the DB menu only goes out when it offers something.
+    uint32 windowPackets = PlayerTalkClass->GetWindowPacketCount();
+    if (creature)
+    {
+        if (gossipNpc)
+        {
+            if (!sScriptMgr->OnGossipHello(this, creature) && !creature->AI()->OnGossipHello(this) && offers)
+            {
+                PrepareGossipMenu(creature, menuId, true);
+                SendPreparedGossip(creature, false);
+            }
+        }
+        else if (!sScriptMgr->OnGossipHello(this, creature))
+        {
+            if (offers)
+            {
+                PrepareGossipMenu(creature, menuId, true);
+                SendPreparedGossip(creature, false);
+            }
+            creature->AI()->OnGossipHello(this);
+        }
+    }
+    else if (!sScriptMgr->OnGossipHello(this, go) && !go->AI()->OnGossipHello(this, true) && offers)
+    {
+        PrepareGossipMenu(go, menuId, true);
+        SendPreparedGossip(go, false);
+    }
+
+    // A scripted giver whose hello showed nothing: the window stays closed, and the client's gossip state is told so.
+    if (PlayerTalkClass->GetWindowPacketCount() == windowPackets)
+        PlayerTalkClass->SendCloseGossip();
+}
+
 bool Player::IsActiveQuest(uint32 quest_id) const
 {
     return m_QuestStatus.find(quest_id) != m_QuestStatus.end();
@@ -16228,13 +16372,23 @@ bool Player::CanTakeQuest(Quest const* quest, bool msg)
         && SatisfyQuestConditions(quest, msg);
 }
 
-bool Player::CanAddQuest(Quest const* quest, bool msg)
+// The quest is being taken from its own source item (StartItem == the starter, e.g. 25772 from Flawless Draenethyst
+// Sphere 8244). The accept handler keeps that item, so no copy is handed out and none needs bag space (TC #23250).
+// Tied to the giver, not to the item's StartQuest, so a shared or GM-added quest still hands out the source item.
+static bool IsQuestTakenFromSourceItem(Quest const* quest, Object const* questGiver)
+{
+    return questGiver && quest->GetSrcItemId()
+        && (questGiver->GetTypeId() == TYPEID_ITEM || questGiver->GetTypeId() == TYPEID_CONTAINER)
+        && questGiver->GetEntry() == quest->GetSrcItemId();
+}
+
+bool Player::CanAddQuest(Quest const* quest, bool msg, Object const* questGiver)
 {
     if (!SatisfyQuestLog(msg))
         return false;
 
     uint32 srcitem = quest->GetSrcItemId();
-    if (srcitem > 0)
+    if (srcitem > 0 && !IsQuestTakenFromSourceItem(quest, questGiver))
     {
         ItemPosCountVec dest;
         InventoryResult msg2 = CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, srcitem, QUEST_SOURCE_ITEM_COUNT);
@@ -16563,7 +16717,7 @@ void Player::AddQuest(Quest const* quest, Object* questGiver)
         m_questObjectiveStatusSave.emplace(questObjective.ID, true);
     }
 
-    GiveQuestSourceItem(quest);
+    GiveQuestSourceItem(quest, questGiver);
     AdjustQuestReqItemCount(quest, questStatusData);
 
     uint32 qtime = 0;
@@ -16761,6 +16915,35 @@ bool Player::CanSelectQuestPackageItem(QuestPackageItemEntry const* questPackage
     return false;
 }
 
+// How many of ItemDrop[i] to take after the item objectives took theirs (0 = none). An ItemDrop that is also an item objective
+// was already taken by the objective, so only what goes beyond the objective amount is taken: otherwise objective 10593 x1 +
+// ItemDrop 10593 x1 (25771) took 2 from a stack and the Darkmoon decks (30449-30452) a second deck. After a surplus sweep
+// (0x02000000) such an ItemDrop is skipped: what is left is kept for other quests. ItemDropQuantity 0 still means "every one".
+static uint32 GetItemDropCountToTake(Quest const* quest, uint8 i, bool surplusSwept)
+{
+    uint32 count = quest->ItemDropQuantity[i];
+    bool isObjective = false;
+    for (auto const& questObjective : quest->GetObjectives())
+    {
+        if (questObjective.Type == QUEST_OBJECTIVE_ITEM && questObjective.ObjectID == quest->ItemDrop[i])
+        {
+            isObjective = true;
+            if (count)
+            {
+                uint32 taken = uint32(std::max(questObjective.Amount, 0));
+                count = count > taken ? count - taken : 0;
+                if (!count)
+                    return 0;
+            }
+        }
+    }
+
+    if (isObjective && surplusSwept)
+        return 0;
+
+    return quest->ItemDropQuantity[i] ? count : 9999;
+}
+
 void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, bool announce)
 {
     //this THING should be here to protect code from quest, which cast on player far teleport as a reward
@@ -16776,7 +16959,26 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
         {
             case QUEST_OBJECTIVE_ITEM:
             {
-                DestroyItemCount(questObjective.ObjectID, questObjective.Amount, true);
+                uint32 amount = uint32(std::max(questObjective.Amount, 0));
+
+                // Loot is not capped to what the quest still needs (retail wasn't either), so 29/30 + a stack of 2 leaves a
+                // surplus. Retail flagged the quests whose surplus goes at turn-in (Flags 0x02000000, TC master RewardQuest);
+                // unflagged ones (most dailies) keep it. Unlike TC, copies another quest in the log still needs are left.
+                if (quest->HasFlag(QUEST_FLAGS_REMOVE_SURPLUS_ITEMS))
+                {
+                    uint32 have = GetItemCount(questObjective.ObjectID, true);
+                    uint32 keep = GetItemCountNeededByOtherQuests(questObjective.ObjectID, quest_id);
+                    // Worn copies (gear, equipped bags) are never surplus. DestroyItemCount takes bag and bank copies
+                    // before equipped ones, so keeping their count out of the sweep leaves them on the character.
+                    for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
+                        if (Item* worn = GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                            if (worn->GetEntry() == questObjective.ObjectID)
+                                keep += worn->GetCount();
+                    if (have > keep)
+                        amount = std::max(amount, have - keep);
+                }
+
+                DestroyItemCount(questObjective.ObjectID, amount, true);
                 break;
             }
             case QUEST_OBJECTIVE_CURRENCY:
@@ -16797,12 +16999,17 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
         }
     }
 
-    for (uint8 i = 0; i < QUEST_ITEM_DROP_COUNT; ++i)
+    // FlagsEx 0x1 "Keep Additional Items" (TC master): the ItemDrop items stay, e.g. the Tongue of Ba-Shon 81712 between the
+    // Isle of Thunder steps that all start from it, or the trainee weapon of The Lesson of the Iron Bough (30027-30038).
+    if (!quest->HasFlagEx(QUEST_FLAGS_EX_NO_ITEM_REMOVAL))
     {
-        if (quest->ItemDrop[i])
+        for (uint8 i = 0; i < QUEST_ITEM_DROP_COUNT; ++i)
         {
-            uint32 count = quest->ItemDropQuantity[i];
-            DestroyItemCount(quest->ItemDrop[i], count ? count : 9999, true);
+            if (!quest->ItemDrop[i])
+                continue;
+
+            if (uint32 count = GetItemDropCountToTake(quest, i, quest->HasFlag(QUEST_FLAGS_REMOVE_SURPLUS_ITEMS)))
+                DestroyItemCount(quest->ItemDrop[i], count, true);
         }
     }
 
@@ -16966,8 +17173,18 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
      CharacterDatabaseTransaction trans = CharacterDatabaseTransaction(nullptr);
     _SaveQuestStatus(trans);
 
+    // The follow-up quest offered in place (sent below), worked out before QUEST_COMPLETE goes out because that packet tells the
+    // client whether to keep the window open for it (SendQuestReward). The quest is already marked rewarded above, so
+    // CanTakeQuest sees the state after this reward (as TC master's SendQuestReward). QUEST_COMPLETE itself stays ahead of the
+    // reward spell, where it always was: a window that spell opens (e.g. a quest it starts) must not be closed by it.
+    Quest const* nextQuest = nullptr;
+    if (questGiver && questGiver->IsWorldObject())
+        if (Quest const* next = GetNextQuest(questGiver, quest))
+            if (CanTakeQuest(next, false))
+                nextQuest = next;
+
     if (announce)
-        SendQuestReward(quest, XP);
+        SendQuestReward(quest, XP, nextQuest && questGiver != this && !quest->HasFlag(QUEST_FLAGS_AUTO_COMPLETE));
 
     // cast spells after mark quest complete (some spells have quest completed state requirements in spell_area data)
     // #514: the cast spell (RewardSpell) wins and the display spell is only the fallback - as the Init tree, AC
@@ -17010,24 +17227,37 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     if (questGiver && questGiver->IsWorldObject())
     {
         //For AutoSubmition was added plr case there as it almost same exclute AI script cases.
-        // Send next quest
-        if (Quest const* nextQuest = GetNextQuest(questGiver, quest))
-        {
-            // Only send the quest to the player if the conditions are met
-            if (CanTakeQuest(nextQuest, false))
-            {
-                if (nextQuest->IsAutoAccept() && CanAddQuest(nextQuest, true))
-                    AddQuestAndCheckCompletion(nextQuest, questGiver);
+        // Send next quest. Checked again here, after the reward spell and the achievements, where it was always checked, so a
+        // reward spell that changes CanTakeQuest acts as before. If only the early check passed (it set the keep-open bit in
+        // QUEST_COMPLETE), the details still go out, unaccepted: the client holds the window open for them and would hang on
+        // the reward page without them; Accept is then refused by CanTakeQuest in HandleQuestgiverAcceptQuestOpcode.
+        Quest const* takeableNext = nullptr;
+        if (Quest const* next = GetNextQuest(questGiver, quest))
+            if (CanTakeQuest(next, false))
+                takeableNext = next;
 
-                PlayerTalkClass->SendQuestGiverQuestDetails(nextQuest, questGiver->GetGUID(), true, false);
-            }
+        if (Quest const* offerQuest = takeableNext ? takeableNext : nextQuest)
+        {
+            if (takeableNext && offerQuest->IsAutoAccept() && CanAddQuest(offerQuest, true))
+                AddQuestAndCheckCompletion(offerQuest, questGiver);
+
+            PlayerTalkClass->SendQuestGiverQuestDetails(offerQuest, questGiver->GetGUID(), true, false);
         }
 
         PlayerTalkClass->ClearMenus();
+        // The script-class hook (CreatureScript / GameObjectScript::OnQuestReward) lost its only caller, the reward handler, when
+        // ddad56404 moved this block here. A true return still skips the giver's AI hook (SmartAI SMART_EVENT_REWARD_QUEST), as in
+        // the old handler, but no longer the follow-up quest, which is offered above: the scripts return true out of habit.
         if (Creature* creatureQGiver = questGiver->ToCreature())
-            creatureQGiver->AI()->OnQuestReward(this, quest, reward);
+        {
+            if (!sScriptMgr->OnQuestReward(this, creatureQGiver, quest, reward))
+                creatureQGiver->AI()->OnQuestReward(this, quest, reward);
+        }
         else if (GameObject* goQGiver = questGiver->ToGameObject())
-            goQGiver->AI()->OnQuestReward(this, quest, reward);
+        {
+            if (!sScriptMgr->OnQuestReward(this, goQGiver, quest, reward))
+                goQGiver->AI()->OnQuestReward(this, quest, reward);
+        }
     }
 
     sScriptMgr->OnQuestStatusChange(this, quest, oldStatus, QUEST_STATUS_REWARDED);
@@ -17132,9 +17362,52 @@ bool Player::SatisfyQuestLog(bool msg)
     return false;
 }
 
-bool Player::SatisfyQuestDependentQuests(Quest const* qInfo, bool msg) const
+bool Player::SatisfyQuestDependentQuests(Quest const* qInfo, bool msg)
 {
-    return SatisfyQuestPreviousQuest(qInfo, msg) && SatisfyQuestDependentPreviousQuests(qInfo, msg);
+    return SatisfyQuestPreviousQuest(qInfo, msg) && SatisfyQuestDependentPreviousQuests(qInfo, msg) &&
+        SatisfyQuestBreadcrumbQuest(qInfo, msg) && SatisfyQuestDependentBreadcrumbQuests(qInfo, msg);
+}
+
+// A breadcrumb (BreadcrumbForQuestId) is offered only while its target could be taken: not once the target is in the log or rewarded,
+// nor while the player could not take it for any other reason (TrinityCore 59120fbd38 / master).
+bool Player::SatisfyQuestBreadcrumbQuest(Quest const* qInfo, bool msg)
+{
+    uint32 targetId = std::abs(qInfo->GetBreadcrumbForQuestId());
+    if (!targetId)
+        return true;
+
+    Quest const* target = sObjectMgr->GetQuestTemplate(targetId);
+    if (target && CanTakeQuest(target, false))
+        return true;
+
+    if (msg)
+    {
+        SendCanTakeQuestResponse(QUEST_ERR_NONE);
+        TC_LOG_DEBUG("misc", "SatisfyQuestBreadcrumbQuest: Sent QUEST_ERR_NONE (questId: %u) because its target quest %u is not available.", qInfo->GetQuestId(), targetId);
+    }
+
+    return false;
+}
+
+// The target of a breadcrumb is not offered while one of its breadcrumbs is in the log: the player hands that in first.
+bool Player::SatisfyQuestDependentBreadcrumbQuests(Quest const* qInfo, bool msg) const
+{
+    for (uint32 breadcrumbId : qInfo->DependentBreadcrumbQuests)
+    {
+        QuestStatus status = GetQuestStatus(breadcrumbId);
+        if (status == QUEST_STATUS_INCOMPLETE || status == QUEST_STATUS_COMPLETE || status == QUEST_STATUS_FAILED)
+        {
+            if (msg)
+            {
+                SendCanTakeQuestResponse(QUEST_ERR_NONE);
+                TC_LOG_DEBUG("misc", "SatisfyQuestDependentBreadcrumbQuests: Sent QUEST_ERR_NONE (questId: %u) because its breadcrumb quest %u is in the log.", qInfo->GetQuestId(), breadcrumbId);
+            }
+
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool Player::SatisfyQuestPreviousQuest(Quest const* qInfo, bool msg) const
@@ -17432,11 +17705,15 @@ bool Player::SatisfyQuestMonth(Quest const* qInfo, bool /*msg*/)
     return m_monthlyquests.find(qInfo->GetQuestId()) == m_monthlyquests.end();
 }
 
-bool Player::GiveQuestSourceItem(Quest const* quest)
+bool Player::GiveQuestSourceItem(Quest const* quest, Object const* questGiver)
 {
     uint32 srcitem = quest->GetSrcItemId();
     if (srcitem > 0)
     {
+        // Don't give a second copy of the item the quest is being taken from; the accept handler keeps that one
+        if (IsQuestTakenFromSourceItem(quest, questGiver))
+            return true;
+
         ItemPosCountVec dest;
         InventoryResult msg = CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, srcitem, QUEST_SOURCE_ITEM_COUNT);
         if (msg == EQUIP_ERR_OK)
@@ -17706,9 +17983,8 @@ QuestGiverStatus Player::GetQuestDialogStatus(Object const* questgiver)
         if (!quest)
             continue;
 
-        if (!sConditionMgr->IsObjectMeetingNotGroupedConditions(CONDITION_SOURCE_TYPE_QUEST_ACCEPT, quest->GetQuestId(), this))
-            continue;
-
+        // No quest-accept (source 19) conditions here: they decide whether a quest may be taken, not whether one in the log may be
+        // handed in (TrinityCore 1106eadac6). The repeatable turn-in below tests them through CanTakeQuest.
         switch (GetQuestStatus(quest_id))
         {
             case QUEST_STATUS_COMPLETE:
@@ -17769,15 +18045,21 @@ void Player::DestroyQuestItems(uint32 questId)
 {
     if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
     {
-        // Destroy quest items on quest fail or abandon.
+        // Destroy quest items on quest fail or abandon. Only quest-bound ones, as TC does: unbound objectives are the player's
+        // own goods (60 Runecloth for 7795, the 25771 Draenethyst Fragment) and were deleted on abandon. No surplus sweep here.
         for (auto const& objective : quest->Objectives)
             if (objective.Type == QUEST_OBJECTIVE_ITEM)
-                DestroyItemCount(objective.ObjectID, objective.Amount, true, true);
+                if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(objective.ObjectID))
+                    if (proto->Bonding == BIND_QUEST)
+                        DestroyItemCount(objective.ObjectID, objective.Amount, true, true);
 
-        // Destroy items received during the quest.
+        // Destroy items received during the quest; one that is also an objective only beyond the objective amount (as at turn-in).
         for (uint8 i = 0; i < QUEST_ITEM_DROP_COUNT; ++i)
-            if (quest->ItemDrop[i] && quest->ItemDropQuantity[i] && sObjectMgr->GetItemTemplate(quest->ItemDrop[i])->Bonding == BIND_QUEST)
-                DestroyItemCount(quest->ItemDrop[i], quest->ItemDropQuantity[i], true, true);
+            if (quest->ItemDrop[i] && quest->ItemDropQuantity[i])
+                if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(quest->ItemDrop[i]))
+                    if (proto->Bonding == BIND_QUEST)
+                        if (uint32 count = GetItemDropCountToTake(quest, i, false))
+                            DestroyItemCount(quest->ItemDrop[i], count, true, true);
     }
 }
 
@@ -18316,6 +18598,29 @@ void Player::QuestObjectiveSatisfy(uint32 objectId, uint32 amount, uint8 type, u
     }
 }
 
+// How many copies of itemId the other quests in the log (incomplete or complete, not yet turned in) need as an item objective.
+// The surplus sweep at turn-in leaves these, so a "Remove Extra Get-Items" quest doesn't empty another quest's objective.
+uint32 Player::GetItemCountNeededByOtherQuests(uint32 itemId, uint32 exceptQuestId) const
+{
+    uint32 needed = 0;
+    for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
+    {
+        uint32 questId = GetQuestSlotQuestId(i);
+        if (!questId || questId == exceptQuestId)
+            continue;
+
+        QuestStatusMap::const_iterator itr = m_QuestStatus.find(questId);
+        if (itr == m_QuestStatus.end() || (itr->second.Status != QUEST_STATUS_INCOMPLETE && itr->second.Status != QUEST_STATUS_COMPLETE))
+            continue;
+
+        if (Quest const* qInfo = sObjectMgr->GetQuestTemplate(questId))
+            for (auto const& questObjective : qInfo->Objectives)
+                if (questObjective.Type == QUEST_OBJECTIVE_ITEM && questObjective.ObjectID == itemId && questObjective.Amount > 0)
+                    needed += uint32(questObjective.Amount);
+    }
+    return needed;
+}
+
 bool Player::HasQuestForItem(uint32 itemId) const
 {
     for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
@@ -18395,7 +18700,7 @@ void Player::SendQuestComplete(uint32 questId) const
     }
 }
 
-void Player::SendQuestReward(Quest const* quest, uint32 XP)
+void Player::SendQuestReward(Quest const* quest, uint32 XP, bool keepWindowForNextQuest)
 {
     uint32 questId = quest->GetQuestId();
     TC_LOG_DEBUG("network", "WORLD: Sent SMSG_QUESTGIVER_QUEST_COMPLETE quest = %u", questId);
@@ -18412,7 +18717,18 @@ void Player::SendQuestReward(Quest const* quest, uint32 XP)
     moneyReward = quest->GetRewOrReqMoney(this);
 
     WorldPacket data(SMSG_QUESTGIVER_QUEST_COMPLETE, 4 + 4 + 4 + 4 + 4 + 4 + 1);
-    data.WriteBit(1);                                      // FIXME: unknown bits, common values sent
+    // What the quest window does after this packet is the client's call (5.4.8 decomp: Player_C.cpp:6776-6777
+    // QuestCompleteCallback -> QuestFrame.cpp:616-648 QuestGiverFinished; the 4.3.4 client is the same with the bits swapped,
+    // which is how CataPP's LaunchGossip/UseQuestReward names pin down what each bit does).
+    // 1st bit: keep the window open, the follow-up quest's details are on their way (TC UseQuestReward). The client keeps it
+    //   only if its cached quest also has a next quest and is not AUTO_COMPLETE. The old constant 1 ("unknown bits") left the
+    //   window hanging on the spent reward page whenever no details followed: a RewardNextQuest that the ender does not start
+    //   (1842 quests) or that the player cannot take. Now 1 only when RewardQuest really sends the details.
+    // 2nd bit: close, then the client sends CMSG_GOSSIP_HELLO to the giver (TC LaunchGossip). Left 0: the reward handler sends
+    //   the giver's menu itself after the reward hooks (SendQuestGiverMenuAfterReward, which also honours
+    //   QUEST_FLAGS_LAUNCH_GOSSIP_COMPLETE), so a reward script that opens or closes the window is not overdrawn by a later
+    //   hello, and quest-only NPCs, which refuse CMSG_GOSSIP_HELLO (HandleGossipHelloOpcode needs the gossip flag), get it too.
+    data.WriteBit(keepWindowForNextQuest);
     data.WriteBit(0);
     data.FlushBits();
 
@@ -20443,6 +20759,12 @@ void Player::_LoadQuestObjectiveStatus(PreparedQueryResult result)
                     if (objective.ID == objectiveId)
                     {
                         SetQuestSlotCounter(i, objective.StorageIndex, amount);
+                        // An event objective shows as done through its bit in the slot state, set with the credit
+                        // (SendQuestUpdateAddCreditSimple); without it here the objective showed as not done after a relog,
+                        // and the trigger gave no new credit as the quest was already complete (The Forgotten Pools 870,
+                        // play test 2026-11-25)
+                        if (objective.Type == QUEST_OBJECTIVE_AREATRIGGER && amount && objective.StorageIndex >= 0)
+                            SetQuestSlotState(i, 256 << objective.StorageIndex);
                         break;
                     }
                 }

@@ -11949,6 +11949,13 @@ void Unit::SetInCombatState(bool PvP, Unit* enemy)
 
     SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IN_COMBAT);
 
+    // On a player's pet (or a unit he charms) the client shows UNIT_FLAG_PET_IN_COMBAT as "pet is fighting" (PET_ATTACK_START /
+    // PET_ATTACK_STOP, the pulsing pet portrait). Set it when such a unit enters combat by itself, not only through its owner's
+    // combat below, since ClearInCombat / CombatManager drop it when it leaves. Guardians and totems are left alone: the client
+    // fires the same events for them, and one of them leaving combat would switch the pet's glow off mid-fight.
+    if (GetTypeId() == TYPEID_UNIT && IsControlledByPlayer() && (IsPet() || IsCharmed()))
+        SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PET_IN_COMBAT);
+
     if (Creature* creature = ToCreature())
     {
         // Set home position at place of engaging combat for escorted creatures
@@ -11991,7 +11998,10 @@ void Unit::SetInCombatState(bool PvP, Unit* enemy)
         if (GetCritterGUID() == it->GetGUID())
             continue;
         it->SetInCombatState(PvP, enemy);
-        it->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PET_IN_COMBAT);
+        // A pet or charmed unit carries the flag only while it is in combat itself (not when dead or evading, where
+        // SetInCombatState returned early and nothing would clear it). Guardians keep the old behaviour.
+        if (it->IsInCombat() || (!it->IsPet() && !it->IsCharmed()))
+            it->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PET_IN_COMBAT);
     }
 
     if (Player* player = ToPlayer())
@@ -12026,7 +12036,10 @@ void Unit::ClearInCombat()
         if (HasFlag(OBJECT_FIELD_DYNAMIC_FLAGS, UNIT_DYNFLAG_TAPPED))
             SetUInt32Value(OBJECT_FIELD_DYNAMIC_FLAGS, creature->GetCreatureTemplate()->dynamicflags);
 
-        if (!IsCharmed())
+        // A player's pet is owned, not charmed: it must drop UNIT_FLAG_PET_IN_COMBAT here too, or the flag set by its
+        // owner's combat (SetInCombatState) or its own stays for good and the client keeps the pet's portrait pulsing red
+        // as if it were still fighting. Guardians and totems keep the old behaviour (see SetInCombatState).
+        if (!IsCharmed() && !(IsPet() && IsControlledByPlayer()))
             return;
     }
 
@@ -12691,6 +12704,13 @@ void Unit::setDeathState(DeathState s)
     // test the death state when creating soul shards).
     m_deathState = s;
 
+    // A unit that dies seated leaves its vehicle below, and _ExitVehicle launches the transport-exit spline that tells the
+    // clients it is off. The StopMoving() further down would replace that spline with a stop in the same update (the exit
+    // spline is not finalized yet), so the clients never see the exit: a player's own client kept him attached to the
+    // vehicle and his view rode on with it after death (Northern Barrens caravan 29111, play test 2026-11-25), and observers
+    // kept a dead passenger on his mount. Such a unit is not moving by itself, so it needs no stop.
+    bool const leftVehicle = s != ALIVE && s != JUST_RESPAWNED && GetVehicle();
+
     if (s != ALIVE && s != JUST_RESPAWNED)
     {
         CombatStop();
@@ -12725,8 +12745,14 @@ void Unit::setDeathState(DeathState s)
             GetMotionMaster()->Clear(false);
             GetMotionMaster()->MoveIdle();
         }
-        StopMoving();
-        DisableSpline();
+        if (leftVehicle)
+            ClearUnitState(UNIT_STATE_MOVING);
+        else
+            StopMoving();
+        // Server side only (marks the spline done, so Player::KillPlayer's root sends no stop either). A creature that left a
+        // seat keeps its exit/fall spline running on the server too, so its corpse lands where the clients see it (as TrinityCore).
+        if (!leftVehicle || GetTypeId() == TYPEID_PLAYER)
+            DisableSpline();
         // without this when removing IncreaseMaxHealth aura player may stuck with 1 hp
         // do not why since in IncreaseMaxHealth currenthealth is checked
         SetHealth(0);
@@ -16671,6 +16697,23 @@ void Unit::SetConfused(bool apply)
         player->SetClientControl(this, !apply);
 }
 
+// Vehicles whose seat hands the rider control (VEHICLE_SEAT_FLAG_CAN_CONTROL) but which the server moves along a scripted path:
+// they keep their AI and motion when charmed, and the rider's client is not made their mover, so the server's splines carry them.
+static bool IsServerDrivenControlVehicle(uint32 entry)
+{
+    switch (entry)
+    {
+        case 69458: // Thunderwing
+        case 67275: // Kor'kron Gunship
+        case 68849: // Skyfire Gyrocopter
+        case 72952: // Noodle Stand
+        case 38991: // Bloodtalon Thrasher - Breaking the Line 25035, SmartAI path 38991 to Spitescale Cove
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool Unit::SetCharmedBy(Unit* charmer, CharmType type, AuraApplication const* aurApp)
 {
     if (!charmer)
@@ -16757,7 +16800,7 @@ bool Unit::SetCharmedBy(Unit* charmer, CharmType type, AuraApplication const* au
 
     charmer->SetCharm(this, true);
 
-    if (GetTypeId() == TYPEID_UNIT && this->GetEntry() != 69458 && this->GetEntry() != 67275 && this->GetEntry() != 68849 && this->GetEntry() != 72952)
+    if (GetTypeId() == TYPEID_UNIT && !IsServerDrivenControlVehicle(GetEntry()))
     {
         ToCreature()->AI()->OnCharmed(true);
         GetMotionMaster()->MoveIdle(); // Stop random movement
@@ -16819,7 +16862,7 @@ bool Unit::SetCharmedBy(Unit* charmer, CharmType type, AuraApplication const* au
                 SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED);
                 charmer->ToPlayer()->SetClientControl(this, 1);
 
-                if (this->GetEntry() != 69458 && this->GetEntry() != 67275 && this->GetEntry() != 68849 && this->GetEntry() != 72952)
+                if (!IsServerDrivenControlVehicle(GetEntry()))
                     charmer->ToPlayer()->SetMover(this);
 
                 charmer->ToPlayer()->VehicleSpellInitialize();
@@ -16997,7 +17040,21 @@ void Unit::RemoveCharmedBy(Unit* charmer)
 
     // a guardian should always have charminfo
     if (charmer->GetTypeId() == TYPEID_PLAYER && this != charmer->GetFirstControlled())
-        charmer->ToPlayer()->SendRemoveControlBar();
+    {
+        // The client has one bar for a pet, a charm and a vehicle (CGPetInfo::OnPetSpells: each SMSG_PET_SPELLS replaces
+        // the last), and the charm's bar replaced the pet's. If a pet or controllable guardian is still out (a seat that
+        // keeps the pet, a charm cast with the pet out), give its bar back instead of an empty one, as SetMinion does when
+        // a minion goes; the empty one left the pet without a bar until a relog (pet spells are sent again only on a load).
+        Player* playerCharmer = charmer->ToPlayer();
+        Unit* remaining = playerCharmer->GetFirstControlled();
+        Pet* pet = playerCharmer->GetPet();
+        if (remaining && remaining == pet && !pet->IsTemporary())
+            playerCharmer->PetSpellInitialize();
+        else if (remaining && !remaining->IsPet() && remaining->HasUnitTypeMask(UNIT_MASK_CONTROLABLE_GUARDIAN) && remaining->GetCharmInfo())
+            playerCharmer->CharmSpellInitialize();
+        else
+            playerCharmer->SendRemoveControlBar();
+    }
     else if (GetTypeId() == TYPEID_PLAYER || (GetTypeId() == TYPEID_UNIT && !ToCreature()->IsGuardian()))
         DeleteCharmInfo();
 
@@ -18556,8 +18613,25 @@ void Unit::_ExitVehicle(Position const* exitPosition)
     init.SetTransportExit();
     init.Launch();
 
+    // Give the pet back a moment after the exit, not in the same update. The client fires UNIT_PET when SMSG_PET_SPELLS
+    // brings a new pet guid (CGPetInfo::SetPet; the owner's summon field changing fires nothing), and the 5.4.8 PetFrame (FrameXML PetFrame_OnEvent) then takes "player" as its unit when
+    // UnitInVehicle("player") and UnitHasVehiclePlayerFrameUI("player") are still true. On seats without the art-swap
+    // flag (0x20000000 - e.g. 7347 Swiftclaw, 7577 Bloodtalon Thrasher) the PlayerFrame never swaps, so nothing swaps
+    // the PetFrame back on the exit: it kept showing (and targeting) the hunter until a relog. Once the client has
+    // left the seat, the resummon's SMSG_PET_SPELLS fires UNIT_PET and sets the PetFrame back to "pet".
     if (player)
-        player->ResummonPetTemporaryUnSummonedIfAny();
+    {
+        player->m_Events.Schedule(1000, [player]()
+        {
+            // a pet called in the meantime (Call Pet, a bot's "call pet") replaces the one put away for the ride:
+            // forget that one, or a later mount/dismount or teleport would bring it back instead
+            if (player->GetPetGUID())
+                player->SetTemporaryUnsummonedPetNumber(0);
+            // a pending teleport resummons on its ack (HandleMoveTeleportAck / HandleMoveWorldportAck)
+            else if (player->IsInWorld() && !player->GetVehicle() && !player->IsBeingTeleported())
+                player->ResummonPetTemporaryUnSummonedIfAny();
+        });
+    }
 
     if (vehicle->GetBase()->HasUnitTypeMask(UNIT_MASK_MINION) && vehicle->GetBase()->GetTypeId() == TYPEID_UNIT)
         if (((Minion*) vehicle->GetBase())->GetOwner() == this)

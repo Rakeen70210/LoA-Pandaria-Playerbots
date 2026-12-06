@@ -2086,11 +2086,11 @@ public:
         AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaId);
         if (area)
         {
-            areaName = area->area_name;
+            areaName = area->area_name[handler->GetSessionDbcLocale()];
 
             AreaTableEntry const* zone = sAreaTableStore.LookupEntry(area->ParentAreaID);
             if (zone)
-                zoneName = zone->area_name;
+                zoneName = zone->area_name[handler->GetSessionDbcLocale()];
         }
 
         if (target)
@@ -3452,7 +3452,7 @@ public:
             auto classEntry = specEntry ? sChrClassesStore.LookupEntry(specEntry->classId) : nullptr;
             if (specEntry && classEntry)
                 if (itemSpec->HasSpecializationId(specEntry->Id))
-                    handler->PSendSysMessage("%s %s", classEntry->name, specEntry->Name);
+                    handler->PSendSysMessage("%s %s", classEntry->name[handler->GetSessionDbcLocale()], specEntry->Name[handler->GetSessionDbcLocale()]);
         }
         return true;
     }
@@ -3528,7 +3528,7 @@ public:
         if (!loot)
             return handler->SendError("No personal loot for %u", id);
 
-        handler->PSendSysMessage("Personal loot lootid: %u for spec: %s", id, specEntry->Name);
+        handler->PSendSysMessage("Personal loot lootid: %u for spec: %s", id, specEntry->Name[handler->GetSessionDbcLocale()]);
 
         std::string name;
         for (auto&& itr : loot)
@@ -3537,9 +3537,10 @@ public:
             {
                 if (sObjectMgr->GetItemSpecInfo(itemTemplate->ItemId, 90)->HasSpecializationId(spec))
                 {
+                    name.clear();
                     if (auto const* sparse = sItemSparseStore.LookupEntry(itemTemplate->ItemId))
                         name = sparse->Name->Str[handler->GetSessionDbcLocale()];
-                    else
+                    if (name.empty())   // no DB2 strings for this locale
                         name = itemTemplate->Name1;
                     handler->PSendSysMessage("%u - |cffffffff|Hitem:%d:0:0:0:0:0:0:0:0|h[%s]|h|r", itemTemplate->ItemId, itemTemplate->ItemId, name.c_str());
                 }
@@ -3564,9 +3565,10 @@ public:
         std::string name;
         for (auto&& it : loot)
         {
+            name.clear();
             if (auto const* sparse = sItemSparseStore.LookupEntry(it->ItemId))
                 name = sparse->Name->Str[handler->GetSessionDbcLocale()];
-            else
+            if (name.empty())   // no DB2 strings for this locale
                 name = it->Name1;
             handler->PSendSysMessage("%u - |cffffffff|Hitem:%d:0:0:0:0:0:0:0:0|h[%s]|h|r", it->ItemId, it->ItemId, name.c_str());
         }

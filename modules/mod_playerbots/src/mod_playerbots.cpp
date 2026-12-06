@@ -191,6 +191,7 @@ public:
     void OnPlayerbotUpdate(uint32 diff) override
     {
         PlayerbotRecordWorldUpdateDiff(diff);  // AC World::Update -> sWorldUpdateTime.UpdateWithDiff(diff)
+        sRandomPlayerbotMgr->ProcessPendingRemovals();
         sRandomPlayerbotMgr->UpdateAI(diff);
         sRandomPlayerbotMgr->UpdateSessions();
     }
@@ -214,6 +215,20 @@ public:
         }
 
         sRandomPlayerbotMgr->OnPlayerLogout(player);
+
+        // A bot's AI dies with its player, as AC does from MiscScript::OnDestructPlayer (AC Script/Playerbots.cpp:397-406);
+        // this core has no player-destruct hook, and WorldSession::LogoutPlayer always deletes the Player after this call.
+        // LogoutPlayerBot erases the bot from playerBots before LogoutPlayer, so DisablePlayerBot above no longer finds it
+        // and the AI used to stay in the AI map with a dangling bot pointer; the next login of that character then got it.
+        // ~PlayerbotAI erases the map entry.
+        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(player))
+            delete botAI;
+
+        // The other half of AC's OnDestructPlayer: the real player's PlayerbotMgr goes too, once its bots were logged out
+        // (LogoutAllBots above) and the random bots it mastered were let go (RandomPlayerbotMgr::OnPlayerLogout).
+        // ~PlayerbotMgr erases the map entry.
+        if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
+            delete playerbotMgr;
     }
 
     void OnPlayerbotLogoutBots() override { sRandomPlayerbotMgr->LogoutAllBots(); }

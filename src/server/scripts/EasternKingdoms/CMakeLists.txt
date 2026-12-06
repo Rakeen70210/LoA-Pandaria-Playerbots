@@ -110,6 +110,7 @@ set(scripts_STAT_SRCS
   EasternKingdoms/ZulGurub/zulgurub.h
   EasternKingdoms/zone_wetlands.cpp
   EasternKingdoms/zone_arathi_highlands.cpp
+  EasternKingdoms/zone_badlands_stories.cpp
   EasternKingdoms/Gnomeregan/instance_gnomeregan.cpp
   EasternKingdoms/Gnomeregan/gnomeregan.cpp
   EasternKingdoms/Gnomeregan/gnomeregan.h
@@ -119,11 +120,18 @@ set(scripts_STAT_SRCS
   EasternKingdoms/ScarletEnclave/chapter5.cpp
   EasternKingdoms/ScarletEnclave/chapter1.cpp
   EasternKingdoms/ScarletEnclave/zone_the_scarlet_enclave.cpp
+  EasternKingdoms/zone_badlands_fuselight.cpp
   EasternKingdoms/zone_eastern_plaguelands.cpp
   EasternKingdoms/zone_eastern_plaguelands_caravan.cpp
   EasternKingdoms/zone_eastern_plaguelands_chapel.cpp
   EasternKingdoms/zone_eastern_plaguelands_darrowshire.cpp
   EasternKingdoms/zone_eastern_plaguelands_finale.cpp
+  EasternKingdoms/zone_badlands_titans.cpp
+  EasternKingdoms/zone_badlands_companions.cpp
+  EasternKingdoms/zone_searing_gorge_lunk.cpp
+  EasternKingdoms/zone_badlands_rhea.cpp
+  EasternKingdoms/zone_searing_gorge_cauldron.cpp
+  EasternKingdoms/zone_searing_gorge_thorium.cpp
   EasternKingdoms/Stratholme/boss_baroness_anastari.cpp
   EasternKingdoms/Stratholme/boss_nerubenkan.cpp
   EasternKingdoms/Stratholme/instance_stratholme.cpp
@@ -158,6 +166,8 @@ set(scripts_STAT_SRCS
   EasternKingdoms/Uldaman/instance_uldaman.cpp
   EasternKingdoms/Uldaman/boss_archaedas.cpp
   EasternKingdoms/zone_swamp_of_sorrows.cpp
+  EasternKingdoms/zone_swamp_of_sorrows_bullet.cpp
+  EasternKingdoms/zone_swamp_of_sorrows_bogpaddle.cpp
   EasternKingdoms/SunwellPlateau/boss_eredar_twins.cpp
   EasternKingdoms/SunwellPlateau/boss_kiljaeden.cpp
   EasternKingdoms/SunwellPlateau/sunwell_plateau.h
@@ -202,7 +212,12 @@ set(scripts_STAT_SRCS
   EasternKingdoms/ShadowfangKeep/boss_lord_godfrey.cpp
   EasternKingdoms/ShadowfangKeep/boss_lord_valden.cpp
   EasternKingdoms/zone_burning_steppes.cpp
+  EasternKingdoms/zone_burning_steppes_followers.cpp
+  EasternKingdoms/zone_burning_steppes_assault.cpp
   EasternKingdoms/zone_blasted_lands.cpp
+  EasternKingdoms/zone_blasted_lands_nethergarde.cpp
+  EasternKingdoms/zone_blasted_lands_bloodstone.cpp
+  EasternKingdoms/zone_blasted_lands_rockpool.cpp
   EasternKingdoms/zone_stormwind_city.cpp
   EasternKingdoms/zone_tol_barad.cpp
   EasternKingdoms/ZulAman/boss_halazzi.cpp

@@ -1684,7 +1684,8 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
     /*********************************************************/
 
     void PrepareGossipMenu(WorldObject* source, uint32 menuId = 0, bool showQuests = false);
-    void SendPreparedGossip(WorldObject* source);
+    // singleQuestShortcut false: a lone quest is listed instead of opened, accepted or handed in (see SendPreparedQuest)
+    void SendPreparedGossip(WorldObject* source, bool singleQuestShortcut = true);
     void OnGossipSelect(WorldObject* source, uint32 gossipListId, uint32 menuId);
 
     uint32 GetGossipTextId(uint32 menuId, WorldObject* source);
@@ -1701,12 +1702,14 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
     }
 
     void PrepareQuestMenu(ObjectGuid guid);
-    void SendPreparedQuest(WorldObject* source);
+    void SendPreparedQuest(WorldObject* source, bool singleQuestShortcut = true);
+    void SendQuestGiverMenuAfterReward(ObjectGuid questGiverGuid, Quest const* rewardedQuest);
+    bool PreparedMenuOffersSomething() const;
     bool IsActiveQuest(uint32 quest_id) const;
     Quest const* GetNextQuest(Object const* questGiver, Quest const* quest) const;
     bool CanSeeStartQuest(Quest const* quest);
     bool CanTakeQuest(Quest const* quest, bool msg);
-    bool CanAddQuest(Quest const* quest, bool msg);
+    bool CanAddQuest(Quest const* quest, bool msg, Object const* questGiver = nullptr);
     bool CanCompleteQuest(uint32 quest_id);
     bool CanCompleteRepeatableQuest(Quest const* quest);
     bool CanRewardQuest(Quest const* quest, bool msg);
@@ -1721,9 +1724,11 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
     bool SatisfyQuestSkill(Quest const* qInfo, bool msg) const;
     bool SatisfyQuestLevel(Quest const* qInfo, bool msg);
     bool SatisfyQuestLog(bool msg);
-    bool SatisfyQuestDependentQuests(Quest const* qInfo, bool msg) const;
+    bool SatisfyQuestDependentQuests(Quest const* qInfo, bool msg);
     bool SatisfyQuestPreviousQuest(Quest const* qInfo, bool msg) const;
     bool SatisfyQuestDependentPreviousQuests(Quest const* qInfo, bool msg) const;
+    bool SatisfyQuestBreadcrumbQuest(Quest const* qInfo, bool msg);
+    bool SatisfyQuestDependentBreadcrumbQuests(Quest const* qInfo, bool msg) const;
     bool SatisfyQuestClass(Quest const* qInfo, bool msg) const;
     bool SatisfyQuestRace(Quest const* qInfo, bool msg);
     bool SatisfyQuestReputation(Quest const* qInfo, bool msg);
@@ -1735,7 +1740,7 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
     bool SatisfyQuestWeek(Quest const* qInfo, bool msg);
     bool SatisfyQuestMonth(Quest const* qInfo, bool msg);
     bool SatisfyQuestSeasonal(Quest const* qInfo, bool msg);
-    bool GiveQuestSourceItem(Quest const* quest);
+    bool GiveQuestSourceItem(Quest const* quest, Object const* questGiver = nullptr);
     bool TakeQuestSourceItem(uint32 questId, bool msg);
     bool GetQuestRewardStatus(uint32 quest_id) const;
     QuestStatus GetQuestStatus(uint32 quest_id) const;
@@ -1785,6 +1790,7 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
     void ReputationChanged(FactionEntry const* factionEntry);
     void ReputationChangedQuestCheck(FactionEntry const* factionEntry);
     bool HasQuestForItem(uint32 itemId) const;
+    uint32 GetItemCountNeededByOtherQuests(uint32 itemId, uint32 exceptQuestId) const;
     bool HasQuestForGO(int32 goId) const;
     void UpdateForQuestWorldObjects();
     bool CanShareQuest(uint32 questId) const;
@@ -1794,7 +1800,7 @@ class TC_GAME_API Player : public Unit, public GridObject<Player>
 
     void SendQuestComplete(Quest const* quest);
     void SendQuestComplete(uint32 questId) const;
-    void SendQuestReward(Quest const* quest, uint32 XP);
+    void SendQuestReward(Quest const* quest, uint32 XP, bool keepWindowForNextQuest);
     void SendQuestFailed(uint32 questId, InventoryResult reason = EQUIP_ERR_OK);
     void SendQuestTimerFailed(uint32 questId);
     void SendCanTakeQuestResponse(QuestFailedReason msg) const;

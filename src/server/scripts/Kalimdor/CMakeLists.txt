@@ -124,6 +124,7 @@ set(scripts_STAT_SRCS
   Kalimdor/RuinsOfAhnQiraj/ruins_of_ahnqiraj.h
   Kalimdor/RuinsOfAhnQiraj/boss_kurinnaxx.cpp
   Kalimdor/zone_mulgore.cpp
+  Kalimdor/zone_northern_barrens_morshan.cpp
   Kalimdor/zone_bloodmyst_isle.cpp
   Kalimdor/zone_thunder_bluff.cpp
   Kalimdor/zone_azshara.cpp
@@ -131,14 +132,18 @@ set(scripts_STAT_SRCS
   Kalimdor/RazorfenKraul/instance_razorfen_kraul.cpp
   Kalimdor/RazorfenKraul/razorfen_kraul.cpp
   Kalimdor/zone_the_barrens.cpp
+  Kalimdor/zone_northern_barrens_caravans.cpp
   Kalimdor/zone_ungoro_crater.cpp
   Kalimdor/WailingCaverns/wailing_caverns.h
   Kalimdor/WailingCaverns/instance_wailing_caverns.cpp
   Kalimdor/WailingCaverns/wailing_caverns.cpp
   Kalimdor/zone_durotar.cpp
+  Kalimdor/zone_durotar_blockade.cpp
+  Kalimdor/zone_echo_isles.cpp
   Kalimdor/zone_felwood.cpp
   Kalimdor/boss_azuregos.cpp
   Kalimdor/zone_tanaris.cpp
+  Kalimdor/zone_ratchet.cpp
   Kalimdor/zone_dustwallow_marsh.cpp
   Kalimdor/zone_winterspring.cpp
   Kalimdor/zone_thousand_needles.cpp
