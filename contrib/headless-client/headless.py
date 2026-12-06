@@ -305,14 +305,17 @@ GROUP_UPDATE_FIELDS = [
 ]
 
 # race -> racial language (SharedDefines.h LANG_ORCISH=1 Horde, LANG_COMMON=7
-# Alliance; used so chat isn't sent in the rejected LANG_UNIVERSAL).
+# Alliance, LANG_PANDAREN_NEUTRAL=42 for a Wandering Isle Pandaren that has not chosen
+# a faction; used so chat isn't sent in the rejected LANG_UNIVERSAL).
 LANG_UNIVERSAL = 0
 LANG_ORCISH = 1
 LANG_COMMON = 7
+LANG_PANDAREN_NEUTRAL = 42
 HORDE_RACES = {2, 5, 6, 8, 9, 10, 26}     # orc, undead, tauren, troll, goblin, blood elf, pandaren(h)
 RACE_LANGUAGE = {race: LANG_ORCISH for race in HORDE_RACES}
 for _r in (1, 3, 4, 7, 11, 22, 25):        # human, dwarf, night elf, gnome, draenei, worgen, pandaren(a)
     RACE_LANGUAGE[_r] = LANG_COMMON
+RACE_LANGUAGE[24] = LANG_PANDAREN_NEUTRAL  # pandaren (neutral) knows neither Common nor Orcish
 
 # Battleground objective world states. These are what the client's scoreboard reads, so
 # watching them is end-to-end proof that an objective actually changed hands - no server-side
