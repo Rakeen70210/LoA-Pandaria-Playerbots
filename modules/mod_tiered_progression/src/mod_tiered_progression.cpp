@@ -1,21 +1,22 @@
 /*
- * Tiered progression (LoA custom)
+ * mod_tiered_progression
  *
- *  - A raid can only be entered once every raid of the previous tier has been completed
- *    (e.g. Sunwell Plateau needs Black Temple and Mount Hyjal). Tiers are chained across
+ *  - Raid locks: a raid can only be entered once every raid of the previous tier has been
+ *    completed (e.g. Sunwell Plateau needs Black Temple and Mount Hyjal). Tiers are chained across
  *    expansions, so Karazhan needs the Ahn'Qiraj tier, Naxxramas needs Sunwell, and so on.
- *  - Experience stops at 60 / 70 / 80 / 85 until every raid of Classic / TBC / Wrath /
+ *  - Level caps: experience stops at 60 / 70 / 80 / 85 until every raid of Classic / TBC / Wrath /
  *    Cataclysm has been completed.
  *
  * A raid counts as completed for every player inside the instance when its final boss dies
  * (or the encounter's completion spell credit fires), or when the character already has the
- * raid's completion achievement. Completions are stored in characters.character_raid_progression.
+ * raid's completion achievement. Completions are stored in characters.character_raid_progression
+ * and are recorded even while the module is switched off, so turning it on later is fair.
  *
- * GMs (with .gm on) and playerbots are exempt. Players: .progression; GMs: .progression grant/revoke.
+ * GMs (with .gm on) and playerbots are exempt. Players: .progression; GMs: .progression grant/revoke/on/off.
  *
- * worldserver.conf:
- *   TieredProgression.Enable     = 1
- *   TieredProgression.ExemptBots = 1
+ * Settings live in mod_tiered_progression.conf (next to worldserver.conf, see conf/*.conf.dist)
+ * and are re-read by .reload config. The core hooks it uses (PlayerScript::CanEnterMap,
+ * OnInstanceCreatureDeath, OnInstanceEncounterCredit) do nothing when the module is not built.
  */
 
 #include "ScriptMgr.h"
@@ -25,6 +26,7 @@
 #include "Creature.h"
 #include "DatabaseEnv.h"
 #include "Language.h"
+#include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -32,6 +34,7 @@
 #include "RBAC.h"
 #include "WorldSession.h"
 
+#include <boost/filesystem.hpp>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -135,8 +138,11 @@ namespace TieredProgression
         { 85, EXP_CATA,    "Cataclysm" },
     };
 
-    static bool Enabled = true;
+    static bool Enabled = true;     // master switch
+    static bool RaidLocks = true;   // tier N raids need tier N-1
+    static bool LevelCaps = true;   // 60/70/80/85 caps
     static bool ExemptBots = true;
+    static bool Announce = true;
 
     static std::mutex CacheLock;
     static std::unordered_map<uint32, std::set<uint32>> Completed; // guid low -> raid map ids
@@ -225,6 +231,8 @@ namespace TieredProgression
     // Level at which this player's experience currently stops (0 = no cap).
     LevelGate const* ActiveLevelGate(Player* player)
     {
+        if (!Enabled || !LevelCaps)
+            return nullptr;
         for (LevelGate const& gate : LevelGates)
             if (player->GetLevel() <= gate.level && !MissingRaidsOfExpansion(player, gate.expansion).empty())
                 return &gate;
@@ -253,7 +261,7 @@ namespace TieredProgression
             }
             CharacterDatabase.PExecute("INSERT IGNORE INTO character_raid_progression (guid, map_id, completed_at) VALUES (%u, %u, UNIX_TIMESTAMP())", guid, raid.mapId);
 
-            if (alreadyComplete || !player->GetSession() || player->GetSession()->IsBot())
+            if (!Enabled || alreadyComplete || !player->GetSession() || player->GetSession()->IsBot())
                 continue;
 
             ChatHandler handler(player->GetSession());
@@ -267,7 +275,7 @@ namespace TieredProgression
                     handler.PSendSysMessage("|cff00ff00[Progression]|r %s cleared. You have completed every raid tier!", Tiers[tier].name);
             }
 
-            if (!expansionWasComplete && MissingRaidsOfExpansion(player, Tiers[tier].expansion).empty())
+            if (LevelCaps && !expansionWasComplete && MissingRaidsOfExpansion(player, Tiers[tier].expansion).empty())
                 for (LevelGate const& gate : LevelGates)
                     if (gate.expansion == Tiers[tier].expansion)
                         handler.PSendSysMessage("|cff00ff00[Progression]|r All %s raids completed: you can now level past %u.", gate.name, gate.level);
@@ -282,10 +290,44 @@ class tiered_progression_world : public WorldScript
 public:
     tiered_progression_world() : WorldScript("tiered_progression_world") { }
 
-    void OnConfigLoad(bool /*reload*/) override
+    void OnConfigLoad(bool reload) override
     {
+        // Like mod_playerbots: the module has its own .conf next to worldserver.conf. Reload re-reads it
+        // through ConfigMgr::Reload because it is registered with keepOnReload.
+        if (!reload)
+        {
+            boost::filesystem::path dir = boost::filesystem::path(sConfigMgr->GetFilename()).parent_path();
+            std::string file = (dir / "mod_tiered_progression.conf").generic_string();
+            if (!boost::filesystem::exists(file))
+                file += ".dist";
+
+            std::string error;
+            if (sConfigMgr->LoadAdditionalFile(file, true, error))
+                TC_LOG_INFO("server.loading", "mod_tiered_progression: loaded %s", file.c_str());
+            else
+                TC_LOG_WARN("server.loading", "mod_tiered_progression: no config (%s), using defaults", error.c_str());
+        }
+
         Enabled = sConfigMgr->GetBoolDefault("TieredProgression.Enable", true);
+        RaidLocks = sConfigMgr->GetBoolDefault("TieredProgression.RaidLocks", true);
+        LevelCaps = sConfigMgr->GetBoolDefault("TieredProgression.LevelCaps", true);
         ExemptBots = sConfigMgr->GetBoolDefault("TieredProgression.ExemptBots", true);
+        Announce = sConfigMgr->GetBoolDefault("TieredProgression.Announce", true);
+
+        TC_LOG_INFO("server.loading", "mod_tiered_progression: %s (raid locks %s, level caps %s)",
+            Enabled ? "enabled" : "disabled", RaidLocks ? "on" : "off", LevelCaps ? "on" : "off");
+    }
+
+    void OnStartup() override
+    {
+        // The DB updater only scans the core and mod_playerbots, so the module creates its own table.
+        CharacterDatabase.DirectExecute(
+            "CREATE TABLE IF NOT EXISTS `character_raid_progression` ("
+            "`guid` INT UNSIGNED NOT NULL COMMENT 'characters.guid', "
+            "`map_id` SMALLINT UNSIGNED NOT NULL COMMENT 'raid map id', "
+            "`completed_at` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'unix time', "
+            "PRIMARY KEY (`guid`, `map_id`)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod_tiered_progression raid completions'");
     }
 };
 
@@ -300,6 +342,9 @@ public:
 
         if (IsExempt(player))
             return;
+
+        if (Announce)
+            ChatHandler(player->GetSession()).SendSysMessage("This server is running the |cff4CFF00tiered progression |rmodule. Type .progression to see your raid progress.");
 
         if (LevelGate const* gate = ActiveLevelGate(player))
             if (player->GetLevel() + 5 >= gate->level)
@@ -319,7 +364,7 @@ public:
     bool CanEnterMap(Player* player, uint32 mapId) override
     {
         Raid const* raid = FindRaid(mapId);
-        if (!raid || raid->tier == 0 || IsExempt(player))
+        if (!raid || raid->tier == 0 || !RaidLocks || IsExempt(player))
             return true;
 
         // Already inside (e.g. relog or moving between parts of the same raid)
@@ -390,9 +435,6 @@ public:
 
     void OnInstanceCreatureDeath(Creature* victim) override
     {
-        if (!Enabled)
-            return;
-
         Raid const* raid = FindRaid(victim->GetMapId());
         if (!raid)
             return;
@@ -407,7 +449,7 @@ public:
 
     void OnInstanceEncounterCredit(Map* instance, uint32 creditType, uint32 creditEntry) override
     {
-        if (!Enabled || creditType != ENCOUNTER_CREDIT_CAST_SPELL)
+        if (creditType != ENCOUNTER_CREDIT_CAST_SPELL)
             return;
 
         Raid const* raid = FindRaid(instance->GetId());
@@ -434,6 +476,8 @@ public:
         {
             { "grant",  &HandleGrant,  rbac::RBAC_PERM_COMMAND_LEVELUP,  Trinity::ChatCommands::Console::No },
             { "revoke", &HandleRevoke, rbac::RBAC_PERM_COMMAND_LEVELUP,  Trinity::ChatCommands::Console::No },
+            { "on",     &HandleOn,     rbac::RBAC_PERM_COMMAND_RELOAD_CONFIG, Trinity::ChatCommands::Console::Yes },
+            { "off",    &HandleOff,    rbac::RBAC_PERM_COMMAND_RELOAD_CONFIG, Trinity::ChatCommands::Console::Yes },
             { "",       &HandleStatus, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
         };
         static std::vector<ChatCommand> commandTable =
@@ -457,11 +501,12 @@ public:
 
         if (!Enabled)
         {
-            handler->SendSysMessage("Tiered progression is disabled on this realm.");
+            handler->SendSysMessage("Tiered progression is disabled on this realm (raid completions are still recorded).");
             return true;
         }
 
-        handler->PSendSysMessage("|cffffd000Raid progression for %s|r", player->GetName().c_str());
+        handler->PSendSysMessage("|cffffd000Raid progression for %s|r (raid locks %s, level caps %s)", player->GetName().c_str(),
+            RaidLocks ? "on" : "off", LevelCaps ? "on" : "off");
         bool previousTierDone = true;
         for (uint8 tier = 0; tier < Tiers.size(); ++tier)
         {
@@ -531,11 +576,23 @@ public:
         return true;
     }
 
+    // Runtime switch; the config file value comes back on .reload config or restart.
+    static bool SetEnabled(ChatHandler* handler, bool on)
+    {
+        Enabled = on;
+        handler->PSendSysMessage("Tiered progression is now %s until the next .reload config or restart. "
+            "Set TieredProgression.Enable in mod_tiered_progression.conf to make it permanent.", on ? "ON" : "OFF");
+        return true;
+    }
+
+    static bool HandleOn(ChatHandler* handler, char const* /*args*/) { return SetEnabled(handler, true); }
+    static bool HandleOff(ChatHandler* handler, char const* /*args*/) { return SetEnabled(handler, false); }
+
     static bool HandleGrant(ChatHandler* handler, char const* args) { return ChangeProgress(handler, args, true); }
     static bool HandleRevoke(ChatHandler* handler, char const* args) { return ChangeProgress(handler, args, false); }
 };
 
-void AddSC_tiered_progression()
+void AddSC_mod_tiered_progression()
 {
     new tiered_progression_world();
     new tiered_progression_player();

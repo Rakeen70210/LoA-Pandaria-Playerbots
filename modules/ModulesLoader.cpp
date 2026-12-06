@@ -21,6 +21,7 @@
 // Includes list
 void AddSC_mod_exemple();
 void AddSC_mod_playerbots();
+void AddSC_mod_tiered_progression();
 
 
 #include "ModulesLoader.h"
@@ -31,5 +32,6 @@ void AddModulesScripts()
     // Modules
         AddSC_mod_exemple();
     AddSC_mod_playerbots();
+    AddSC_mod_tiered_progression();
 
 }

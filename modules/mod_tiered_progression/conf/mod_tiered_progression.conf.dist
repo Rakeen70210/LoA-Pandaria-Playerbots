@@ -1,0 +1,49 @@
+[worldserver]
+
+###################################################################################################
+# mod_tiered_progression
+#
+# Copy this file next to worldserver.conf as mod_tiered_progression.conf and edit it there.
+# If only the .dist file is found, it is used as-is. Changes apply with .reload config.
+###################################################################################################
+
+#
+#    TieredProgression.Enable
+#        Description: Master switch. When off, players are not locked out of raids and XP is not
+#                     capped, but raid completions are still recorded so the rules are fair if the
+#                     module is turned on later. GMs can also flip it at runtime with
+#                     .progression on / .progression off (reverts on .reload config / restart).
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+
+TieredProgression.Enable = 1
+
+#
+#    TieredProgression.RaidLocks
+#        Description: A raid needs every raid of the previous tier (Sunwell needs Black Temple and
+#                     Mount Hyjal, Karazhan needs the Ahn'Qiraj tier, ...).
+#        Default:     1 - (Enabled)
+
+TieredProgression.RaidLocks = 1
+
+#
+#    TieredProgression.LevelCaps
+#        Description: Experience stops at 60 / 70 / 80 / 85 until every Classic / TBC / Wrath /
+#                     Cataclysm raid is complete. Characters already above a cap are not affected.
+#        Default:     1 - (Enabled)
+
+TieredProgression.LevelCaps = 1
+
+#
+#    TieredProgression.ExemptBots
+#        Description: Playerbots ignore raid locks and level caps.
+#        Default:     1 - (Exempt)
+
+TieredProgression.ExemptBots = 1
+
+#
+#    TieredProgression.Announce
+#        Description: Tell players on login that the module is running.
+#        Default:     1 - (Enabled)
+
+TieredProgression.Announce = 1

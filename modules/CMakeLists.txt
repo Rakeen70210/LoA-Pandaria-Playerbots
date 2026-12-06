@@ -34,7 +34,23 @@ if(NOT PLAYERBOTS)
     list(REMOVE_ITEM VALID_MODULES "mod_playerbots")
 endif()
 
+# Build-time switch, like AzerothCore's DISABLED_AC_MODULES:
+#   cmake -DDISABLED_MODULES="mod_tiered_progression;mod_exemple" ..
+# A disabled module is not compiled at all. Runtime switches live in each module's .conf.
+set(DISABLED_MODULES "" CACHE STRING "Semicolon separated list of modules/ folders not to build")
+foreach(MODULE ${DISABLED_MODULES})
+    list(REMOVE_ITEM VALID_MODULES ${MODULE})
+endforeach()
+
 message(STATUS "Modules : ${VALID_MODULES}")
+
+# Ship each module's conf/*.conf.dist next to worldserver.conf.dist
+foreach(MODULE ${VALID_MODULES})
+    file(GLOB MODULE_CONF_FILES "${CMAKE_CURRENT_SOURCE_DIR}/${MODULE}/conf/*.conf.dist")
+    if(MODULE_CONF_FILES AND CONF_DIR)
+        install(FILES ${MODULE_CONF_FILES} DESTINATION ${CONF_DIR})
+    endif()
+endforeach()
 
 # Ajout des fichiers dans les groupes Visual Studio
 set(MODULES_SOURCES "")

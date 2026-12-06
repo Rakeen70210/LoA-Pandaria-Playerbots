@@ -4221,22 +4221,6 @@ Transmogrification.SetCopperCost = 0
 ###################################################################################################
 
 ###################################################################################################
-# TIERED PROGRESSION
-#
-#    TieredProgression.Enable
-#        Description: Raids require every raid of the previous tier (Sunwell needs Black Temple and
-#                     Mount Hyjal, Karazhan needs Ahn'Qiraj, ...), and experience stops at 60/70/80/85
-#                     until every Classic/TBC/Wrath/Cataclysm raid is complete. Status: .progression
-#        Default:     1 - (Enabled)
-#
-#    TieredProgression.ExemptBots
-#        Description: Playerbots ignore raid locks and level caps.
-#        Default:     1 - (Exempt)
-
-TieredProgression.Enable = 1
-TieredProgression.ExemptBots = 1
-
-###################################################################################################
 # SOLOCRAFT
 
 Solocraft.Enable = 0

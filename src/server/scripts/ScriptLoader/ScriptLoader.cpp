@@ -2221,7 +2221,6 @@ void AddSC_custom_reward();
 void AddSC_boost_profession();
 void AddSC_custom_items();
 void AddSC_solocraft_system();
-void AddSC_tiered_progression();
 void AddSC_battle_pay_items();
 
 void AddCustomScripts()
@@ -2238,7 +2237,6 @@ void AddCustomScripts()
 //AddSC_boost_profession();
 //AddSC_custom_items();
 	AddSC_solocraft_system();
-	AddSC_tiered_progression();
 
 #endif
     AddSC_Anticheat();
