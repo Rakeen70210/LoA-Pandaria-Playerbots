@@ -820,6 +820,16 @@ public:
     // Called when a player changes to a new map (after moving to new map)
     virtual void OnMapChanged(Player* /*player*/) { }
 
+    // Called from MapManager::CanPlayerEnter for dungeon/raid maps (after the GM bypass). Return false to deny entry;
+    // the script is responsible for telling the player why.
+    virtual bool CanEnterMap(Player* /*player*/, uint32 /*mapId*/) { return true; }
+
+    // Called when a creature dies (by any means that goes through Unit::Kill) on a dungeon/raid map.
+    virtual void OnInstanceCreatureDeath(Creature* /*victim*/) { }
+
+    // Called from InstanceScript::UpdateEncounterState for every encounter credit (kill or spell credit).
+    virtual void OnInstanceEncounterCredit(Map* /*instance*/, uint32 /*creditType*/, uint32 /*creditEntry*/) { }
+
     virtual void OnUpdate(Player* /*player*/, uint32 /*diff*/) { }
 
     // Called when a player selects an option in a player gossip window
@@ -1231,6 +1241,9 @@ public: /* PlayerScript */
     void OnPlayerDelete(ObjectGuid guid);
     void OnPlayerSave(Player* player);
     void OnPlayerBindToInstance(Player* player, Difficulty difficulty, uint32 mapid, bool permanent);
+    bool CanPlayerEnterMap(Player* player, uint32 mapId);
+    void OnInstanceCreatureDeath(Creature* victim);
+    void OnInstanceEncounterCredit(Map* instance, uint32 creditType, uint32 creditEntry);
     void OnPlayerUpdateZone(Player* player, uint32 newZone, uint32 newArea);
     void OnUpdate(Player* player, uint32 diff);
     void OnGossipSelect(Player* player, uint32 menu_id, uint32 sender, uint32 action);

@@ -24,6 +24,7 @@
 #include "Group.h"
 #include "InstanceSaveMgr.h"
 #include "InstanceScript.h"
+#include "ScriptMgr.h"
 #include "Language.h"
 #include "Log.h"
 #include "MapInstanced.h"
@@ -280,6 +281,9 @@ bool MapManager::CanPlayerEnter(uint32 mapid, Player* player, bool loginCheck)
     //Bypass checks for GMs
     if (player->IsGameMaster())
         return true;
+
+    if (!sScriptMgr->CanPlayerEnterMap(player, mapid))
+        return false;
 
     char const* mapName = entry->name;
 

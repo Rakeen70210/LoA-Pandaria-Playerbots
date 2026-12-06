@@ -30,6 +30,7 @@
 #include "WorldSession.h"
 #include "Opcodes.h"
 #include "ScenarioMgr.h"
+#include "ScriptMgr.h"
 #include "GuildMgr.h"
 #include "SpellHistory.h"
 #include "Config.h"
@@ -803,6 +804,8 @@ bool InstanceScript::IsWipe(float range, Unit* source)
 
 void InstanceScript::UpdateEncounterState(EncounterCreditType type, uint32 creditEntry, Unit* /*source*/)
 {
+    sScriptMgr->OnInstanceEncounterCredit(instance, uint32(type), creditEntry);
+
     DungeonEncounterList const* encounters = sObjectMgr->GetDungeonEncounterList(instance->GetId(), instance->GetDifficulty());
     if (!encounters)
         return;

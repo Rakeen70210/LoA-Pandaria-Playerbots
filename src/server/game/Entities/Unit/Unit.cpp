@@ -16370,6 +16370,9 @@ void Unit::Kill(Unit* victim, bool durabilityLoss, SpellInfo const* spellInfo)
         if (victimAI)
             victimAI->JustDied(this);
 
+        if (creature->GetMap()->IsDungeon())
+            sScriptMgr->OnInstanceCreatureDeath(creature);
+
         if (TempSummon* summon = creature->ToTempSummon())
             if (Unit* summoner = summon->GetSummoner())
                 if (summoner->ToCreature() && summoner->IsAIEnabled)

@@ -1616,6 +1616,25 @@ void ScriptMgr::OnPlayerBindToInstance(Player* player, Difficulty difficulty, ui
     FOREACH_SCRIPT(PlayerScript)->OnBindToInstance(player, difficulty, mapid, permanent);
 }
 
+bool ScriptMgr::CanPlayerEnterMap(Player* player, uint32 mapId)
+{
+    bool allowed = true;
+    FOR_SCRIPTS_RET(PlayerScript, itr, end, true)
+        if (!itr->second->CanEnterMap(player, mapId))
+            allowed = false;
+    return allowed;
+}
+
+void ScriptMgr::OnInstanceCreatureDeath(Creature* victim)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnInstanceCreatureDeath(victim);
+}
+
+void ScriptMgr::OnInstanceEncounterCredit(Map* instance, uint32 creditType, uint32 creditEntry)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnInstanceEncounterCredit(instance, creditType, creditEntry);
+}
+
 void ScriptMgr::OnUpdate(Player* player, uint32 diff)
 {
     //#ifdef ELUNA
