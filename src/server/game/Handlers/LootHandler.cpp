@@ -435,7 +435,7 @@ void WorldSession::DoLootRelease(ObjectGuid guid)
     player->RemoveLootedObject(guid);
 
     // Closing a personal chest never changes the shared object's loot or respawn state.
-    if (player->ReleaseDiscoveryLoot(guid))
+    if (player->ReleasePersonalChestLoot(guid))
         return;
 
     if (!player->IsInWorld())

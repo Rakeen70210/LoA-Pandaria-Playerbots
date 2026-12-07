@@ -1179,8 +1179,8 @@ void GameObject::ForcedDespawn(uint32 msTimeToDespawn /*= 0*/)
 bool GameObject::ActivateToQuest(Player* target) const
 {
     // The client uses these same per-viewer activation flags for chest sparkle.
-    if (Player::GetDiscoveryClaimId(this))
-        return target->CanLootDiscovery(this);
+    if (Player::GetPersonalChestClaimId(this))
+        return target->CanLootPersonalChest(this);
 
     if (target->HasQuestForGO(GetEntry()))
         return true;
@@ -1400,7 +1400,7 @@ void GameObject::Use(Unit* user)
             return;
         }
         case GAMEOBJECT_TYPE_CHEST:                         //3
-            if (Player::GetDiscoveryClaimId(this))
+            if (Player::GetPersonalChestClaimId(this))
             {
                 if (Player* player = user->ToPlayer())
                     player->SendLoot(GetGUID(), LOOT_CORPSE);
@@ -1628,16 +1628,11 @@ void GameObject::Use(Unit* user)
 
                     int32 skill = player->GetSkillValue(SKILL_FISHING);
 
-                    // a low fishing skill catches junk instead of a fish (TrinityCore LOOT_MODE_JUNK_FISH)
-                    int32 chance;
+                    // since Cataclysm a fish no longer gets away because of a low fishing skill; a module can make a low
+                    // skill catch junk instead (LOOT_FISHING_JUNK, mod_fishing_junk)
+                    int32 chance = 100;
                     if (skill < zone_skill)
-                    {
-                        chance = int32(pow((double)skill / zone_skill, 2) * 100);
-                        if (chance < 1)
-                            chance = 1;
-                    }
-                    else
-                        chance = 100;
+                        sScriptMgr->OnFishingCatchChance(player, skill, zone_skill, chance);
 
                     int32 roll = irand(1, 100);
 

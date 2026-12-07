@@ -4,10 +4,10 @@ spawned. Season 13 vendors have no prices in the data, so each item copies the E
 name after the season word, same inventory type) from the matching season 14 vendor. Unpriced leftovers are dropped
 rather than sold for free.
 
-Writes sql/custom/world/restore_pvp_vendors.sql."""
+Writes modules/mod_restored_sources/data/sql/world/PvPVendors/install.sql."""
 import math, os, subprocess, collections
 
-OUT = os.path.join(os.path.dirname(__file__), '../../../sql/custom/world/restore_pvp_vendors.sql')
+OUT = os.path.join(os.path.dirname(__file__), '../../../modules/mod_restored_sources/data/sql/world/PvPVendors/install.sql')
 SOCK = '/run/loa-mysql/mysql.sock'
 
 def q(sql):

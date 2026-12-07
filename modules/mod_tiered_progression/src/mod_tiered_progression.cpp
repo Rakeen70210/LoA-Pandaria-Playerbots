@@ -23,6 +23,7 @@
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "Config.h"
+#include "ModuleContent.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
 #include "Language.h"
@@ -290,23 +291,10 @@ class tiered_progression_world : public WorldScript
 public:
     tiered_progression_world() : WorldScript("tiered_progression_world") { }
 
-    void OnConfigLoad(bool reload) override
+    void OnConfigLoad(bool /*reload*/) override
     {
-        // Like mod_playerbots: the module has its own .conf next to worldserver.conf. Reload re-reads it
-        // through ConfigMgr::Reload because it is registered with keepOnReload.
-        if (!reload)
-        {
-            boost::filesystem::path dir = boost::filesystem::path(sConfigMgr->GetFilename()).parent_path();
-            std::string file = (dir / "mod_tiered_progression.conf").generic_string();
-            if (!boost::filesystem::exists(file))
-                file += ".dist";
-
-            std::string error;
-            if (sConfigMgr->LoadAdditionalFile(file, true, error))
-                TC_LOG_INFO("server.loading", "mod_tiered_progression: loaded %s", file.c_str());
-            else
-                TC_LOG_WARN("server.loading", "mod_tiered_progression: no config (%s), using defaults", error.c_str());
-        }
+        // The module has its own .conf next to worldserver.conf; .reload config re-reads it.
+        ModuleConfig::Load("mod_tiered_progression");
 
         Enabled = sConfigMgr->GetBoolDefault("TieredProgression.Enable", true);
         RaidLocks = sConfigMgr->GetBoolDefault("TieredProgression.RaidLocks", true);

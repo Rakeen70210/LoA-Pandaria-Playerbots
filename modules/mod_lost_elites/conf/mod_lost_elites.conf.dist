@@ -1,0 +1,60 @@
+[worldserver]
+
+###################################################################################################
+# mod_lost_elites
+#
+# Themed rare elites that drop removed mounts, pets and gear (existing items only). Anyone, players
+# or playerbots, can take the kill and the loot.
+# Copy this file next to worldserver.conf as mod_lost_elites.conf and edit it there.
+# If only the .dist file is found, it is used as-is.
+#
+# Every switch here adds (1) or removes (0) an elite's database rows at the next start: needs a
+# restart. Elites respawn every 10-15 min (Sir Aldric 60-90 min).
+###################################################################################################
+
+#
+#    LostElites.Enable
+#        Description: Master switch. 0 removes every elite below.
+#        Default:     1 - (Enabled)
+
+LostElites.Enable = 1
+
+#
+#    LostElites.<Elite>
+#        Description: One switch per elite.
+#        Default:     1 - (Enabled)
+#
+#        SirAldric          Sir Aldric Mournhelm, Darrowshire, Eastern Plaguelands (50): Argent Avenger, always
+#        ShanZul            Shan'zul, outside Zul'Gurub, Northern Stranglethorn (32): Swift Zulian Tiger 10%
+#        Gornal             Gor'nal, Zeb'Nowa, Ghostlands (20): Amani War Bear 10%, Big Battle Bear 5%,
+#                           Mojo 15%
+#        ThaneMorgoth       Thane Mor'goth, Plaguewood, Eastern Plaguelands (45): Blue Skeletal Warhorse 10%
+#        Korrak             Korrak the Everliving, Ruins of Alterac (28): the 8 classic black PvP war mounts,
+#                           Swift Alliance Steed / Swift Horde Wolf, 5% each (your faction's only)
+#        FrostsaberPhantom  Phantom of Frostsaber Rock, Winterspring (52): Spectral Tiger 10%,
+#                           Swift Spectral Tiger 5%, Guardian Cub 15%
+#        Ghostwing          Ghostwing, Hinterlands (35): Spectral Gryphon / Spectral Wind Rider 10%,
+#                           Gryphon Hatchling 15%
+#        ElderMoonfeather   Elder Moonfeather, Darkshore (18): Moonkin Hatchling (Alliance / Horde) 15%
+#        Cinderpaw          Cinderpaw, Burning Steppes (50): Cinder Kitten 15%
+#        OverseerDrakgor    Overseer Drak'gor, Northern Barrens (20): Gahz'rooki's Summoning Stone 15%
+
+LostElites.SirAldric = 1
+LostElites.ShanZul = 1
+LostElites.Gornal = 1
+LostElites.ThaneMorgoth = 1
+LostElites.Korrak = 1
+LostElites.FrostsaberPhantom = 1
+LostElites.Ghostwing = 1
+LostElites.ElderMoonfeather = 1
+LostElites.Cinderpaw = 1
+LostElites.OverseerDrakgor = 1
+
+#
+#    LostElites.RaidGear
+#        Description: Every kill of Shan'zul, Gor'nal, Thane Mor'goth and Korrak also drops one piece
+#                     of removed gear: old Zul'Gurub, Zul'Aman, Naxxramas (level 60), or Grand
+#                     Marshal's / High Warlord's honor gear.
+#        Default:     1 - (Enabled)
+
+LostElites.RaidGear = 1

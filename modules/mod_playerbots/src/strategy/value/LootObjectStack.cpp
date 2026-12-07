@@ -113,9 +113,9 @@ void LootObject::Refresh(Player* bot, ObjectGuid lootGUID)
     GameObject* go = botAI->GetGameObject(lootGUID);
     if (go && go->isSpawned() && go->GetGoState() == GO_STATE_READY)
     {
-        if (Player::GetDiscoveryClaimId(go))
+        if (Player::GetPersonalChestClaimId(go))
         {
-            if (bot->CanLootDiscovery(go))
+            if (bot->CanLootPersonalChest(go))
                 guid = lootGUID;
             return;
         }

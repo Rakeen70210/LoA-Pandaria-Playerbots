@@ -1,0 +1,25 @@
+[worldserver]
+
+###################################################################################################
+# mod_fishing_junk
+#
+# Copy this file next to worldserver.conf as mod_fishing_junk.conf and edit it there.
+# If only the .dist file is found, it is used as-is. Changes apply with .reload config.
+###################################################################################################
+
+#
+#    FishingJunk.Enable
+#        Description: Fishing below the zone's skill catches junk instead of a fish now and then:
+#                     the chance of a fish is (your skill / zone skill)^2. Fishing pools always give
+#                     pool loot. Off: every cast catches a fish, as since Cataclysm.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+
+FishingJunk.Enable = 1
+
+#
+#    FishingJunk.MinChance
+#        Description: Lowest chance (percent) of catching a fish, however low the skill.
+#        Default:     1
+
+FishingJunk.MinChance = 1

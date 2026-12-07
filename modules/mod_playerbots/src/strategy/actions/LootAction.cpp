@@ -276,9 +276,9 @@ bool OpenLootAction::DoLoot(LootObject& lootObject)
     if (go && go->HasFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_NOT_SELECTABLE))
         return false;
 
-    if (Player::GetDiscoveryClaimId(go))
+    if (Player::GetPersonalChestClaimId(go))
     {
-        if (!bot->CanLootDiscovery(go))
+        if (!bot->CanLootPersonalChest(go))
             return false;
         go->Use(bot);
         return bot->GetLootGUID() == go->GetGUID();

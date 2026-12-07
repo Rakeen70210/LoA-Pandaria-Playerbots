@@ -1,0 +1,27 @@
+[worldserver]
+
+###################################################################################################
+# mod_discovery_caches
+#
+# Copy this file next to worldserver.conf as mod_discovery_caches.conf and edit it there.
+# If only the .dist file is found, it is used as-is.
+###################################################################################################
+
+#
+#    DiscoveryCaches.Enable
+#        Description: 578 hidden world caches (3 in Duskwood, 575 in 115 zones), one stock item each.
+#                     Every character can loot every cache once; a cache is never used up for others.
+#                     Turning this off removes the caches from the world database at the next start
+#                     (turning it on puts them back). Claims are kept either way. Needs a restart.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+
+DiscoveryCaches.Enable = 1
+
+#
+#    DiscoveryCaches.AllowBots
+#        Description: Playerbots may loot caches too (each bot once). Applies on .reload config.
+#        Default:     1 - (Allowed)
+#                     0 - (Players only)
+
+DiscoveryCaches.AllowBots = 1

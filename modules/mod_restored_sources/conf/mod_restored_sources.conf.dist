@@ -1,0 +1,68 @@
+[worldserver]
+
+###################################################################################################
+# mod_restored_sources
+#
+# MoP 5.4.8 item sources that existed on retail but were missing from this server's data.
+# Copy this file next to worldserver.conf as mod_restored_sources.conf and edit it there.
+# If only the .dist file is found, it is used as-is.
+#
+# Every switch here adds (1) or removes (0) database content at the next start: needs a restart.
+###################################################################################################
+
+#
+#    RestoredSources.Enable
+#        Description: Master switch. 0 removes everything below.
+#        Default:     1 - (Enabled)
+
+RestoredSources.Enable = 1
+
+#
+#    RestoredSources.PvPVendors
+#        Description: Season 12-15 PvP quartermasters (honor, conquest, elite, weapon) next to the
+#                     current ones on the Serpent's Spine. Season 13 prices are copied from the
+#                     matching season 14 gear.
+#        Default:     1
+
+RestoredSources.PvPVendors = 1
+
+#
+#    RestoredSources.ScenarioCaches
+#        Description: Cache of Treasures / Greater Cache of Treasures from scenarios also drop the
+#                     item level 450/463 rare and 476 epic armor sets, picked for your loot spec.
+#        Default:     1
+
+RestoredSources.ScenarioCaches = 1
+
+#
+#    RestoredSources.BurdenOfEternity
+#        Description: Carrying a Burden of Eternity while opening a Timeless armor token or cache
+#                     gives the item level 535 piece (and uses up the Burden).
+#        Default:     1
+
+RestoredSources.BurdenOfEternity = 1
+
+#
+#    RestoredSources.MountsAndPets
+#        Description: Mount / pet rewards of six achievements, Heavenly Onyx Cloud Serpent (Sha of
+#                     Anger), Son of Galleon, Living Sandling and Dark Quivering Blob (Throne of
+#                     Thunder), Darkmoon Eye, Jade Crane Chick (Pandaren pet trainers), Experiment
+#                     12-B and Life-Binder's Handmaiden (Dragon Soul), Mysterious Egg (Geen).
+#        Default:     1
+
+RestoredSources.MountsAndPets = 1
+
+#
+#    RestoredSources.GarroshWeapons
+#        Description: Garrosh Hellscream drops his 11 Normal / 11 Heroic "Hellscream's" weapons.
+#        Default:     1
+
+RestoredSources.GarroshWeapons = 1
+
+#
+#    RestoredSources.QuestGivers
+#        Description: Quest givers / turn-ins for 29 quests that were live in 5.4.8 (Beasts of
+#                     Fable, the Pandaren Spirit Tamers, ...).
+#        Default:     1
+
+RestoredSources.QuestGivers = 1

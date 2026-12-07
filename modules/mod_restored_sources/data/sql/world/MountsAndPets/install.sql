@@ -45,17 +45,6 @@ INSERT INTO conditions (SourceTypeOrReferenceId, SourceGroup, SourceEntry, Sourc
 (23, 63596, 88148, 0, 0, 16, 0, 50331648, 0, 0, 'Audrey Burnhep - Jade Crane Chick - Pandaren only'),
 (23, 63626, 88148, 0, 0, 16, 0, 50331648, 0, 0, 'Varzok - Jade Crane Chick - Pandaren only');
 
--- ---------------------------------------------------------------- Garrosh Hellscream: his 11 "Hellscream's" weapons
--- (Encounter Journal, Normal 104399-104409 / Heroic 105683-105693) were missing from his loot; all pieces now share
--- the drop at equal chance.
-UPDATE reference_loot_template SET ChanceOrQuestChance = 0 WHERE entry IN (103901, 104651);
-DELETE FROM reference_loot_template WHERE (entry = 103901 AND item BETWEEN 104399 AND 104409)
-                                       OR (entry = 104651 AND item BETWEEN 105683 AND 105693);
-INSERT INTO reference_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount)
-SELECT 103901, entry, 0, '', 1, 1, 1 FROM item_template WHERE entry BETWEEN 104399 AND 104409;
-INSERT INTO reference_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount)
-SELECT 104651, entry, 0, '', 1, 1, 1 FROM item_template WHERE entry BETWEEN 105683 AND 105693;
-
 -- ---------------------------------------------------------------- Dragon Soul mounts
 -- Experiment 12-B: Ultraxion (all sizes / difficulties); Life-Binder's Handmaiden: Madness of Deathwing heroic
 DELETE FROM creature_loot_template WHERE entry = 55294 AND item = 78919;

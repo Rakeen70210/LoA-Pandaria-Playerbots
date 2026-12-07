@@ -1,0 +1,19 @@
+[worldserver]
+
+###################################################################################################
+# mod_creature_damage
+#
+# Copy this file next to worldserver.conf as mod_creature_damage.conf and edit it there.
+# If only the .dist file is found, it is used as-is.
+###################################################################################################
+
+#
+#    CreatureDamage.Enable
+#        Description: Creature melee damage from the client's NpcDamageByClass tables. Classic
+#                     creatures hit about 1.1-2x harder, Outland/Northrend about 2.5x, Cataclysm
+#                     level 81-85 up to 14x; Pandaria is unchanged. Off restores the original
+#                     creature_classlevelstats damage values. Needs a restart.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+
+CreatureDamage.Enable = 1

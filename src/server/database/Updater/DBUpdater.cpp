@@ -387,6 +387,23 @@ void DBUpdater<T>::Apply(DatabaseWorkerPool<T>& pool, std::string const& query)
 }
 
 template<class T>
+bool DBUpdater<T>::ApplyFileChecked(DatabaseWorkerPool<T>& pool, std::string const& path)
+{
+    if (!DBUpdaterUtil::CheckExecutable())
+        return false;
+
+    try
+    {
+        ApplyFile(pool, Path(path));
+    }
+    catch (UpdateException&)
+    {
+        return false;
+    }
+    return true;
+}
+
+template<class T>
 void DBUpdater<T>::ApplyFile(DatabaseWorkerPool<T>& pool, Path const& path)
 {
     DBUpdater<T>::ApplyFile(pool, pool.GetConnectionInfo()->host, pool.GetConnectionInfo()->user, pool.GetConnectionInfo()->password,
@@ -479,4 +496,4 @@ template class TC_DATABASE_API DBUpdater<WorldDatabaseConnection>;
 template class TC_DATABASE_API DBUpdater<CharacterDatabaseConnection>;
 #ifdef PLAYERBOTS
 template class TC_DATABASE_API DBUpdater<PlayerbotsDatabaseConnection>;
-#endif
+#endif

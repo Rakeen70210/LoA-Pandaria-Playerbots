@@ -830,6 +830,13 @@ public:
     // Called from InstanceScript::UpdateEncounterState for every encounter credit (kill or spell credit).
     virtual void OnInstanceEncounterCredit(Map* /*instance*/, uint32 /*creditType*/, uint32 /*creditEntry*/) { }
 
+    // Called when a fishing bobber is reeled in below the zone's fishing skill. `chance` (percent, default 100: since
+    // Cataclysm a fish never gets away) is the chance to catch a fish; a failed roll catches junk (LOOT_FISHING_JUNK).
+    virtual void OnFishingCatchChance(Player* /*player*/, int32 /*skill*/, int32 /*zoneSkill*/, int32& /*chance*/) { }
+
+    // Called when a Timeless Isle armor token / cache creates its item, before it is stored: a script may swap the item.
+    virtual void OnCreateTimelessItem(Player* /*player*/, uint32& /*itemId*/) { }
+
     virtual void OnUpdate(Player* /*player*/, uint32 /*diff*/) { }
 
     // Called when a player selects an option in a player gossip window
@@ -1010,6 +1017,14 @@ public:
     // items
     virtual void OnItemDelFromDB(CharacterDatabaseTransaction /*trans*/, ObjectGuid /*itemGuid*/) { }
     virtual void OnMirrorImageDisplayItem(const Item* /*item*/, uint32& /*display*/) { }
+
+    // Personal chests: a chest for which a script returns a claim id here opens a private loot window for every player
+    // (Player::SendLoot) and can be looted once per character. The claim is stored as a rewarded-quest id
+    // (character_queststatus_rewarded), so the id must not be a real quest. Return 0 for every other object.
+    virtual uint32 GetPersonalChestClaimId(GameObject const* /*go*/) { return 0; }
+
+    // Personal chests: return false to keep `player` (for example a playerbot) from looting the chest.
+    virtual bool CanLootPersonalChest(Player const* /*player*/, GameObject const* /*go*/) { return true; }
 };
 
 // Placed here due to ScriptRegistry::AddScript dependency.
@@ -1244,6 +1259,8 @@ public: /* PlayerScript */
     bool CanPlayerEnterMap(Player* player, uint32 mapId);
     void OnInstanceCreatureDeath(Creature* victim);
     void OnInstanceEncounterCredit(Map* instance, uint32 creditType, uint32 creditEntry);
+    void OnFishingCatchChance(Player* player, int32 skill, int32 zoneSkill, int32& chance);
+    void OnCreateTimelessItem(Player* player, uint32& itemId);
     void OnPlayerUpdateZone(Player* player, uint32 newZone, uint32 newArea);
     void OnUpdate(Player* player, uint32 diff);
     void OnGossipSelect(Player* player, uint32 menu_id, uint32 sender, uint32 action);
@@ -1289,6 +1306,8 @@ public: /* GameEventScript */
 public: /* GlobalScript */
     void OnGlobalItemDelFromDB(CharacterDatabaseTransaction trans, ObjectGuid itemGuid);
     void OnGlobalMirrorImageDisplayItem(const Item* item, uint32& display);
+    uint32 GetPersonalChestClaimId(GameObject const* go);
+    bool CanLootPersonalChest(Player const* player, GameObject const* go);
 
 public: /* UnitScript */
 

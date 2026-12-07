@@ -1635,6 +1635,16 @@ void ScriptMgr::OnInstanceEncounterCredit(Map* instance, uint32 creditType, uint
     FOREACH_SCRIPT(PlayerScript)->OnInstanceEncounterCredit(instance, creditType, creditEntry);
 }
 
+void ScriptMgr::OnFishingCatchChance(Player* player, int32 skill, int32 zoneSkill, int32& chance)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnFishingCatchChance(player, skill, zoneSkill, chance);
+}
+
+void ScriptMgr::OnCreateTimelessItem(Player* player, uint32& itemId)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnCreateTimelessItem(player, itemId);
+}
+
 void ScriptMgr::OnUpdate(Player* player, uint32 diff)
 {
     //#ifdef ELUNA
@@ -1860,6 +1870,22 @@ void ScriptMgr::OnGlobalItemDelFromDB(CharacterDatabaseTransaction trans, Object
 void ScriptMgr::OnGlobalMirrorImageDisplayItem(const Item* item, uint32& display)
 {
     FOREACH_SCRIPT(GlobalScript)->OnMirrorImageDisplayItem(item, display);
+}
+
+uint32 ScriptMgr::GetPersonalChestClaimId(GameObject const* go)
+{
+    FOR_SCRIPTS_RET(GlobalScript, itr, end, 0)
+        if (uint32 claimId = itr->second->GetPersonalChestClaimId(go))
+            return claimId;
+    return 0;
+}
+
+bool ScriptMgr::CanLootPersonalChest(Player const* player, GameObject const* go)
+{
+    FOR_SCRIPTS_RET(GlobalScript, itr, end, true)
+        if (!itr->second->CanLootPersonalChest(player, go))
+            return false;
+    return true;
 }
 
 // Unit

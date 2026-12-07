@@ -82,6 +82,7 @@ void HeapProf_MeasureEnd(int64_t& bytes, int64_t& count);
 #include "CreatureGroups.h"
 #include "Transport.h"
 #include "ScriptMgr.h"
+#include "ModuleContent.h"
 #include "AddonMgr.h"
 #include "LFGMgr.h"
 #include "LFGAnyLevel.h"                // #702: LFG.AnyLevel.* (off by default)
@@ -1806,6 +1807,9 @@ void World::SetInitialWorldSettings()
 
     ///- Initialize config settings
     LoadConfigSettings();
+
+    ///- Install or remove toggleable module content (modules/*/data/sql) before any world table is loaded
+    ModuleContent::Apply();
 
     sAccountMgr->LoadRBAC();
 

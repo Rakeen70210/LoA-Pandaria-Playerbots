@@ -1,8 +1,14 @@
--- Lost-gear elites: themed elite creatures guarding otherwise-unobtainable stock items.
--- Creature entries 620001+, spawn guids 5330001+. Normal shared creature loot; anyone (players or bots) can take the kill.
--- Run with worldserver stopped (or restart afterwards). Collisions abort via primary keys.
-USE world;
-START TRANSACTION;
+-- 620001 Sir Aldric Mournhelm <Fallen Argent Champion>, Darrowshire (Eastern Plaguelands): always drops the Argent Avenger (13246).
+-- Respawn 60-90 min. Hand-written (not generated).
+
+DELETE FROM creature WHERE guid = 5330001;
+DELETE FROM creature_template_addon WHERE entry = 620001;
+DELETE FROM smart_scripts WHERE source_type = 0 AND entryorguid = 620001;
+DELETE FROM creature_text WHERE CreatureID = 620001;
+DELETE FROM creature_loot_template WHERE entry = 620001;
+DELETE FROM creature_equip_template WHERE CreatureID = 620001;
+DELETE FROM creature_template_model WHERE CreatureID = 620001;
+DELETE FROM creature_template WHERE entry = 620001;
 
 -- 620001 Sir Aldric Mournhelm -> Argent Avenger (13246), Darrowshire, Eastern Plaguelands.
 CREATE TEMPORARY TABLE lge_ct SELECT * FROM creature_template WHERE entry=10938;   -- Redpath the Corrupted as donor
@@ -41,4 +47,3 @@ INSERT INTO creature (guid,id,map,zoneId,areaId,spawnMask,phaseMask,equipment_id
     orientation,spawntimesecs,spawntimesecs_max,wander_distance,curhealth,MovementType)
 VALUES (5330001,620001,0,139,2262,1,1,1,1427.2,-3693.2,76.2,3.1,3600,5400,0,1,0);
 
-COMMIT;

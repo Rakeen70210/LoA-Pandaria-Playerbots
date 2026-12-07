@@ -1,67 +1,58 @@
 #!/usr/bin/env python3
-"""Generate sql/custom/world/lost_mount_elites.sql: easy-to-farm themed elites (like Sir Aldric) that drop removed
-mounts / battle pets and, where a matching removed raid exists, one piece of that raid's removed gear per kill.
+"""Generate the mod_lost_elites database content (data/sql/world/<Elite>/ and RaidGear/): easy-to-farm themed elites
+(like Sir Aldric, whose files are hand-written) that drop removed mounts / battle pets and, where a matching removed raid
+exists, one piece of that raid's removed gear per kill (RaidGear).
 
-Items are existing stock items only. Gear pools come from unobtainable_items.csv (Wowpedia "Removed <raid> items" /
-"Removed Honor rewards" categories). Re-running regenerates the file; it deletes and recreates its own rows only
-(creature entries 620002-620099, spawn guids 5330002-5330099)."""
-import csv, os, re
+Items are existing stock items only; gear pools are in raid_gear.json. Each elite's files only touch its own creature entry
+(620002-620010) and spawn guid (5330002-5330010)."""
+import json, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
-CSV = os.path.join(HERE, '..', 'unobtainable_items.csv')
-OUT = os.path.join(REPO, 'sql', 'custom', 'world', 'lost_mount_elites.sql')
+OUT_DIR = os.path.join(HERE, '..', 'data', 'sql', 'world')
 
-rows = list(csv.DictReader(open(CSV, encoding='utf-8')))
-def removed_gear(cat, name_re=None):
-    out = []
-    for r in rows:
-        if not r['status'].startswith('Removed from WoW') or r['category'] not in ('Armor', 'Weapon'):
-            continue
-        if cat not in r['wowpedia'] or 'dev/test' in r['flags']:
-            continue
-        if name_re and not re.match(name_re, r['name']):
-            continue
-        out.append(int(r['item_id']))
-    return sorted(set(out))
+# Removed gear pools per elite / loot group, frozen in raid_gear.json: the Armor / Weapon items of the Wowpedia
+# "Removed <raid> items" / "Removed Honor rewards" categories that the unobtainable-items report listed as removed
+# (contrib/unobtainable-items, before these elites existed - the report now counts them as obtainable).
+RAID_GEAR = {int(k): v for k, v in json.load(open(os.path.join(HERE, 'raid_gear.json'))).items()}
 
 # Each elite: entry, name, subname, display, scale, type (1 beast 6 undead 7 humanoid), unit_class, level,
 # map/zone/area/x/y/z/o, spells [(spell, min, max repeat ms, target 2=victim 1=self)], equip, mount display,
 # drops [(item, chance%)], gear pools [[items], ...] (one guaranteed piece from each pool), aggro / death lines.
 ELITES = [
- dict(entry=620002, name="Shan'zul", sub="the Zulian Stalker", display=11031, scale=1.4, type=1, cls=1, level=32,
+ dict(entry=620002, key='ShanZul', name="Shan'zul", sub="the Zulian Stalker", display=11031, scale=1.4, type=1, cls=1, level=32,
       pos=(0, 33, 19, -11777.0, -1308.0, 65.0, 2.0), spells=[(24331, 6000, 9000, 2), (3242, 12000, 16000, 2)],
-      drops=[(19902, 10)], gear=[removed_gear("Removed Zul'Gurub items")],
+      drops=[(19902, 10)], gear=RAID_GEAR[620002],
       say=None),
- dict(entry=620003, name="Gor'nal", sub="Pride of Nalorakk", display=22464, scale=1.3, type=1, cls=1, level=20,
+ dict(entry=620003, key='Gornal', name="Gor'nal", sub="Pride of Nalorakk", display=22464, scale=1.3, type=1, cls=1, level=20,
       pos=(530, 3433, 3517, 6950.0, -7442.0, 0.0, 3.1), spells=[(15793, 5000, 8000, 2), (15971, 15000, 20000, 1)],
-      drops=[(33809, 10), (38576, 5), (33993, 15)], gear=[removed_gear("Removed Zul'Aman items")],
+      drops=[(33809, 10), (38576, 5), (33993, 15)], gear=RAID_GEAR[620003],
       say=None),
- dict(entry=620004, name="Thane Mor'goth", sub="Deathcharger Captain", display=26546, scale=1.0, type=6, cls=1,
+ dict(entry=620004, key='ThaneMorgoth', name="Thane Mor'goth", sub="Deathcharger Captain", display=26546, scale=1.0, type=6, cls=1,
       level=45, pos=(0, 139, 2277, 3176.0, -3559.0, 0.0, 4.0), mount=10718, equip=(41261, 0, 0),
       spells=[(52373, 5000, 8000, 2), (52372, 9000, 12000, 2), (60949, 15000, 20000, 2)],
-      drops=[(46101, 10)], gear=[removed_gear("Removed Naxxramas items")],
+      drops=[(46101, 10)], gear=RAID_GEAR[620004],
       say=("The necropolis may be gone, but its riders still answer the call!", "Kel'Thuzad... the frozen throne... awaits...")),
- dict(entry=620005, name="Korrak the Everliving", sub="Champion of the Old War", display=7873, scale=1.0, type=7,
+ dict(entry=620005, key='Korrak', name="Korrak the Everliving", sub="Champion of the Old War", display=7873, scale=1.0, type=7,
       cls=1, level=28, pos=(0, 267, 281, 519.0, -321.0, 0.0, 3.5), equip=(1910, 0, 0),
       spells=[(15496, 5000, 8000, 2), (16727, 12000, 16000, 1)],
       drops=[(18241, 5), (18242, 5), (18243, 5), (18244, 5), (49044, 5),
              (18245, 5), (18246, 5), (18247, 5), (18248, 5), (49046, 5)],
-      gear=[removed_gear('Removed Honor rewards', r"Grand Marshal's"), removed_gear('Removed Honor rewards', r"High Warlord's")],
+      gear=RAID_GEAR[620005],
       say=("The valley is quiet, but Korrak never stops fighting!", "Korrak... will... return...")),
- dict(entry=620006, name="Phantom of Frostsaber Rock", sub=None, display=21973, scale=1.2, type=1, cls=1, level=52,
+ dict(entry=620006, key='FrostsaberPhantom', name="Phantom of Frostsaber Rock", sub=None, display=21973, scale=1.2, type=1, cls=1, level=52,
       pos=(1, 618, 2253, 7480.0, -3945.0, 0.0, 1.0), spells=[(24332, 6000, 9000, 2), (3149, 15000, 20000, 1)],
       drops=[(33224, 10), (33225, 5), (72068, 15)], gear=[], say=None),
- dict(entry=620007, name="Ghostwing", sub="Spectral Matriarch", display=20070, scale=1.3, type=1, cls=1, level=35,
+ dict(entry=620007, key='Ghostwing', name="Ghostwing", sub="Spectral Matriarch", display=20070, scale=1.3, type=1, cls=1, level=35,
       pos=(0, 47, 47, 165.0, -4078.0, 0.0, 2.5), spells=[(32914, 10000, 14000, 2), (31279, 6000, 9000, 2)],
       drops=[(76889, 10), (76902, 10), (49662, 15)], gear=[], say=None),
- dict(entry=620008, name="Elder Moonfeather", sub=None, display=12236, scale=1.4, type=1, cls=8, level=18,
+ dict(entry=620008, key='ElderMoonfeather', name="Elder Moonfeather", sub=None, display=12236, scale=1.4, type=1, cls=8, level=18,
       pos=(1, 148, 452, 6934.0, 200.0, 0.0, 0.0), spells=[(15798, 6000, 9000, 2), (21668, 4000, 7000, 2)],
       drops=[(68618, 15), (68619, 15)], gear=[], say=None),
- dict(entry=620009, name="Cinderpaw", sub="the Smoldering Matriarch", display=46720, scale=3.0, type=1, cls=1, level=50,
+ dict(entry=620009, key='Cinderpaw', name="Cinderpaw", sub="the Smoldering Matriarch", display=46720, scale=3.0, type=1, cls=1, level=50,
       pos=(0, 46, 5653, -7878.0, -1443.0, 0.0, 1.5), spells=[(24331, 6000, 9000, 2), (11970, 12000, 16000, 1)],
       drops=[(92707, 15)], gear=[], say=None),
- dict(entry=620010, name="Overseer Drak'gor", sub="Kor'kron Taskmaster", display=48636, scale=1.0, type=7, cls=1,
+ dict(entry=620010, key='OverseerDrakgor', name="Overseer Drak'gor", sub="Kor'kron Taskmaster", display=48636, scale=1.0, type=7, cls=1,
       level=20, pos=(1, 17, 17, 506.0, -2857.0, 0.0, 0.5), equip=(104139, 104147, 0),
       spells=[(15496, 5000, 8000, 2), (8078, 12000, 16000, 1)],
       drops=[(97821, 15)], gear=[],
@@ -75,24 +66,31 @@ FLOOR_Z = {620002: 62.55, 620003: 47.99, 620004: 154.60, 620005: 153.67, 620006:
 def esc(s):
     return s.replace("'", "''")
 
-L = ['-- Lost mount / pet elites (generated by contrib/unobtainable-items/restore/gen_lost_mount_elites.py).',
-     '-- Easy-to-farm themed rare elites: 10-15 min respawn, modest health / damage. Mounts and pets drop independently',
-     '-- (5-15 %); elites tied to a removed raid also drop one removed piece of that raid\'s gear on every kill.',
-     '-- Faction-restricted items are only shown to the matching faction. Shared creature loot (bots may take kills).',
-     'START TRANSACTION;', '',
-     'DELETE FROM creature WHERE guid BETWEEN 5330002 AND 5330099;',
-     'DELETE FROM creature_template_addon WHERE entry BETWEEN 620002 AND 620099;',
-     'DELETE FROM smart_scripts WHERE source_type = 0 AND entryorguid BETWEEN 620002 AND 620099;',
-     'DELETE FROM creature_text WHERE CreatureID BETWEEN 620002 AND 620099;',
-     'DELETE FROM creature_loot_template WHERE entry BETWEEN 620002 AND 620099;',
-     'DELETE FROM creature_equip_template WHERE CreatureID BETWEEN 620002 AND 620099;',
-     'DELETE FROM creature_template_model WHERE CreatureID BETWEEN 620002 AND 620099;',
-     'DELETE FROM creature_template WHERE entry BETWEEN 620002 AND 620099;', '']
+def write(feature, install, uninstall):
+    d = os.path.join(OUT_DIR, feature)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, 'install.sql'), 'w').write('\n'.join(install) + '\n')
+    open(os.path.join(d, 'uninstall.sql'), 'w').write('\n'.join(uninstall) + '\n')
+
+HEADER = '-- Generated by modules/mod_lost_elites/tools/gen_content.py; edit the generator, not this file.'
+
+def deletes(en, guid):
+    return [f'DELETE FROM creature WHERE guid = {guid};',
+            f'DELETE FROM creature_template_addon WHERE entry = {en};',
+            f'DELETE FROM smart_scripts WHERE source_type = 0 AND entryorguid = {en};',
+            f'DELETE FROM creature_text WHERE CreatureID = {en};',
+            f'DELETE FROM creature_loot_template WHERE entry = {en};',
+            f'DELETE FROM creature_equip_template WHERE CreatureID = {en};',
+            f'DELETE FROM creature_template_model WHERE CreatureID = {en};',
+            f'DELETE FROM creature_template WHERE entry = {en};']
+
+gear_entries, gear_rows = [], []
 for i, e in enumerate(ELITES):
     en, lvl = e['entry'], e['level']
+    guid = 5330002 + i
     gold = lvl * 40
-    L.append(f"-- {en} {e['name']}: " + ', '.join(str(d[0]) for d in e['drops'])
-             + (f" + 1 of {'/'.join(str(len(g)) for g in e['gear'])} removed gear" if e['gear'] else ''))
+    L = [HEADER, f"-- {en} {e['name']}: " + ', '.join(str(d[0]) for d in e['drops'])
+         + (' (+ removed raid gear: RaidGear)' if e['gear'] else ''), ''] + deletes(en, guid) + ['']
     L += ['CREATE TEMPORARY TABLE lme_ct SELECT * FROM creature_template WHERE entry = 10938;',
           f"UPDATE lme_ct SET entry={en}, name='{esc(e['name'])}', femaleName='', subname={repr(esc(e['sub'])) if e['sub'] else 'NULL'}, "
           f"IconName='', gossip_menu_id=0, KillCredit1=0, KillCredit2=0, minlevel={lvl}, maxlevel={lvl}, exp=0, faction=14, "
@@ -109,10 +107,12 @@ for i, e in enumerate(ELITES):
     if equip:
         L.append(f"INSERT INTO creature_equip_template (CreatureID,ID,ItemID1,ItemID2,ItemID3,VerifiedBuild) VALUES ({en},1,{equip[0]},{equip[1]},{equip[2]},0);")
     loot = [f"({en},{it},{ch},'REGULAR',0,1,1)" for it, ch in e['drops']]
-    for g, pool in enumerate(e['gear'], 1):
-        loot += [f"({en},{it},0,'REGULAR',{g},1,1)" for it in pool]
     L.append('INSERT INTO creature_loot_template (entry,item,ChanceOrQuestChance,lootmode,groupid,mincountOrRef,maxcount) VALUES\n'
              + ',\n'.join(loot) + ';')
+    if e['gear']:
+        gear_entries.append(en)
+        for g, pool in enumerate(e['gear'], 1):
+            gear_rows += [f"({en},{it},0,'REGULAR',{g},1,1)" for it in pool]
     sm = []
     for n, (sp, a, b, tgt) in enumerate(e['spells']):
         sm.append(f"({en},0,{n},0,0,0,100,0, {a // 2},{a},{a},{b},0, 11,{sp},0,0,0,0,0, {tgt},0,0,0,0,0,0,0,0,'{esc(e['name'])} - IC - cast {sp}')")
@@ -130,9 +130,18 @@ for i, e in enumerate(ELITES):
     z = FLOOR_Z.get(en, z)
     L.append('INSERT INTO creature (guid,id,map,zoneId,areaId,spawnMask,phaseMask,equipment_id,position_x,position_y,position_z,'
              'orientation,spawntimesecs,spawntimesecs_max,wander_distance,curhealth,MovementType) VALUES '
-             f"({5330002 + i},{en},{m},{zone},{area},1,1,{1 if equip else 0},{x},{y},{z},{o},600,900,5,1,1);")
-    L.append('')
-L.append('COMMIT;')
-open(OUT, 'w').write('\n'.join(L) + '\n')
+             f"({guid},{en},{m},{zone},{area},1,1,{1 if equip else 0},{x},{y},{z},{o},600,900,5,1,1);")
+    write(e['key'], L, [HEADER, f"-- remove {en} {e['name']}"] + deletes(en, guid))
+
+ents = ', '.join(map(str, gear_entries))
+write('RaidGear',
+      [HEADER, '-- One guaranteed piece of removed raid / honor gear per kill (one per loot group) for the elites tied to a',
+       '-- removed raid. Rows of elites that are switched off are dropped again.',
+       f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid > 0;',
+       'INSERT INTO creature_loot_template (entry,item,ChanceOrQuestChance,lootmode,groupid,mincountOrRef,maxcount) VALUES\n'
+       + ',\n'.join(gear_rows) + ';',
+       f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid > 0',
+       '    AND entry NOT IN (SELECT entry FROM creature_template);'],
+      [HEADER, f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid > 0;'])
 for e in ELITES:
-    print(e['entry'], e['name'], 'drops', len(e['drops']), 'gear', [len(g) for g in e['gear']])
+    print(e['entry'], e['key'], e['name'], 'drops', len(e['drops']), 'gear', [len(g) for g in e['gear']])

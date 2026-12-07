@@ -28,7 +28,3 @@ INSERT INTO item_loot_template (entry, item, ChanceOrQuestChance, lootmode, grou
 INSERT INTO item_template_addon (Id, FlagsCu, MinMoneyLoot, MaxMoneyLoot) VALUES (98133, 32, 250000, 350000)
     ON DUPLICATE KEY UPDATE FlagsCu = FlagsCu | 32;
 UPDATE item_template_addon SET FlagsCu = FlagsCu | 32 WHERE Id IN (89613, 92813);
-
--- Burden of Eternity: see spell_burden_of_eternity in zone_timeless_isle.cpp
-DELETE FROM spell_script_names WHERE spell_id = 147343;
-INSERT INTO spell_script_names (spell_id, ScriptName) VALUES (147343, 'spell_burden_of_eternity');

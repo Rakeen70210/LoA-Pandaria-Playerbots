@@ -88,6 +88,9 @@ public:
 
     static bool Populate(DatabaseWorkerPool<T>& pool);
 
+    // Applies one sql file in a transaction through the mysql cli (module content); false on failure.
+    static bool ApplyFileChecked(DatabaseWorkerPool<T>& pool, std::string const& path);
+
 private:
     static QueryResult Retrieve(DatabaseWorkerPool<T>& pool, std::string const& query);
     static void Apply(DatabaseWorkerPool<T>& pool, std::string const& query);

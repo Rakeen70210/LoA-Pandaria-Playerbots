@@ -9529,40 +9529,35 @@ static std::map<uint32, uint32> GatheringSkillDetail
     { 209462, 1   }, // Rattan Switch, lock 259 (prevent log; still logged 3x on build 86)
 };
 
-uint32 Player::GetDiscoveryClaimId(GameObject const* go)
+uint32 Player::GetPersonalChestClaimId(GameObject const* go)
 {
-    // Opt in only the reserved discovery templates when migrated to chests with their own loot ID.
+    // Only chests with their own loot id can be personal; a module decides which (ScriptMgr GlobalScript hook).
     if (!go || go->GetGoType() != GAMEOBJECT_TYPE_CHEST || go->GetGOInfo()->GetLootId() != go->GetEntry())
         return 0;
 
-    uint32 entry = go->GetEntry();
-    if (entry >= 600001 && entry <= 600003)     // Duskwood: quests 50001-50003
-        return entry - 550000;
-    if (entry >= 610001 && entry <= 610575)     // world discoveries: quests 51001-51575
-        return entry - 559000;
-    return 0;
+    return sScriptMgr->GetPersonalChestClaimId(go);
 }
 
-bool Player::CanLootDiscovery(GameObject const* go) const
+bool Player::CanLootPersonalChest(GameObject const* go) const
 {
-    uint32 claimId = GetDiscoveryClaimId(go);
-    return claimId && m_RewardedQuests.find(claimId) == m_RewardedQuests.end();
+    uint32 claimId = GetPersonalChestClaimId(go);
+    return claimId && m_RewardedQuests.find(claimId) == m_RewardedQuests.end() && sScriptMgr->CanLootPersonalChest(this, go);
 }
 
 Loot* Player::GetGameObjectLoot(GameObject* go)
 {
-    if (!GetDiscoveryClaimId(go))
+    if (!GetPersonalChestClaimId(go))
         return &go->loot;
 
-    return m_discoveryLoot && m_discoveryLoot->GetGUID() == go->GetGUID() ? m_discoveryLoot.get() : nullptr;
+    return m_personalChestLoot && m_personalChestLoot->GetGUID() == go->GetGUID() ? m_personalChestLoot.get() : nullptr;
 }
 
-bool Player::ReleaseDiscoveryLoot(ObjectGuid guid)
+bool Player::ReleasePersonalChestLoot(ObjectGuid guid)
 {
-    if (!m_discoveryLoot || m_discoveryLoot->GetGUID() != guid)
+    if (!m_personalChestLoot || m_personalChestLoot->GetGUID() != guid)
         return false;
 
-    m_discoveryLoot.reset();
+    m_personalChestLoot.reset();
     return true;
 }
 
@@ -9601,13 +9596,13 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
             return;
         }
 
-        bool const discoveryChest = GetDiscoveryClaimId(go) != 0;
-        if (discoveryChest)
+        bool const personalChest = GetPersonalChestClaimId(go) != 0;
+        if (personalChest)
         {
             // A MoP client can open a chest with the Open Lock spell (LOOT_SKINNING)
             // or a direct gameobject use. Both should display a normal chest loot window.
             if (isAoE || miningOrHerbalism || (lootType != LOOT_CORPSE && lootType != LOOT_SKINNING)
-                || !IsAlive() || !go->isSpawned() || !InSamePhase(go) || !CanLootDiscovery(go))
+                || !IsAlive() || !go->isSpawned() || !InSamePhase(go) || !CanLootPersonalChest(go))
             {
                 SendLootRelease(guid);
                 return;
@@ -9624,8 +9619,8 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
                 return;
             }
 
-            m_discoveryLoot = std::move(personalLoot);
-            loot = m_discoveryLoot.get();
+            m_personalChestLoot = std::move(personalLoot);
+            loot = m_personalChestLoot.get();
             permission = OWNER_PERMISSION;
         }
         else
@@ -9634,7 +9629,7 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
             loot->SetGUID(guid);
         }
 
-        if (!discoveryChest && go->getLootState() == GO_READY)
+        if (!personalChest && go->getLootState() == GO_READY)
         {
             uint32 lootid = go->GetGOInfo()->GetLootId();
             if (Battleground* bg = GetBattleground())
@@ -9724,7 +9719,7 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, bool isAoE)
             go->SetLootState(GO_ACTIVATED, this);
         }
 
-        if (!discoveryChest && go->getLootState() == GO_ACTIVATED)
+        if (!personalChest && go->getLootState() == GO_ACTIVATED)
         {
             if (Group* group = GetGroup())
             {
@@ -28276,9 +28271,9 @@ void Player::AutoStoreLoot(uint8 bag, uint8 slot, uint32 loot_id, LootStore cons
 
 void Player::StoreLootItem(uint8 lootSlot, Loot* loot, Object* src, AELootResult* lootResult)
 {
-    GameObject* discovery = src ? src->ToGameObject() : nullptr;
-    uint32 claimId = GetDiscoveryClaimId(discovery);
-    if (claimId && (loot != m_discoveryLoot.get() || !IsAlive() || !discovery->isSpawned() || !InSamePhase(discovery) || !CanLootDiscovery(discovery)))
+    GameObject* personalChest = src ? src->ToGameObject() : nullptr;
+    uint32 claimId = GetPersonalChestClaimId(personalChest);
+    if (claimId && (loot != m_personalChestLoot.get() || !IsAlive() || !personalChest->isSpawned() || !InSamePhase(personalChest) || !CanLootPersonalChest(personalChest)))
     {
         SendEquipError(EQUIP_ERR_LOOT_GONE, nullptr, nullptr);
         return;
@@ -28340,7 +28335,7 @@ void Player::StoreLootItem(uint8 lootSlot, Loot* loot, Object* src, AELootResult
             _SaveInventory(trans);
             _SaveQuestStatus(trans);
             CharacterDatabase.CommitTransaction(trans);
-            discovery->ForceValuesUpdateAtIndex(OBJECT_FIELD_DYNAMIC_FLAGS);
+            personalChest->ForceValuesUpdateAtIndex(OBJECT_FIELD_DYNAMIC_FLAGS);
         }
 
         if (GetZoneId() == 6757 && newitem->GetTemplate()->Quality == ITEM_QUALITY_EPIC)

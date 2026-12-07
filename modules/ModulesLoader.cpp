@@ -19,8 +19,13 @@
 #include <string>
 
 // Includes list
+void AddSC_mod_creature_damage();
+void AddSC_mod_discovery_caches();
 void AddSC_mod_exemple();
+void AddSC_mod_fishing_junk();
+void AddSC_mod_lost_elites();
 void AddSC_mod_playerbots();
+void AddSC_mod_restored_sources();
 void AddSC_mod_tiered_progression();
 
 
@@ -30,8 +35,13 @@ void AddSC_mod_tiered_progression();
 void AddModulesScripts()
 {
     // Modules
-        AddSC_mod_exemple();
+        AddSC_mod_creature_damage();
+    AddSC_mod_discovery_caches();
+    AddSC_mod_exemple();
+    AddSC_mod_fishing_junk();
+    AddSC_mod_lost_elites();
     AddSC_mod_playerbots();
+    AddSC_mod_restored_sources();
     AddSC_mod_tiered_progression();
 
 }
