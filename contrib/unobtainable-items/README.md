@@ -24,3 +24,22 @@ Debug helpers: `WHY=itemId,... python3 scan_unobtainable.py` prints how an item 
 Limits: items handed out only by C++ scripts are invisible to the scan (IDs found in the C++ source are flagged
 `referenced-in-C++`); quests are assumed completable when their giver, prerequisite quest and required items
 are reachable; era is estimated from item ID / item level.
+
+## Restored sources (`restore/`, SQL in `sql/custom/world/`)
+
+Group 1 - original MoP 5.4.8 sources that were missing here:
+
+- `restore_pvp_vendors.sql` (`restore/gen_pvp_vendors.py`): season 12-15 PvP quartermasters next to the existing ones
+  on the Serpent's Spine; season 13 prices filled in from equivalent gear. Spots checked in game with `.gps`.
+- `restore_scenario_caches.sql`: scenario cache armor, spec-filtered. Burden of Eternity (Timeless Isle) is C++.
+- `restore_mop_mounts_pets_loot.sql`: achievement mount / pet rewards, Sha of Anger and Galleon mounts, Throne of
+  Thunder pets, Darkmoon Eye, Jade Crane Chick, Garrosh's 22 weapons, Dragon Soul mounts, Mysterious Egg (Geen).
+- `restore_quest_givers.sql`: givers / turn-ins for quests that were live in 5.4.8 (TauriShoot start/end NPCs,
+  filtered by Wowpedia's removed-quest templates; `restore/tauri_quests.py`).
+
+Group 2 - new sources for removed items, `lost_mount_elites.sql` (`restore/gen_lost_mount_elites.py`): nine
+easy-to-farm rare elites (10-15 min respawn) with themed mount / pet drops (5-15 % each) and, for removed raids,
+one guaranteed piece of that raid's removed gear per kill. Sir Aldric (`lost_gear_elites.sql`) is the original pilot.
+
+Not restored on purpose: arena season reward mounts, TCG / promotion / Blizzard Store items, unused (never released)
+items. The Primal Egg raptors come from a C++ item-expiry script, so the scan still lists them.

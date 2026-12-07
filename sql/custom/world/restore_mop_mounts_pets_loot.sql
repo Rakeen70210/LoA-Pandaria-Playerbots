@@ -55,3 +55,22 @@ INSERT INTO reference_loot_template (entry, item, ChanceOrQuestChance, lootmode,
 SELECT 103901, entry, 0, '', 1, 1, 1 FROM item_template WHERE entry BETWEEN 104399 AND 104409;
 INSERT INTO reference_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount)
 SELECT 104651, entry, 0, '', 1, 1, 1 FROM item_template WHERE entry BETWEEN 105683 AND 105693;
+
+-- ---------------------------------------------------------------- Dragon Soul mounts
+-- Experiment 12-B: Ultraxion (all sizes / difficulties); Life-Binder's Handmaiden: Madness of Deathwing heroic
+DELETE FROM creature_loot_template WHERE entry = 55294 AND item = 78919;
+INSERT INTO creature_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
+(55294, 78919, 2, 'RAID_10MAN_NORMAL', 0, 1, 1), (55294, 78919, 2, 'RAID_25MAN_NORMAL', 0, 1, 1),
+(55294, 78919, 2, 'RAID_10MAN_HEROIC', 0, 1, 1), (55294, 78919, 2, 'RAID_25MAN_HEROIC', 0, 1, 1);
+DELETE FROM gameobject_loot_template WHERE entry IN (210219, 210220) AND item = 77069;
+INSERT INTO gameobject_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
+(210219, 77069, 2, '', 0, 1, 1), (210220, 77069, 2, '', 0, 1, 1);
+
+-- ---------------------------------------------------------------- Mysterious Egg (Proto-Drake Whelp, Cobra Hatchling,
+-- White Tickbird Hatchling): Geen, Oracles quartermaster, Honored
+DELETE FROM npc_vendor WHERE entry = 31910 AND item = 39883;
+INSERT INTO npc_vendor (entry, slot, item, maxcount, incrtime, ExtendedCost, type) VALUES (31910, 0, 39883, 0, 0, 0, 1);
+DELETE FROM conditions WHERE SourceTypeOrReferenceId = 23 AND SourceGroup = 31910 AND SourceEntry = 39883;
+INSERT INTO conditions (SourceTypeOrReferenceId, SourceGroup, SourceEntry, SourceId, ElseGroup, ConditionTypeOrReference,
+                        ConditionTarget, ConditionValue1, ConditionValue2, ConditionValue3, Comment) VALUES
+(23, 31910, 39883, 0, 0, 5, 0, 1105, 224, 0, 'Geen - Mysterious Egg - Oracles Honored+');
