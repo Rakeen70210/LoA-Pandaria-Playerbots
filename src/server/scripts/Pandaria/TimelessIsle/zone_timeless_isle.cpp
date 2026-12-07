@@ -17,6 +17,7 @@
 
 #include "ObjectMgr.h"
 #include "ScriptMgr.h"
+#include "Chat.h"
 #include "Object.h"
 #include "Player.h"
 #include "GameObject.h"
@@ -4421,6 +4422,142 @@ std::map<uint32, std::vector<uint32>> timelessLoot =
     { 146244, { 101809, 101798, 101860, 101850, 101829 } },
 };
 
+// Burden of Eternity (103982): carrying one while opening a Timeless armor token or cache creates the item level 535
+// version of the piece instead of the 496 one, and uses up the Burden. The client spell (147343) has no item target,
+// so the token cannot be clicked directly as on retail.
+enum BurdenOfEternity
+{
+    ITEM_BURDEN_OF_ETERNITY = 103982,
+};
+
+std::map<uint32, uint32> const timelessEmpowered =
+{
+    { 101781, 101870 },
+    { 101782, 101871 },
+    { 101783, 101872 },
+    { 101784, 101873 },
+    { 101785, 101874 },
+    { 101786, 101875 },
+    { 101787, 101876 },
+    { 101788, 101877 },
+    { 101789, 101878 },
+    { 101790, 101879 },
+    { 101791, 101880 },
+    { 101792, 101881 },
+    { 101793, 101882 },
+    { 101794, 101883 },
+    { 101796, 101885 },
+    { 101797, 101886 },
+    { 101798, 101887 },
+    { 101799, 101888 },
+    { 101800, 101889 },
+    { 101801, 101890 },
+    { 101802, 101891 },
+    { 101803, 101892 },
+    { 101804, 101893 },
+    { 101805, 101894 },
+    { 101806, 101895 },
+    { 101807, 101896 },
+    { 101808, 101897 },
+    { 101809, 101898 },
+    { 101810, 101899 },
+    { 101811, 101900 },
+    { 101812, 101901 },
+    { 101813, 101902 },
+    { 101814, 101903 },
+    { 101815, 101904 },
+    { 101816, 101905 },
+    { 101817, 101906 },
+    { 101818, 101907 },
+    { 101819, 101908 },
+    { 101820, 101909 },
+    { 101821, 101910 },
+    { 101822, 101911 },
+    { 101823, 101912 },
+    { 101824, 101913 },
+    { 101825, 101914 },
+    { 101826, 101915 },
+    { 101827, 101916 },
+    { 101828, 101917 },
+    { 101829, 101918 },
+    { 101830, 101919 },
+    { 101831, 101920 },
+    { 101832, 101921 },
+    { 101833, 101922 },
+    { 101834, 101923 },
+    { 101835, 101924 },
+    { 101836, 101925 },
+    { 101837, 101926 },
+    { 101838, 101927 },
+    { 101839, 101928 },
+    { 101840, 101929 },
+    { 101841, 101930 },
+    { 101842, 101931 },
+    { 101843, 101932 },
+    { 101844, 101933 },
+    { 101845, 101934 },
+    { 101848, 101935 },
+    { 101849, 101936 },
+    { 101850, 101937 },
+    { 101851, 101938 },
+    { 101852, 101939 },
+    { 101853, 101940 },
+    { 101854, 101941 },
+    { 101855, 101942 },
+    { 101856, 101943 },
+    { 101858, 101945 },
+    { 101859, 101946 },
+    { 101860, 101947 },
+    { 101861, 101948 },
+    { 101862, 101949 },
+    { 101863, 101950 },
+    { 101864, 101951 },
+    { 101865, 101952 },
+    { 101866, 101953 },
+    { 101867, 101954 },
+    { 101868, 101955 },
+    { 101869, 101956 },
+    { 103686, 103986 },
+    { 103687, 103987 },
+    { 103688, 103988 },
+    { 103689, 103989 },
+    { 103690, 103990 },
+};
+
+static uint32 GiveTimelessItem(Player* player, uint32 itemId)
+{
+    auto empowered = timelessEmpowered.find(itemId);
+    if (empowered != timelessEmpowered.end() && player->HasItemCount(ITEM_BURDEN_OF_ETERNITY, 1))
+    {
+        ItemPosCountVec dest;
+        if (player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, empowered->second, 1) == EQUIP_ERR_OK)
+        {
+            player->DestroyItemCount(ITEM_BURDEN_OF_ETERNITY, 1, true);
+            itemId = empowered->second;
+        }
+    }
+    player->AddItem(itemId, 1);
+    return itemId;
+}
+
+// 147343 - Burden of Eternity
+class spell_burden_of_eternity : public SpellScript
+{
+    PrepareSpellScript(spell_burden_of_eternity);
+
+    SpellCastResult CheckCast()
+    {
+        if (Player* player = GetCaster()->ToPlayer())
+            ChatHandler(player->GetSession()).SendSysMessage("Keep the Burden of Eternity in your bags and open a Timeless armor token or cache: it will create the item level 535 version.");
+        return SPELL_FAILED_DONT_REPORT;
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_burden_of_eternity::CheckCast);
+    }
+};
+
 class spell_create_timeless_item : public SpellScript
 {
     PrepareSpellScript(spell_create_timeless_item);
@@ -4445,17 +4582,15 @@ class spell_create_timeless_item : public SpellScript
                     uint32 spec = player->GetLootSpecialization() ? player->GetLootSpecialization() : player->GetTalentSpecialization(player->GetActiveSpec());
                     if (itemSpec->HasSpecializationId(spec))
                     {
-                        player->AddItem(itemId, 1);
+                        entry = GiveTimelessItem(player, itemId);
                         itemGived = true;
-                        entry = itemId;
                         break;
                     }
                 }
 
                 if (!itemGived)
                 {
-                    entry = Trinity::Containers::SelectRandomContainerElement(itr->second);
-                    player->AddItem(entry, 1);
+                    entry = GiveTimelessItem(player, Trinity::Containers::SelectRandomContainerElement(itr->second));
                 }
 
                 if (Guild* guild = player->GetGuild())
@@ -4509,7 +4644,7 @@ class spell_create_timeless_item_from_cache : public SpellScript
                 else
                     itemId = Trinity::Containers::SelectRandomContainerElement(itr->second);
 
-                player->AddItem(itemId, 1);
+                itemId = GiveTimelessItem(player, itemId);
 
                 if (Guild* guild = player->GetGuild())
                     guild->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_CRAFT_ITEMS_GUILD, itemId, 1, 0, nullptr, player);
@@ -4729,17 +4864,15 @@ class spell_eternitys_embrace : public SpellScript
                     uint32 spec = player->GetLootSpecialization() ? player->GetLootSpecialization() : player->GetTalentSpecialization(player->GetActiveSpec());
                     if (itemSpec->HasSpecializationId(spec))
                     {
-                        player->AddItem(itemId, 1);
+                        entry = GiveTimelessItem(player, itemId);
                         itemGived = true;
-                        entry = itemId;
                         break;
                     }
                 }
 
                 if (!itemGived)
                 {
-                    entry = Trinity::Containers::SelectRandomContainerElement(itr->second);
-                    player->AddItem(entry, 1);
+                    entry = GiveTimelessItem(player, Trinity::Containers::SelectRandomContainerElement(itr->second));
                 }
 
                 if (Guild* guild = player->GetGuild())
@@ -5066,6 +5199,7 @@ void AddSC_timeless_isle()
     new spell_spirit_world();
     new spell_script<spell_create_timeless_item>("spell_create_timeless_item");
     new spell_script<spell_create_timeless_item_from_cache>("spell_create_timeless_item_from_cache");
+    new spell_script<spell_burden_of_eternity>("spell_burden_of_eternity");
     new aura_script<spell_bloody_coin_proc>("spell_bloody_coin_proc");
     new aura_script<spell_censer_of_eternal_agony>("spell_censer_of_eternal_agony");
     new aura_script<spell_book_of_the_ages>("spell_book_of_the_ages");

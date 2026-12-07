@@ -173,7 +173,8 @@ for tbl in always_loot:
 always_refs = {-ref for tbl in always_loot for lst in tbl.values() for it, ref in lst if ref < 0}
 shop = {r[0] for r in q('SELECT itemId FROM battle_pay_product_items')} | {r[0] for r in q('SELECT itemId FROM battle_pay_boost_items')}
 bmah = {r[0] for r in q('SELECT ItemEntry FROM blackmarket_template')}
-seed_spells = {r[0] for r in q('SELECT spell FROM achievement_reward WHERE spell>0')}
+# negative achievement_reward.spell = the spell is learned (mount / pet), positive = cast
+seed_spells = {abs(r[0]) for r in q('SELECT spell FROM achievement_reward WHERE spell<>0')}
 seed_spells |= {r[0] for r in q('SELECT spell FROM spell_area')}
 seed_spells |= {r[0] for r in q('SELECT Spell FROM playercreateinfo_cast_spell')} if q("SHOW TABLES LIKE 'playercreateinfo_cast_spell'") else set()
 seed_spells |= research_spells
@@ -402,6 +403,8 @@ def pver(x):
 rows = []
 for it, r in items.items():
     if it in ok_items: continue
+    # the item's mount / battle pet is taught directly by a reachable spell (e.g. an achievement reward)
+    if (r[13] == 55884 and r[15] in ok_spells) or item_mount.get(it) in ok_spells: continue
     name = r[3]
     flags = []
     dev = bool(junk_re.search(name)) or '(not in game)' in name.lower()
