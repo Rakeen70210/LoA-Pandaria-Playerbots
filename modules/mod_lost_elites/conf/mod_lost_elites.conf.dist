@@ -24,20 +24,22 @@ LostElites.Enable = 1
 #        Description: One switch per elite.
 #        Default:     1 - (Enabled)
 #
-#        SirAldric          Sir Aldric Mournhelm, Darrowshire, Eastern Plaguelands (50): Argent Avenger, always
-#        ShanZul            Shan'zul, outside Zul'Gurub, Northern Stranglethorn (32): Swift Zulian Tiger 10%
-#        Gornal             Gor'nal, Zeb'Nowa, Ghostlands (20): Amani War Bear 10%, Big Battle Bear 5%,
-#                           Mojo 15%
-#        ThaneMorgoth       Thane Mor'goth, Plaguewood, Eastern Plaguelands (45): Blue Skeletal Warhorse 10%
-#        Korrak             Korrak the Everliving, Ruins of Alterac (28): the 8 classic black PvP war mounts,
-#                           Swift Alliance Steed / Swift Horde Wolf, 5% each (your faction's only)
-#        FrostsaberPhantom  Phantom of Frostsaber Rock, Winterspring (52): Spectral Tiger 10%,
-#                           Swift Spectral Tiger 5%, Guardian Cub 15%
-#        Ghostwing          Ghostwing, Hinterlands (35): Spectral Gryphon / Spectral Wind Rider 10%,
-#                           Gryphon Hatchling 15%
-#        ElderMoonfeather   Elder Moonfeather, Darkshore (18): Moonkin Hatchling (Alliance / Horde) 15%
-#        Cinderpaw          Cinderpaw, Burning Steppes (50): Cinder Kitten 15%
-#        OverseerDrakgor    Overseer Drak'gor, Northern Barrens (20): Gahz'rooki's Summoning Stone 15%
+#        Every kill drops one of the elite's items listed here (equal chance). Faction-only mounts / pets
+#        roll separately per faction, so you always get one you can use.
+#
+#        SirAldric          Sir Aldric Mournhelm, Darrowshire, Eastern Plaguelands (50): Argent Avenger
+#        ShanZul            Shan'zul, outside Zul'Gurub, Northern Stranglethorn (32): Swift Zulian Tiger
+#        Gornal             Gor'nal, Zeb'Nowa, Ghostlands (20): Amani War Bear, Big Battle Bear or Mojo
+#        ThaneMorgoth       Thane Mor'goth, Plaguewood, Eastern Plaguelands (45): Blue Skeletal Warhorse
+#        Korrak             Korrak the Everliving, Ruins of Alterac (28): one of your faction's 4 classic
+#                           black PvP war mounts or Swift Alliance Steed / Swift Horde Wolf
+#        FrostsaberPhantom  Phantom of Frostsaber Rock, Winterspring (52): Spectral Tiger, Swift Spectral
+#                           Tiger or Guardian Cub
+#        Ghostwing          Ghostwing, Hinterlands (35): Gryphon Hatchling, plus Spectral Gryphon
+#                           (Alliance) / Spectral Wind Rider (Horde)
+#        ElderMoonfeather   Elder Moonfeather, Darkshore (18): Moonkin Hatchling (your faction's)
+#        Cinderpaw          Cinderpaw, Burning Steppes (50): Cinder Kitten
+#        OverseerDrakgor    Overseer Drak'gor, Northern Barrens (20): Gahz'rooki's Summoning Stone
 
 LostElites.SirAldric = 1
 LostElites.ShanZul = 1

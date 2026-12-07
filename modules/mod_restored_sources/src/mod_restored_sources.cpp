@@ -9,6 +9,7 @@
  *                    Darkmoon Eye, Jade Crane Chick, Dragon Soul mounts, Mysterious Egg
  *   GarroshWeapons   Garrosh Hellscream's 11 Normal / 11 Heroic weapons
  *   QuestGivers      quest givers / turn-ins for quests that were live in 5.4.8
+ *   CooldownRecipes  Celestial Cloth / Hardened Magnificent Hide / Balanced Trillium Ingot recipes as Pandaria world drops
  */
 
 #include "Chat.h"
@@ -30,6 +31,7 @@ namespace
         { "mod_restored_sources", "MountsAndPets",    { "RestoredSources.Enable", "RestoredSources.MountsAndPets" } },
         { "mod_restored_sources", "GarroshWeapons",   { "RestoredSources.Enable", "RestoredSources.GarroshWeapons" } },
         { "mod_restored_sources", "QuestGivers",      { "RestoredSources.Enable", "RestoredSources.QuestGivers" } },
+        { "mod_restored_sources", "CooldownRecipes",  { "RestoredSources.Enable", "RestoredSources.CooldownRecipes" } },
     });
 
     bool BurdenEnabled = true;

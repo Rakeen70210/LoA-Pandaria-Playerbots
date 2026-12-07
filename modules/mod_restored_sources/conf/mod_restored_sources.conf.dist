@@ -48,6 +48,7 @@ RestoredSources.BurdenOfEternity = 1
 #                     Anger), Son of Galleon, Living Sandling and Dark Quivering Blob (Throne of
 #                     Thunder), Darkmoon Eye, Jade Crane Chick (Pandaren pet trainers), Experiment
 #                     12-B and Life-Binder's Handmaiden (Dragon Soul), Mysterious Egg (Geen).
+#                     Boss mounts / pets drop 50% of the time, the Darkmoon Eye 25% (far above retail).
 #        Default:     1
 
 RestoredSources.MountsAndPets = 1
@@ -66,3 +67,14 @@ RestoredSources.GarroshWeapons = 1
 #        Default:     1
 
 RestoredSources.QuestGivers = 1
+
+#
+#    RestoredSources.CooldownRecipes
+#        Description: Pattern: Celestial Cloth / Pattern: Hardened Magnificent Hide / Plans: Balanced
+#                     Trillium Ingot "and Its Uses" drop from Pandaria creatures level 85-92 (25%, elites
+#                     30%), only for someone with Tailoring / Leatherworking / Blacksmithing at 600 who
+#                     doesn't know the daily cooldown yet. The cooldowns teach the Crafted Malevolent
+#                     Gladiator's PvP gear and the item level 553 crafted belts / legs.
+#        Default:     1
+
+RestoredSources.CooldownRecipes = 1

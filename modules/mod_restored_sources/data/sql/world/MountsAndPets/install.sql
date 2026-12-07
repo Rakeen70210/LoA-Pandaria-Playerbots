@@ -1,5 +1,6 @@
 -- Restore MoP 5.4.8 sources for mounts, battle pets and boss loot that exist in the item data but had no source here.
 -- Sources: Wowpedia / Warcraft Wiki / Wowhead (MoP Classic), and the client Encounter Journal (JournalEncounterItem).
+-- Drop chances are raised well above retail (boss mounts / pets 50%, Darkmoon Eye 25%): solo server, no grinding.
 
 -- ---------------------------------------------------------------- achievement rewards (mount / pet learned directly,
 -- like the existing rows for Glory of the Thundering Raider, Going to Need More Leashes, ...)
@@ -15,25 +16,25 @@ INSERT INTO achievement_reward (entry, title_A, title_H, item, spell, sender) VA
 -- ---------------------------------------------------------------- world boss mounts
 DELETE FROM creature_loot_template WHERE (entry = 60491 AND item = 87771) OR (entry = 62346 AND item = 89783);
 INSERT INTO creature_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
-(60491, 87771, 1, 'REGULAR', 0, 1, 1),  -- Sha of Anger: Reins of the Heavenly Onyx Cloud Serpent
-(62346, 89783, 1, 'REGULAR', 0, 1, 1);  -- Galleon: Son of Galleon's Saddle
+(60491, 87771, 50, 'REGULAR', 0, 1, 1),  -- Sha of Anger: Reins of the Heavenly Onyx Cloud Serpent
+(62346, 89783, 50, 'REGULAR', 0, 1, 1);  -- Galleon: Son of Galleon's Saddle
 
 -- ---------------------------------------------------------------- Throne of Thunder pets (Normal / Heroic)
 DELETE FROM creature_loot_template WHERE (entry = 69132 AND item = 94125) OR (entry = 69017 AND item = 97960);
 INSERT INTO creature_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
--- Living Sandling: Sand Elementals before the Council (not spawned here) and the Council itself, ~1 in 25
-(69132, 94125, 4, 'RAID_10MAN_NORMAL', 0, 1, 1), (69132, 94125, 4, 'RAID_25MAN_NORMAL', 0, 1, 1),
-(69132, 94125, 4, 'RAID_10MAN_HEROIC', 0, 1, 1), (69132, 94125, 4, 'RAID_25MAN_HEROIC', 0, 1, 1),
--- Dark Quivering Blob: Primordius, ~1 in 83
-(69017, 97960, 1.2, 'RAID_10MAN_NORMAL', 0, 1, 1), (69017, 97960, 1.2, 'RAID_25MAN_NORMAL', 0, 1, 1),
-(69017, 97960, 1.2, 'RAID_10MAN_HEROIC', 0, 1, 1), (69017, 97960, 1.2, 'RAID_25MAN_HEROIC', 0, 1, 1);
+-- Living Sandling: Sand Elementals before the Council (not spawned here) and the Council itself (retail ~1 in 25)
+(69132, 94125, 50, 'RAID_10MAN_NORMAL', 0, 1, 1), (69132, 94125, 50, 'RAID_25MAN_NORMAL', 0, 1, 1),
+(69132, 94125, 50, 'RAID_10MAN_HEROIC', 0, 1, 1), (69132, 94125, 50, 'RAID_25MAN_HEROIC', 0, 1, 1),
+-- Dark Quivering Blob: Primordius (retail ~1 in 83)
+(69017, 97960, 50, 'RAID_10MAN_NORMAL', 0, 1, 1), (69017, 97960, 50, 'RAID_25MAN_NORMAL', 0, 1, 1),
+(69017, 97960, 50, 'RAID_10MAN_HEROIC', 0, 1, 1), (69017, 97960, 50, 'RAID_25MAN_HEROIC', 0, 1, 1);
 -- Raid Finder: the Council's personal loot
 INSERT IGNORE INTO personal_loot_item (entry, item) VALUES (69135, 94125);
 
 -- ---------------------------------------------------------------- Darkmoon Pet Supplies (Jeremy Feasel's daily)
 DELETE FROM item_loot_template WHERE entry = 91086 AND item = 91040;
 INSERT INTO item_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
-(91086, 91040, 1.8, 'REGULAR', 0, 1, 1);  -- Darkmoon Eye, ~1 in 56
+(91086, 91040, 25, 'REGULAR', 0, 1, 1);  -- Darkmoon Eye (retail ~1 in 56)
 
 -- ---------------------------------------------------------------- Jade Crane Chick: battle pet trainers, Pandaren only, 50s
 DELETE FROM npc_vendor WHERE entry IN (63596, 63626) AND item = 88148;
@@ -49,11 +50,11 @@ INSERT INTO conditions (SourceTypeOrReferenceId, SourceGroup, SourceEntry, Sourc
 -- Experiment 12-B: Ultraxion (all sizes / difficulties); Life-Binder's Handmaiden: Madness of Deathwing heroic
 DELETE FROM creature_loot_template WHERE entry = 55294 AND item = 78919;
 INSERT INTO creature_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
-(55294, 78919, 2, 'RAID_10MAN_NORMAL', 0, 1, 1), (55294, 78919, 2, 'RAID_25MAN_NORMAL', 0, 1, 1),
-(55294, 78919, 2, 'RAID_10MAN_HEROIC', 0, 1, 1), (55294, 78919, 2, 'RAID_25MAN_HEROIC', 0, 1, 1);
+(55294, 78919, 50, 'RAID_10MAN_NORMAL', 0, 1, 1), (55294, 78919, 50, 'RAID_25MAN_NORMAL', 0, 1, 1),
+(55294, 78919, 50, 'RAID_10MAN_HEROIC', 0, 1, 1), (55294, 78919, 50, 'RAID_25MAN_HEROIC', 0, 1, 1);
 DELETE FROM gameobject_loot_template WHERE entry IN (210219, 210220) AND item = 77069;
 INSERT INTO gameobject_loot_template (entry, item, ChanceOrQuestChance, lootmode, groupid, mincountOrRef, maxcount) VALUES
-(210219, 77069, 2, '', 0, 1, 1), (210220, 77069, 2, '', 0, 1, 1);
+(210219, 77069, 50, '', 0, 1, 1), (210220, 77069, 50, '', 0, 1, 1);
 
 -- ---------------------------------------------------------------- Mysterious Egg (Proto-Drake Whelp, Cobra Hatchling,
 -- White Tickbird Hatchling): Geen, Oracles quartermaster, Honored

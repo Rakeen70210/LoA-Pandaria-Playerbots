@@ -18,46 +18,60 @@ RAID_GEAR = {int(k): v for k, v in json.load(open(os.path.join(HERE, 'raid_gear.
 
 # Each elite: entry, name, subname, display, scale, type (1 beast 6 undead 7 humanoid), unit_class, level,
 # map/zone/area/x/y/z/o, spells [(spell, min, max repeat ms, target 2=victim 1=self)], equip, mount display,
-# drops [(item, chance%)], gear pools [[items], ...] (one guaranteed piece from each pool), aggro / death lines.
+# drops [items] (every kill drops one of them, see SIG_GROUP), gear pools [[items], ...] (one guaranteed piece from each
+# pool, RaidGear), aggro / death lines.
 ELITES = [
  dict(entry=620002, key='ShanZul', name="Shan'zul", sub="the Zulian Stalker", display=11031, scale=1.4, type=1, cls=1, level=32,
       pos=(0, 33, 19, -11777.0, -1308.0, 65.0, 2.0), spells=[(24331, 6000, 9000, 2), (3242, 12000, 16000, 2)],
-      drops=[(19902, 10)], gear=RAID_GEAR[620002],
+      drops=[19902], gear=RAID_GEAR[620002],
       say=None),
  dict(entry=620003, key='Gornal', name="Gor'nal", sub="Pride of Nalorakk", display=22464, scale=1.3, type=1, cls=1, level=20,
       pos=(530, 3433, 3517, 6950.0, -7442.0, 0.0, 3.1), spells=[(15793, 5000, 8000, 2), (15971, 15000, 20000, 1)],
-      drops=[(33809, 10), (38576, 5), (33993, 15)], gear=RAID_GEAR[620003],
+      drops=[33809, 38576, 33993], gear=RAID_GEAR[620003],
       say=None),
  dict(entry=620004, key='ThaneMorgoth', name="Thane Mor'goth", sub="Deathcharger Captain", display=26546, scale=1.0, type=6, cls=1,
       level=45, pos=(0, 139, 2277, 3176.0, -3559.0, 0.0, 4.0), mount=10718, equip=(41261, 0, 0),
       spells=[(52373, 5000, 8000, 2), (52372, 9000, 12000, 2), (60949, 15000, 20000, 2)],
-      drops=[(46101, 10)], gear=RAID_GEAR[620004],
+      drops=[46101], gear=RAID_GEAR[620004],
       say=("The necropolis may be gone, but its riders still answer the call!", "Kel'Thuzad... the frozen throne... awaits...")),
  dict(entry=620005, key='Korrak', name="Korrak the Everliving", sub="Champion of the Old War", display=7873, scale=1.0, type=7,
       cls=1, level=28, pos=(0, 267, 281, 519.0, -321.0, 0.0, 3.5), equip=(1910, 0, 0),
       spells=[(15496, 5000, 8000, 2), (16727, 12000, 16000, 1)],
-      drops=[(18241, 5), (18242, 5), (18243, 5), (18244, 5), (49044, 5),
-             (18245, 5), (18246, 5), (18247, 5), (18248, 5), (49046, 5)],
+      drops=[18241, 18242, 18243, 18244, 49044,
+             18245, 18246, 18247, 18248, 49046],
       gear=RAID_GEAR[620005],
       say=("The valley is quiet, but Korrak never stops fighting!", "Korrak... will... return...")),
  dict(entry=620006, key='FrostsaberPhantom', name="Phantom of Frostsaber Rock", sub=None, display=21973, scale=1.2, type=1, cls=1, level=52,
       pos=(1, 618, 2253, 7480.0, -3945.0, 0.0, 1.0), spells=[(24332, 6000, 9000, 2), (3149, 15000, 20000, 1)],
-      drops=[(33224, 10), (33225, 5), (72068, 15)], gear=[], say=None),
+      drops=[33224, 33225, 72068], gear=[], say=None),
  dict(entry=620007, key='Ghostwing', name="Ghostwing", sub="Spectral Matriarch", display=20070, scale=1.3, type=1, cls=1, level=35,
       pos=(0, 47, 47, 165.0, -4078.0, 0.0, 2.5), spells=[(32914, 10000, 14000, 2), (31279, 6000, 9000, 2)],
-      drops=[(76889, 10), (76902, 10), (49662, 15)], gear=[], say=None),
+      drops=[76889, 76902, 49662], gear=[], say=None),
  dict(entry=620008, key='ElderMoonfeather', name="Elder Moonfeather", sub=None, display=12236, scale=1.4, type=1, cls=8, level=18,
       pos=(1, 148, 452, 6934.0, 200.0, 0.0, 0.0), spells=[(15798, 6000, 9000, 2), (21668, 4000, 7000, 2)],
-      drops=[(68618, 15), (68619, 15)], gear=[], say=None),
+      drops=[68618, 68619], gear=[], say=None),
  dict(entry=620009, key='Cinderpaw', name="Cinderpaw", sub="the Smoldering Matriarch", display=46720, scale=3.0, type=1, cls=1, level=50,
       pos=(0, 46, 5653, -7878.0, -1443.0, 0.0, 1.5), spells=[(24331, 6000, 9000, 2), (11970, 12000, 16000, 1)],
-      drops=[(92707, 15)], gear=[], say=None),
+      drops=[92707], gear=[], say=None),
  dict(entry=620010, key='OverseerDrakgor', name="Overseer Drak'gor", sub="Kor'kron Taskmaster", display=48636, scale=1.0, type=7, cls=1,
       level=20, pos=(1, 17, 17, 506.0, -2857.0, 0.0, 0.5), equip=(104139, 104147, 0),
       spells=[(15496, 5000, 8000, 2), (8078, 12000, 16000, 1)],
-      drops=[(97821, 15)], gear=[],
+      drops=[97821], gear=[],
       say=("Back to work, or join the dead in the dirt!", "Garrosh... will... avenge...")),
 ]
+
+# Signature drops: every kill drops one of the elite's mounts / pets (equal chance). Faction-only items are hidden from
+# the other faction, so they get their own guaranteed groups: neutral items in one group, Alliance-only items in another,
+# Horde-only items in a third (an elite with both kinds, Ghostwing, drops a neutral pet plus a faction mount). Each looter
+# always sees at least one item they can use. Groups start at SIG_GROUP; RaidGear owns groups 1..SIG_GROUP-1.
+SIG_GROUP = 20
+ALLIANCE_ONLY = {18241, 18242, 18243, 18244, 49044, 68618, 76889}
+HORDE_ONLY = {18245, 18246, 18247, 18248, 49046, 68619, 76902}
+
+def signature_groups(drops):
+    pools = [[i for i in drops if i not in ALLIANCE_ONLY | HORDE_ONLY],
+             [i for i in drops if i in ALLIANCE_ONLY], [i for i in drops if i in HORDE_ONLY]]
+    return [p for p in pools if p]
 
 # measured floor heights (.gps FloorZ at the spawn point); filled in after the in-game check
 FLOOR_Z = {620002: 62.55, 620003: 47.99, 620004: 154.60, 620005: 153.67, 620006: 709.87, 620007: 121.99,
@@ -89,7 +103,7 @@ for i, e in enumerate(ELITES):
     en, lvl = e['entry'], e['level']
     guid = 5330002 + i
     gold = lvl * 40
-    L = [HEADER, f"-- {en} {e['name']}: " + ', '.join(str(d[0]) for d in e['drops'])
+    L = [HEADER, f"-- {en} {e['name']}: one of " + ', '.join(map(str, e['drops'])) + ' per kill'
          + (' (+ removed raid gear: RaidGear)' if e['gear'] else ''), ''] + deletes(en, guid) + ['']
     L += ['CREATE TEMPORARY TABLE lme_ct SELECT * FROM creature_template WHERE entry = 10938;',
           f"UPDATE lme_ct SET entry={en}, name='{esc(e['name'])}', femaleName='', subname={repr(esc(e['sub'])) if e['sub'] else 'NULL'}, "
@@ -106,7 +120,7 @@ for i, e in enumerate(ELITES):
     equip = e.get('equip')
     if equip:
         L.append(f"INSERT INTO creature_equip_template (CreatureID,ID,ItemID1,ItemID2,ItemID3,VerifiedBuild) VALUES ({en},1,{equip[0]},{equip[1]},{equip[2]},0);")
-    loot = [f"({en},{it},{ch},'REGULAR',0,1,1)" for it, ch in e['drops']]
+    loot = [f"({en},{it},0,'REGULAR',{SIG_GROUP + g},1,1)" for g, pool in enumerate(signature_groups(e['drops'])) for it in pool]
     L.append('INSERT INTO creature_loot_template (entry,item,ChanceOrQuestChance,lootmode,groupid,mincountOrRef,maxcount) VALUES\n'
              + ',\n'.join(loot) + ';')
     if e['gear']:
@@ -137,11 +151,11 @@ ents = ', '.join(map(str, gear_entries))
 write('RaidGear',
       [HEADER, '-- One guaranteed piece of removed raid / honor gear per kill (one per loot group) for the elites tied to a',
        '-- removed raid. Rows of elites that are switched off are dropped again.',
-       f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid > 0;',
+       f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid BETWEEN 1 AND {SIG_GROUP - 1};',
        'INSERT INTO creature_loot_template (entry,item,ChanceOrQuestChance,lootmode,groupid,mincountOrRef,maxcount) VALUES\n'
        + ',\n'.join(gear_rows) + ';',
-       f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid > 0',
+       f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid BETWEEN 1 AND {SIG_GROUP - 1}',
        '    AND entry NOT IN (SELECT entry FROM creature_template);'],
-      [HEADER, f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid > 0;'])
+      [HEADER, f'DELETE FROM creature_loot_template WHERE entry IN ({ents}) AND groupid BETWEEN 1 AND {SIG_GROUP - 1};'])
 for e in ELITES:
     print(e['entry'], e['key'], e['name'], 'drops', len(e['drops']), 'gear', [len(g) for g in e['gear']])
