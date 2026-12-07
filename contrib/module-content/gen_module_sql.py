@@ -10,7 +10,7 @@ install.sql of a DUMP feature is dumped the same way from the current world data
 
     python3 contrib/module-content/gen_module_sql.py [--ref world_vanilla] [--live world] [feature ...]
 
-The scopes below must cover every row the feature's install.sql writes; check with test_module_sql.sh.
+The scopes below must cover every row the feature's install.sql writes; check with test_module_sql.py.
 """
 import argparse, os, re, subprocess
 
