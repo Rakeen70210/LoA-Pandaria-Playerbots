@@ -93,7 +93,7 @@ RestoredSources.MissingLoot = 1
 #
 #    RestoredSources.MissingVendors
 #        Description: Vendor items that were missing: Brawler's Guild Challenge Cards, Darkmoon toys,
-#                     Tyrannical / Grievous Gladiator's tabard and cloak, Blue War Fuel, ...
+#                     Blue War Fuel, Potion of Brawler's Cunning, ...
 #        Default:     1
 
 RestoredSources.MissingVendors = 1

@@ -11,7 +11,7 @@
  *   QuestGivers      quest givers / turn-ins for quests that were live in 5.4.8
  *   CooldownRecipes  Celestial Cloth / Hardened Magnificent Hide / Balanced Trillium Ingot recipes as Pandaria world drops
  *   MissingLoot      creature / object / container loot TauriShoot (5.4.8) has and this server lacked
- *   MissingVendors   vendor items TauriShoot has and this server lacked (Challenge Cards, Darkmoon, PvP tabards, ...)
+ *   MissingVendors   vendor items TauriShoot has and this server lacked (Challenge Cards, Darkmoon, Blue War Fuel, ...)
  *   QuestFixes       quest giver / turn-in fixes (Patricide turn-in)
  */
 
