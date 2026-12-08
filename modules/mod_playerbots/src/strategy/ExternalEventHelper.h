@@ -7,21 +7,25 @@
 #define _PLAYERBOT_EXTERNALEVENTHELPER_H
 
 #include <map>
+#include <memory>
 
 #include "Common.h"
 
 class AiObjectContext;
 class Player;
 class WorldPacket;
+struct LfgRecruitmentRequest;
 
 class ExternalEventHelper
 {
 public:
     ExternalEventHelper(AiObjectContext* aiObjectContext) : aiObjectContext(aiObjectContext) {}
 
-    bool ParseChatCommand(std::string const command, Player* owner = nullptr);
+    bool ParseChatCommand(std::string const command, Player* owner = nullptr,
+        std::shared_ptr<LfgRecruitmentRequest const> const& recruitment = {});
     void HandlePacket(std::map<uint16, std::string>& handlers, WorldPacket const& packet, Player* owner = nullptr);
-    bool HandleCommand(std::string const name, std::string const param, Player* owner = nullptr);
+    bool HandleCommand(std::string const name, std::string const param, Player* owner = nullptr,
+        std::shared_ptr<LfgRecruitmentRequest const> const& recruitment = {});
 
 private:
     AiObjectContext* aiObjectContext;

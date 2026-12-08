@@ -36,7 +36,7 @@ public:
 
     /// AC InviteToGroupAction.cpp:25-53. Puts `player` on `inviter`'s pending group invite, creating the group if
     /// `inviter` is not already in one (see the file header for why the opcode handler is not used).
-    virtual bool Invite(Player* inviter, Player* player);
+    bool Invite(Player* inviter, Player* player, std::shared_ptr<LfgRecruitmentRequest const> const& recruitment = {});
 };
 
 // AC InviteToGroupAction.h:38-43: the "join" chat command - the command's sender invites the bot into the sender's

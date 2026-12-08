@@ -39,9 +39,9 @@ namespace
     Language SayLanguage(Player* bot) { return bot->GetTeamId() == TEAM_ALLIANCE ? LANG_COMMON : LANG_ORCISH; }
 }
 
-bool InviteToGroupAction::Invite(Player* inviter, Player* player)
+bool InviteToGroupAction::Invite(Player* inviter, Player* player, LfgRecruitment::Ticket const& recruitment)
 {
-    if (!player)
+    if (!player || (recruitment && recruitment->Cancelled))
         return false;
 
     if (!inviter || inviter == player)
@@ -57,7 +57,7 @@ bool InviteToGroupAction::Invite(Player* inviter, Player* player)
         if (GET_PLAYERBOT_AI(player) && !IsSelfBot(player))
             if (!group->isRaidGroup() && group->GetMembersCount() > 4)
             {
-                auto convertOp = std::make_unique<GroupConvertToRaidOperation>(inviter->GetGUID());
+                auto convertOp = std::make_unique<GroupConvertToRaidOperation>(inviter->GetGUID(), recruitment, group->GetGUID());
                 PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(convertOp));
             }
     }
@@ -350,7 +350,12 @@ bool InviteGuildToGroupAction::Execute(Event /*event*/)
 // AC InviteToGroupAction.cpp:287-467
 bool LfgAction::Execute(Event event)
 {
-    Player* requester = event.getOwner() ? event.getOwner() : GetMaster();
+    auto recruitment = event.GetRecruitment();
+    if (recruitment && recruitment->Cancelled)
+        return false;
+
+    Player* requester = recruitment ? ObjectAccessor::FindPlayer(recruitment->Requester)
+        : (event.getOwner() ? event.getOwner() : GetMaster());
 
     if (bot->InBattleground())
         return false;
@@ -371,6 +376,9 @@ bool LfgAction::Execute(Event event)
 
     if (!param.empty() && param != "40" && param != "25" && param != "20" && param != "10" && param != "5")
         return false;
+
+    if (!recruitment)
+        recruitment = LfgRecruitment::Capture(requester->GetGUID());
 
     Group* group = requester->GetGroup();
 
@@ -442,7 +450,7 @@ bool LfgAction::Execute(Event event)
                 return false;  // Group or raid is full so stop trying.
             else
             {
-                auto convertOp = std::make_unique<GroupConvertToRaidOperation>(requester->GetGUID());
+                auto convertOp = std::make_unique<GroupConvertToRaidOperation>(requester->GetGUID(), recruitment, group->GetGUID());
                 PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(convertOp));
             }
         }
@@ -492,11 +500,11 @@ bool LfgAction::Execute(Event event)
         if (botAI->HasGameClientMaster())
             return false;
 
-        if (!botAI->DoSpecificAction("leave", event, true))
+        if (bot->GetGroup() == group || !botAI->DoSpecificAction("leave", Event("lfg", param, requester), true))
             return false;
     }
 
-    bool invite = Invite(requester, bot);
+    bool invite = Invite(requester, bot, recruitment);
 
     if (invite)
     {

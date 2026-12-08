@@ -40,6 +40,7 @@
 #include "LastMovementValue.h"
 #include "LastSpellCastValue.h"
 #include "LFGMgr.h"
+#include "LfgRecruitment.h"
 #include "LootObjectStack.h"
 #include "MapManager.h"
 #include "NewRpgRoamTransport.h"  // #218 (beyond AC)
@@ -510,6 +511,16 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const text, Player* fro
     }
 }
 
+BotChatCommand::BotChatCommand(std::string const command, Player* owner, uint32 type, time_t time)
+    : command(command), owner(owner), type(type), time(time)
+{
+    if (owner && (command == "lfg" || command.compare(0, 4, "lfg ") == 0))
+    {
+        recruitment = LfgRecruitment::Capture(owner->GetGUID());
+        this->owner = nullptr;
+    }
+}
+
 // #173. Ported from AC Bot/PlayerbotAI.cpp:577-613; drains the queue HandleCommand() fills, one
 // ExternalEventHelper::ParseChatCommand() per queued entry, once its per-entry delay (used by the
 // "queue " raid stagger above) has elapsed.
@@ -519,6 +530,13 @@ void PlayerbotAI::HandleCommands()
 
     for (auto it = chatCommands.begin(); it != chatCommands.end();)
     {
+        auto const& recruitment = it->GetRecruitment();
+        if (recruitment && recruitment->Cancelled)
+        {
+            it = chatCommands.erase(it);
+            continue;
+        }
+
         time_t& checkTime = it->GetTime();
         if (checkTime && time(nullptr) < checkTime)
         {
@@ -527,13 +545,13 @@ void PlayerbotAI::HandleCommands()
         }
 
         Player* owner = it->GetOwner();
-        if (!owner || it->GetCommand().empty())
+        if ((!owner && !recruitment) || it->GetCommand().empty())
         {
             it = chatCommands.erase(it);
             continue;
         }
 
-        helper.ParseChatCommand(it->GetCommand(), owner);
+        helper.ParseChatCommand(it->GetCommand(), owner, recruitment);
         it = chatCommands.erase(it);
     }
 }

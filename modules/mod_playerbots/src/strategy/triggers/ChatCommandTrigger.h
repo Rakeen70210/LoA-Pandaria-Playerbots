@@ -13,9 +13,12 @@
 
 #include "Trigger.h"
 
+#include <memory>
+
 class Event;
 class Player;
 class PlayerbotAI;
+struct LfgRecruitmentRequest;
 
 class ChatCommandTrigger : public Trigger
 {
@@ -24,6 +27,7 @@ public:
 
     using Trigger::ExternalEvent;
     void ExternalEvent(std::string const param, Player* owner = nullptr) override;
+    void QueueRecruitment(std::string const& param, std::shared_ptr<LfgRecruitmentRequest const> const& request);
     Event Check() override;
     void Reset() override;
 
@@ -31,6 +35,7 @@ private:
     std::string param;
     bool triggered;
     Player* owner;
+    std::shared_ptr<LfgRecruitmentRequest const> recruitment;
 };
 
 #endif

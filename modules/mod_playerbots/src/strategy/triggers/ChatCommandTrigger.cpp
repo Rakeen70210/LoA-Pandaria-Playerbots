@@ -17,7 +17,15 @@ void ChatCommandTrigger::ExternalEvent(std::string const paramName, Player* even
 {
     param = paramName;
     owner = eventPlayer;
+    recruitment.reset();
     triggered = true;
+}
+
+void ChatCommandTrigger::QueueRecruitment(std::string const& paramName,
+    std::shared_ptr<LfgRecruitmentRequest const> const& request)
+{
+    ExternalEvent(paramName, nullptr);
+    recruitment = request;
 }
 
 Event ChatCommandTrigger::Check()
@@ -25,7 +33,11 @@ Event ChatCommandTrigger::Check()
     if (!triggered)
         return Event();
 
-    return Event(getName(), param, owner);
+    return Event(getName(), param, owner, recruitment);
 }
 
-void ChatCommandTrigger::Reset() { triggered = false; }
+void ChatCommandTrigger::Reset()
+{
+    triggered = false;
+    recruitment.reset();
+}

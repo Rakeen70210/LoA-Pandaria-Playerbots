@@ -19,6 +19,7 @@
 
 #include "Playerbots.h"
 #include "GuildTaskMgr.h"
+#include "LfgRecruitment.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotGuildMgr.h"
 #include "NewRpgDuelSpot.h"  // #201 (#614): sDuelSpotMgr for the duel reset
@@ -205,6 +206,8 @@ public:
 
     void OnPlayerbotLogout(Player* player) override
     {
+        LfgRecruitment::Cancel(player->GetGUID());
+
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
         {
             PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
@@ -396,6 +399,26 @@ public:
         }
     }
 };
+class PlayerbotsRecruitmentGroupScript : public GroupScript
+{
+public:
+    PlayerbotsRecruitmentGroupScript() : GroupScript("PlayerbotsRecruitmentGroupScript") { }
+
+    void OnRemoveMember(Group* group, ObjectGuid guid, RemoveMethod method, ObjectGuid, char const*) override
+    {
+        // A Dungeon Finder vote kick request does not actually remove the member.
+        if (group->isLFGGroup() && method == GROUP_REMOVEMETHOD_KICK && !group->IsFlex())
+            return;
+        LfgRecruitment::Cancel(guid);
+    }
+
+    void OnDisband(Group* group) override
+    {
+        for (auto const& member : group->GetMemberSlots())
+            LfgRecruitment::Cancel(member.guid);
+    }
+};
+
 void AddSC_mod_playerbots()
 {
     new mod_playerbots();
@@ -404,6 +427,7 @@ void AddSC_mod_playerbots()
     new PlayerbotsWorldScript();
     new PlayerbotsScript();
     new PlayerbotsPlayerScript();
+    new PlayerbotsRecruitmentGroupScript();
     PlayerBotsGuildValidationScript();  // AC Script/Playerbots.cpp:637 (hourly random-bot guild cache validation)
 
     AddSC_playerbots_commandscript();

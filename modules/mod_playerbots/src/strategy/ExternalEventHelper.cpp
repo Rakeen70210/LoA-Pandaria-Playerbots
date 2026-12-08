@@ -7,6 +7,7 @@
 
 //#include "ChatHelper.h"
 #include "Playerbots.h"
+#include "ChatCommandTrigger.h"
 #include "Trigger.h"
 
 // AC ChatHelper::parseableItem, defined in AI/ChatHelper.cpp (see the note there).
@@ -15,9 +16,10 @@ namespace PlayerbotChatParse
 bool ParseableItem(std::string const& text);
 }
 
-bool ExternalEventHelper::ParseChatCommand(std::string const command, Player* owner)
+bool ExternalEventHelper::ParseChatCommand(std::string const command, Player* owner,
+    std::shared_ptr<LfgRecruitmentRequest const> const& recruitment)
 {
-    if (HandleCommand(command, "", owner))
+    if (HandleCommand(command, "", owner, recruitment))
         return true;
 
     size_t i = std::string::npos;
@@ -32,7 +34,7 @@ bool ExternalEventHelper::ParseChatCommand(std::string const command, Player* ow
 
         i = found - 1;
 
-        if (HandleCommand(name, param, owner))
+        if (HandleCommand(name, param, owner, recruitment))
             return true;
     }
 
@@ -40,7 +42,7 @@ bool ExternalEventHelper::ParseChatCommand(std::string const command, Player* ow
     // money...) falls through to the item-count / trade commands, and only with AiPlayerbot.EnableAutoTradeOnItemMention.
     // Without this gate every unknown whisper, such as "talents spec list" before "talents" existed, opened a trade
     // window with the master. ("c" has no trigger on this fork yet, so that call finds nothing, as before.)
-    if (!PlayerbotChatParse::ParseableItem(command))
+    if (recruitment || !PlayerbotChatParse::ParseableItem(command))
         return false;
 
     if (sPlayerbotAIConfig->enableAutoTradeOnItemMention)
@@ -71,13 +73,25 @@ void ExternalEventHelper::HandlePacket(std::map<uint16, std::string>& handlers, 
     trigger->ExternalEvent(p, owner);
 }
 
-bool ExternalEventHelper::HandleCommand(std::string const name, std::string const param, Player* owner)
+bool ExternalEventHelper::HandleCommand(std::string const name, std::string const param, Player* owner,
+    std::shared_ptr<LfgRecruitmentRequest const> const& recruitment)
 {
+    if (recruitment && name != "lfg")
+        return false;
+
     Trigger* trigger = aiObjectContext->GetTrigger(name);
     if (!trigger)
         return false;
 
-    trigger->ExternalEvent(param, owner);
+    if (recruitment)
+    {
+        auto* chatTrigger = dynamic_cast<ChatCommandTrigger*>(trigger);
+        if (!chatTrigger)
+            return false;
+        chatTrigger->QueueRecruitment(param, recruitment);
+    }
+    else
+        trigger->ExternalEvent(param, owner);
 
     return true;
 }

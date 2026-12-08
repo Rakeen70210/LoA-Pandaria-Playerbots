@@ -126,30 +126,27 @@ private:
     std::stack<WorldPacket> _queue;
 };
 
+struct LfgRecruitmentRequest;
+
 // Ported from AC Bot/PlayerbotAI.h:361-384 (#173).
 class BotChatCommand
 {
 public:
     BotChatCommand(std::string const command, Player* owner = nullptr, uint32 type = CHAT_MSG_WHISPER,
-                      time_t time = 0)
-        : command(command), owner(owner), type(type), time(time)
-    {
-    }
-    BotChatCommand(BotChatCommand const& other)
-        : command(other.command), owner(other.owner), type(other.type), time(other.time)
-    {
-    }
+                      time_t time = 0);
 
     std::string const& GetCommand() { return command; }
     Player* GetOwner() { return owner; }
     uint32& GetType() { return type; }
     time_t& GetTime() { return time; }
+    std::shared_ptr<LfgRecruitmentRequest const> const& GetRecruitment() const { return recruitment; }
 
 private:
     std::string const command;
     Player* owner;
     uint32 type;
     time_t time;
+    std::shared_ptr<LfgRecruitmentRequest const> recruitment;
 };
 
 class PlayerbotAI : public PlayerbotAIBase

@@ -20,6 +20,7 @@
 
 #include "Group.h"
 #include "GroupMgr.h"
+#include "LfgRecruitment.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -173,7 +174,9 @@ private:
 class GroupConvertToRaidOperation : public PlayerbotOperation
 {
 public:
-    GroupConvertToRaidOperation(ObjectGuid botGuid) : m_botGuid(botGuid) {}
+    GroupConvertToRaidOperation(ObjectGuid botGuid, LfgRecruitment::Ticket recruitment = {},
+        ObjectGuid groupGuid = ObjectGuid::Empty)
+        : m_botGuid(botGuid), m_groupGuid(groupGuid), m_recruitment(std::move(recruitment)) {}
 
     bool Execute() override
     {
@@ -187,6 +190,10 @@ public:
             TC_LOG_DEBUG("playerbots", "GroupConvertToRaidOperation: Bot is not in a group");
             return false;
         }
+
+        if (m_recruitment && (m_recruitment->Cancelled || group->GetGUID() != m_groupGuid ||
+            (!group->IsLeader(m_botGuid) && !group->IsAssistant(m_botGuid))))
+            return false;
 
         if (group->isRaidGroup())
         {
@@ -213,6 +220,8 @@ public:
 
 private:
     ObjectGuid m_botGuid;
+    ObjectGuid m_groupGuid;
+    LfgRecruitment::Ticket m_recruitment;
 };
 
 // Set group leader

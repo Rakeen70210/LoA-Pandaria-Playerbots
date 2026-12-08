@@ -8,17 +8,21 @@
 
 #include "WorldPacket.h"
 
+#include <memory>
+
 class ObjectGuid;
 class Player;
+struct LfgRecruitmentRequest;
 
 class Event
 {
 public:
-    Event(Event const& other) : source(other.source), param(other.param), packet(other.packet), owner(other.owner) {}
+    Event(Event const&) = default;
     Event() {}
     Event(std::string const source) : source(source) {}
-    Event(std::string const source, std::string const param, Player* owner = nullptr)
-        : source(source), param(param), owner(owner)
+    Event(std::string const source, std::string const param, Player* owner = nullptr,
+        std::shared_ptr<LfgRecruitmentRequest const> recruitment = {})
+        : source(source), param(param), owner(owner), recruitment(std::move(recruitment))
     {
     }
     Event(std::string const source, WorldPacket& packet, Player* owner = nullptr)
@@ -33,6 +37,7 @@ public:
     WorldPacket& getPacket() { return packet; }
     ObjectGuid getObject();
     Player* getOwner() { return owner; }
+    std::shared_ptr<LfgRecruitmentRequest const> const& GetRecruitment() const { return recruitment; }
     bool operator!() const { return source.empty(); }
 
 protected:
@@ -40,6 +45,7 @@ protected:
     std::string param;
     WorldPacket packet;
     Player* owner = nullptr;
+    std::shared_ptr<LfgRecruitmentRequest const> recruitment;
 };
 
 #endif
