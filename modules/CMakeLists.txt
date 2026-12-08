@@ -42,6 +42,10 @@ foreach(MODULE ${DISABLED_MODULES})
     list(REMOVE_ITEM VALID_MODULES ${MODULE})
 endforeach()
 
+if(NOT "mod_playerbots" IN_LIST VALID_MODULES)
+    list(REMOVE_ITEM VALID_MODULES "mod_legends_bots")
+endif()
+
 message(STATUS "Modules : ${VALID_MODULES}")
 
 # Ship each module's conf/*.conf.dist next to worldserver.conf.dist

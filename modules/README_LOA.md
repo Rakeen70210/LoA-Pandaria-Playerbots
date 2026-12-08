@@ -11,6 +11,7 @@ All LoA-specific content lives in AzerothCore-style modules. Each module has its
 | `mod_creature_damage` | quietpatcher creature damage tables (levels 86-90 `damage_exp4`) | `CreatureDamage.Enable` (content, restart) |
 | `mod_fishing_junk` | fish chance below zone skill = (skill / zone skill)^2 | `FishingJunk.Enable`, `FishingJunk.MinChance` (reload) |
 | `mod_tiered_progression` | raid tier locks and level caps | see its README |
+| [`mod_legends_bots`](mod_legends_bots/README.md) | `.legends recruit` five-person party pilot and optional `$lfg` say/party alias | `LegendsBots.Enable`, `LegendsBots.Recruit`, `LegendsBots.ChatAlias` (reload, default off); requires `mod_playerbots` |
 
 ## Database content (ModuleContent)
 

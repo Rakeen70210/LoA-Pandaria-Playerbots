@@ -1,0 +1,10 @@
+[worldserver]
+
+# Both switches must be enabled for .legends recruit. Changes take effect on .reload config.
+# This pilot only recruits nearby bots for normal outdoor parties.
+LegendsBots.Enable = 0
+LegendsBots.Recruit = 0
+
+# Optional exact $lfg alias in say and party; requires both switches above.
+# Changes take effect on .reload config. Does not change legacy lfg or addon chat.
+LegendsBots.ChatAlias = 0

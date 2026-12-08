@@ -26,6 +26,7 @@
 #include "DatabaseEnv.h"
 #include "CellImpl.h"
 #include "Chat.h"
+#include "ChatTextHandlers.h"
 #include "ChannelMgr.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
@@ -364,11 +365,15 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
                 SendNotification(GetTrinityString(LANG_SAY_REQ), sWorld->getIntConfig(CONFIG_CHAT_SAY_LEVEL_REQ));
                 return;
             }
+            auto const handler = lang != LANG_ADDON ? ChatTextHandlers::Find(sender, msg) : nullptr;
 #ifdef ELUNA
             if (!sHookMgr->OnChat(sender, type, lang, msg))
                 return;
 #endif
-            sender->Say(msg, Language(lang));
+            if (handler && handler == ChatTextHandlers::Find(sender, msg))
+                handler(sender);
+            else
+                sender->Say(msg, Language(lang));
             break;
         }            
         case CHAT_MSG_EMOTE:
@@ -462,11 +467,24 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             if (group->IsLeader(GetPlayer()->GetGUID()))
                 type = CHAT_MSG_PARTY_LEADER;
 
-            sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
+            // Preserve script order for ordinary chat. Matched text must pass
+            // moderation before it can dispatch or reach party listeners.
+            auto const handler = lang != LANG_ADDON ? ChatTextHandlers::Find(sender, msg) : nullptr;
+            if (!handler)
+                sScriptMgr->OnPlayerChat(sender, type, lang, msg, group);
 #ifdef ELUNA
             if (!sHookMgr->OnChat(sender, type, lang, msg, group))
                 return;
 #endif
+            if (handler)
+            {
+                if (handler == ChatTextHandlers::Find(sender, msg))
+                {
+                    handler(sender);
+                    return;
+                }
+                sScriptMgr->OnPlayerChat(sender, type, lang, msg, group);
+            }
 
             WorldPacket data;
             ChatHandler::BuildChatPacket(data, type, Language(lang), _player, NULL, msg);
