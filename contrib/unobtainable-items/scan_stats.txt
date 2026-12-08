@@ -1,11 +1,11 @@
-rounds=150815 items=80064 obtainable=58373 unobtainable=21667
-reachable creatures=42461 gameobjects=25876 quests=11384/18606 spells=24105
+rounds=150960 items=80064 obtainable=58487 unobtainable=21553
+reachable creatures=42461 gameobjects=25876 quests=11393/18606 spells=24136
   8373 No source (likely removed or never released)
   7290 Dev/test/NPC-only or never released
   2287 Removed quest reward (likely)
   2253 No 5.4.8 source (none on TauriShoot)
-   408 Server data gap (MoP content with no source here)
    306 Never released (cut before launch)
+   297 Server data gap (MoP content with no source here)
    188 Removed from WoW
    148 Removed from WoW (patch unknown, possibly after MoP)
    103 Shop only (in-game store on this server)
@@ -24,7 +24,6 @@ reachable creatures=42461 gameobjects=25876 quests=11384/18606 spells=24105
      4 Removed from WoW (patch 4.1.0)
      3 Removed from WoW (promotional/TCG/store)
      3 Removed from WoW (patch 3.0.8)
-     3 Server data gap (retail removed later, in 6.0.2)
      1 Server data gap (retail removed later, in 6.2)
      1 Server data gap (retail removed later, in 7.1.0)
      1 Removed from WoW (patch 1.3.0)
