@@ -10,6 +10,9 @@
  *   GarroshWeapons   Garrosh Hellscream's 11 Normal / 11 Heroic weapons
  *   QuestGivers      quest givers / turn-ins for quests that were live in 5.4.8
  *   CooldownRecipes  Celestial Cloth / Hardened Magnificent Hide / Balanced Trillium Ingot recipes as Pandaria world drops
+ *   MissingLoot      creature / object / container loot TauriShoot (5.4.8) has and this server lacked
+ *   MissingVendors   vendor items TauriShoot has and this server lacked (Challenge Cards, Darkmoon, PvP tabards, ...)
+ *   QuestFixes       quest giver / turn-in fixes (Patricide turn-in)
  */
 
 #include "Chat.h"
@@ -32,6 +35,9 @@ namespace
         { "mod_restored_sources", "GarroshWeapons",   { "RestoredSources.Enable", "RestoredSources.GarroshWeapons" } },
         { "mod_restored_sources", "QuestGivers",      { "RestoredSources.Enable", "RestoredSources.QuestGivers" } },
         { "mod_restored_sources", "CooldownRecipes",  { "RestoredSources.Enable", "RestoredSources.CooldownRecipes" } },
+        { "mod_restored_sources", "MissingLoot",      { "RestoredSources.Enable", "RestoredSources.MissingLoot" } },
+        { "mod_restored_sources", "MissingVendors",   { "RestoredSources.Enable", "RestoredSources.MissingVendors" } },
+        { "mod_restored_sources", "QuestFixes",       { "RestoredSources.Enable", "RestoredSources.QuestFixes" } },
     });
 
     bool BurdenEnabled = true;

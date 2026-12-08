@@ -7,7 +7,7 @@ All LoA-specific content lives in AzerothCore-style modules. Each module has its
 |---|---|---|
 | `mod_discovery_caches` | 578 personal world gear caches (each character/bot loots each once) | `DiscoveryCaches.Enable` (content, restart), `DiscoveryCaches.AllowBots` (reload) |
 | `mod_lost_elites` | Sir Aldric + 9 themed elites dropping removed/unobtainable stock items; every kill drops one of the elite's mounts/pets (per faction) | `LostElites.Enable`, one key per elite, `LostElites.RaidGear` (content, restart) |
-| `mod_restored_sources` | Original 5.4.8 sources: PvP vendors, scenario caches, Burden of Eternity, mounts/pets (boosted rates), Garrosh weapons, quest givers, profession cooldown recipes (Pandaria world drops) | `RestoredSources.Enable` + one key per feature (content, restart) |
+| `mod_restored_sources` | Original 5.4.8 sources: PvP vendors, scenario caches, Burden of Eternity, mounts/pets (boosted rates), Garrosh weapons, quest givers, profession cooldown recipes (Pandaria world drops), missing loot / vendor rows from TauriShoot (5.4.8), quest fixes (Patricide turn-in, Theramore's Fall reward) | `RestoredSources.Enable` + one key per feature (content, restart) |
 | `mod_creature_damage` | quietpatcher creature damage tables (levels 86-90 `damage_exp4`) | `CreatureDamage.Enable` (content, restart) |
 | `mod_fishing_junk` | fish chance below zone skill = (skill / zone skill)^2 | `FishingJunk.Enable`, `FishingJunk.MinChance` (reload) |
 | `mod_tiered_progression` | raid tier locks and level caps | see its README |
@@ -33,4 +33,5 @@ Discovery cache claims stay in `character_queststatus_rewarded` while the module
 re-enabling it keeps every character's earlier claims.
 
 Drop rates: this is a solo server, so added/restored drops are deliberately generous (elites always
-drop one signature item, restored boss mounts/pets 50%, world-drop recipes 25%).
+drop one signature item, restored boss mounts/pets 50%, world-drop recipes 25%, TauriShoot-sourced drops: quest items >= 50%,
+other drops >= 5%, cache gear x5, mounts/pets >= 33%).

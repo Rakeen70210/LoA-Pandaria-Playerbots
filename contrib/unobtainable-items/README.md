@@ -7,6 +7,7 @@
 | `scan_stats.txt` | Counts from the last scan. |
 | `scan_unobtainable.py` | The scanner: reachability closure over the world DB + client DBC/DB2 files. |
 | `make_summary.py` | Builds the Markdown report from the CSV. |
+| `tauri_sources.json` | Sources TauriShoot (mop-shoot.tauri.hu, a MoP 5.4.8 database) lists for every earlier "server data gap" item. Gap items with none there get status "No 5.4.8 source". |
 | `wowpedia_fetch_categories.py`, `wowpedia_fetch_pages.py`, `wp_pages.json`, `wp_info.json` | Wowpedia cross-check (category membership, item IDs, removal patch, "never released" flag). Wowpedia content is CC BY-SA. |
 
 Re-run after changing loot, vendor, quest or spawn data (worldserver can stay up; it only reads):
@@ -40,6 +41,18 @@ Group 1 - original MoP 5.4.8 sources that were missing here:
 Group 2 - new sources for removed items, `lost_mount_elites.sql` (`restore/gen_lost_mount_elites.py`): nine
 easy-to-farm rare elites (10-15 min respawn) with themed mount / pet drops (5-15 % each) and, for removed raids,
 one guaranteed piece of that raid's removed gear per kill. Sir Aldric (`lost_gear_elites.sql`) is the original pilot.
+
+Group 1b - `mod_restored_sources` features MissingLoot / MissingVendors (generated): sources TauriShoot has that this
+server lacked, limited to retail NPCs / objects / containers that exist here.
+
+```
+python3 restore/tauri_items.py GAP_IDS.txt tauri.json        # fetch (cached in restore/cache/item/)
+python3 restore/plan_tauri_sources.py tauri.json plan.json    # match against this DB
+python3 restore/gen_tauri_restore.py plan.json                # write the module SQL (skip lists inside)
+```
+
+Scan a scratch copy with the module SQL applied: `WORLD_DB=world_new python3 scan_unobtainable.py`.
+Quest-giver / turn-in / scenario-reward fixes are hand-written in the QuestFixes feature.
 
 Not restored on purpose: arena season reward mounts, TCG / promotion / Blizzard Store items, unused (never released)
 items. The Primal Egg raptors come from a C++ item-expiry script, so the scan still lists them.

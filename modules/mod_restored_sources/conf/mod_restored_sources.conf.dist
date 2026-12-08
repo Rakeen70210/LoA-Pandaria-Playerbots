@@ -78,3 +78,31 @@ RestoredSources.QuestGivers = 1
 #        Default:     1
 
 RestoredSources.CooldownRecipes = 1
+
+#
+#    RestoredSources.MissingLoot
+#        Description: Drops and container / chest contents that a MoP 5.4.8 database (TauriShoot) has but
+#                     this server lacked: Spoils of Theramore gear, Pandaria Fireworks schematics, Flex /
+#                     LFR bonus-cache gear, Primal Egg raptors, Winter Veil / Darkmoon prizes, legendary
+#                     questline items (Chimera of Fear, Heart of the Thunder King), quest drops, ...
+#                     Rates raised: quest items >= 50%, drops >= 5%, cache gear x5, mounts / pets >= 33%.
+#        Default:     1
+
+RestoredSources.MissingLoot = 1
+
+#
+#    RestoredSources.MissingVendors
+#        Description: Vendor items that were missing: Brawler's Guild Challenge Cards, Darkmoon toys,
+#                     Tyrannical / Grievous Gladiator's tabard and cloak, Blue War Fuel, ...
+#        Default:     1
+
+RestoredSources.MissingVendors = 1
+
+#
+#    RestoredSources.QuestFixes
+#        Description: Patricide (rogue legendary daggers): Wrathion in Ravenholdt takes the turn-in, the
+#                     turn-in NPC was never spawned. Theramore's Fall gives its Spoils of Theramore
+#                     reward again (first completion per character).
+#        Default:     1
+
+RestoredSources.QuestFixes = 1

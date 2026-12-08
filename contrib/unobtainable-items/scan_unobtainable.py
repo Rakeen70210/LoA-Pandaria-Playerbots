@@ -23,7 +23,9 @@ DATA = '/mnt/e/Games/MOP-5.4.8.18414-enUS-Repack/dbc'
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'unobtainable_items.csv')
 
-db = pymysql.connect(read_default_file='/root/.loa-mysql-client.cnf', database='world')
+# WORLD_DB=<scratch copy> scans another database (root over the local socket; the 'loa' user only sees world)
+db = (pymysql.connect(unix_socket='/run/loa-mysql/mysql.sock', user='root', database=os.environ['WORLD_DB'])
+      if os.environ.get('WORLD_DB') else pymysql.connect(read_default_file='/root/.loa-mysql-client.cnf', database='world'))
 def q(sql):
     with db.cursor() as c:
         c.execute(sql)
@@ -188,6 +190,29 @@ for sp, req in q('SELECT spellId,reqSpell FROM skill_discovery_template'):
 linked = collections.defaultdict(set)
 for trig, eff in q('SELECT spell_trigger,spell_effect FROM spell_linked_spell'):
     if eff > 0: linked[abs(trig)].add(eff)
+# spells learned by C++ spell scripts (spell_item.cpp), which the DB can't show
+for trig, effs in {143626: [143011], 143644: [142976], 143646: [143255],                   # "... and Its Uses"
+                   143743: [139176, 139192, 139197, 139196, 143714]}.items():              # Jard's Journal
+    linked[trig].update(effs)
+
+# ---------------------------------------------------------------- items handed out by C++ scripts (checked by hand)
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'server', 'scripts')
+cpp_spell_items = collections.defaultdict(set)   # reachable spell -> items its script creates
+cpp_item_items = collections.defaultdict(set)    # reachable item -> items a script gives for it
+# Timeless Isle tokens / caches / Burden of Eternity: std::map<spell, std::vector<items>> tables
+_ti = open(os.path.join(SRC, 'Pandaria', 'TimelessIsle', 'zone_timeless_isle.cpp')).read()
+for name in ('timelessLoot', 'timelessCacheLoot', 'embracedTimelessLoot'):
+    body = _ti[_ti.index(name + ' ='):]
+    body = body[:body.index('};')]
+    for sp, lst in re.findall(r'\{\s*(\d+),\s*\{([\d,\s]+)\}\s*\}', body):
+        cpp_spell_items[int(sp)].update(int(i) for i in lst.split(','))
+for it, got in {
+    74749: [74748],                                  # Charging Decoder Ring -> Charged (fangs_of_father_scripts.cpp)
+    94295: [94296],                                  # Primal Egg hatches into Cracked Primal Egg (item_scripts.cpp)
+    # epic Wrathion cloak -> legendary cloak on "A Pandaren Legend" (zone_the_veiled_stair.cpp)
+    98150: [102246], 98149: [102247], 98146: [102250], 98148: [102248], 98335: [102245], 98147: [102249],
+}.items():
+    cpp_item_items[it].update(got)
 
 # ---------------------------------------------------------------- closure (worklist)
 ok_items, ok_spells, ok_c, ok_g, ok_q = set(), set(), set(), set(), set()
@@ -319,6 +344,7 @@ while wq:
         for tbl, why in ((item_loot, 'container'), (prosp_loot, 'prospecting'), (mill_loot, 'milling')):
             if x in tbl: add_items(expand_loot(tbl[x]), f'{why} {x}')
         for qu in q_by_item.get(x, ()): add_q(qu)
+        add_items(cpp_item_items.get(x, ()), f'C++ script for item {x}')
     elif kind == 's':
         for eff, ity, misc, trig in effects.get(x, ()):
             if eff in CREATE_ITEM: add_item(ity, f'spell {x}')
@@ -329,6 +355,7 @@ while wq:
         if x in spell_loot: add_items(expand_loot(spell_loot[x]), f'spell loot {x}')
         for l in linked.get(x, ()): add_spell(l)
         for l in discover_by.get(x, ()): add_spell(l)
+        add_items(cpp_spell_items.get(x, ()), f'C++ script for spell {x}')
 
 # ---------------------------------------------------------------- explain dead sources
 dead = collections.defaultdict(list)
@@ -400,6 +427,11 @@ def era(it, ilvl):
 def pver(x):
     return tuple(int(n) for n in x.split('.')) + (0,) * (3 - len(x.split('.')))
 
+# TauriShoot (a MoP 5.4.8 database) sources of earlier "server data gap" items (restore/tauri_items.py); an item it
+# has no source for either was most likely never obtainable in 5.4.8 (unused difficulty variant, cut content, ...)
+TAURI = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tauri_sources.json')
+tauri = {int(k): v for k, v in json.load(open(TAURI)).items()} if os.path.exists(TAURI) else {}
+
 rows = []
 for it, r in items.items():
     if it in ok_items: continue
@@ -442,6 +474,8 @@ for it, r in items.items():
         status = 'Black Market AH only'
     elif any(x.startswith('reward of unavailable quest') for x in d) and e != 'MoP':
         status = 'Removed quest reward (likely)'
+    elif e == 'MoP' and it in tauri and not tauri[it]:
+        status = 'No 5.4.8 source (none on TauriShoot)'
     elif e == 'MoP':
         status = 'Server data gap (MoP content with no source here)'
     else:
@@ -492,3 +526,8 @@ if os.environ.get('QDEBUG2'):
         blocked[k] += 1
         if len(ex[k]) < 15: ex[k].append(qu)
     print(blocked); print(dict(ex))
+if os.environ.get('QWHY'):
+    for qu in map(int, os.environ['QWHY'].split(',')):
+        print('QWHY', qu, 'ok' if qu in ok_q else 'blocked', 'starters c', sorted(q_start_c[qu]), 'reach', sorted(q_start_c[qu] & ok_c),
+              'g', sorted(q_start_g[qu]), 'item', sorted(q_from_item[qu]), 'prev', q_prev.get(qu), 'prev_ok', q_prev.get(qu) in ok_q,
+              'req missing', sorted(q_req.get(qu, set()) - ok_items))
