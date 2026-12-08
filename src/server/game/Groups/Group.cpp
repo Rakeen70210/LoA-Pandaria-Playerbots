@@ -20,6 +20,7 @@
 #include "WorldPacket.h"
 #include "PartyPackets.h"
 #include "WorldSession.h"
+#include "ServiceBotAccount.h"
 #include "Player.h"
 #include "World.h"
 #include "ObjectMgr.h"
@@ -469,8 +470,9 @@ bool Group::AddMember(Player* player)
     //        m_targetIcons[i].Clear();
     //}
 
-    // insert into the table if we're not a battleground group
-    if (!isBGGroup() && !isBFGroup())
+    // Service companions are session-only party members. In particular, a
+    // world crash must not give an offline companion a persisted party slot.
+    if (!isBGGroup() && !isBFGroup() && !ServiceBotAccount::IsReserved(player->GetSession()->GetAccountName()))
     {
         CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_INS_GROUP_MEMBER);
 
@@ -705,8 +707,8 @@ void Group::ChangeLeader(ObjectGuid newLeaderGuid)
 
     Player* newLeader = ObjectAccessor::FindPlayer(slot->guid);
 
-    // Don't allow switching leader to offline players
-    if (!newLeader)
+    // A session-only companion must never become the persistent leader.
+    if (!newLeader || ServiceBotAccount::IsReserved(newLeader->GetSession()->GetAccountName()))
         return;
 
     sScriptMgr->OnGroupChangeLeader(this, newLeaderGuid, m_leaderGuid);
@@ -3627,7 +3629,8 @@ void Group::FindNewLeader(ObjectGuid exceptGuid)
     {
         if (exceptGuid && itr->guid == exceptGuid)
             continue;
-        if (ObjectAccessor::FindPlayer(itr->guid))
+        Player* candidate = ObjectAccessor::FindPlayer(itr->guid);
+        if (candidate && !ServiceBotAccount::IsReserved(candidate->GetSession()->GetAccountName()))
         {
             ChangeLeader(itr->guid);
             return;

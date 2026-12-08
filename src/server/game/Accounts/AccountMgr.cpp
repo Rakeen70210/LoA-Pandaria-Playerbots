@@ -21,6 +21,7 @@
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "ServiceBotAccount.h"
 #include "Timer.h"
 #include "Util.h"
 #include "World.h"
@@ -75,6 +76,10 @@ AccountOpResult AccountMgr::DeleteAccount(uint32 accountId)
 
     if (!result)
         return AccountOpResult::AOR_NAME_NOT_EXIST;
+
+    std::string accountName;
+    if (!GetName(accountId, accountName) || ServiceBotAccount::IsReserved(accountName))
+        return AccountOpResult::AOR_DB_INTERNAL_ERROR;
 
     // Obtain accounts characters
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHARS_BY_ACCOUNT_ID);
@@ -139,6 +144,12 @@ AccountOpResult AccountMgr::DeleteAccount(uint32 accountId)
 
 AccountOpResult AccountMgr::ChangeUsername(uint32 accountId, std::string newUsername, std::string newPassword)
 {
+    std::string currentName;
+    if (!GetName(accountId, currentName))
+        return AccountOpResult::AOR_NAME_NOT_EXIST;
+    if (ServiceBotAccount::IsReserved(currentName) || ServiceBotAccount::IsReserved(newUsername))
+        return AccountOpResult::AOR_DB_INTERNAL_ERROR;
+
     // Check if accounts exists
     LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_ACCOUNT_BY_ID);
     stmt->setUInt32(0, accountId);

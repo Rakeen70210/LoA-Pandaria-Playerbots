@@ -16,4 +16,60 @@ c++ -std=c++17 -Wall -Wextra -Werror -pedantic \
 /tmp/test_party_recruitment_policy
 ```
 
+## Deterministic chat orders
+
+Set `LegendsBots.Enable = 1` and `LegendsBots.ChatOrders = 1`, with `AiPlayerbot.Enabled` enabled, then use `.reload config`. `ChatOrders` defaults off and does not require recruitment. No AI provider is involved.
+
+| Exact text | Effect |
+|---|---|
+| `follow me` | Use the existing follow shortcut. |
+| `stay here` | Use the existing stay shortcut. |
+| `attack my target` | Use the existing attack behavior on your selected hostile target. If your selection changes or the target becomes invalid before execution, nothing happens. |
+| `cancel` | Drop your pending Legends order for the addressed bot(s). Does not undo a move, stay, or attack already issued. |
+
+Whisper a specific bot, or use `/party` as the leader of a normal, non-raid party. Only bots you manage, or managed random bots in your party that currently recognize you as master, are eligible. Bots must be in the same map instance and phase. The feature honors `AiPlayerbot.CommandPrefix` and does not interpret compound commands. Long-form orders are reserved in these two chat routes when enabled: they are not broadcast, and denied orders do not fall through to the legacy command parser. Addon messages still deliver normally but cannot dispatch the reserved phrases, including through the legacy parser. Short bot commands (e.g. `follow`, `stay`, `attack`), other text, other channels, `$lfg`, and legacy `lfg` keep their existing handling and permissions.
+
+Only the newest order per bot is queued; work expires after two seconds and is rechecked on the world update. Disabling `ChatOrders` and using `.reload config` clears pending orders and restores the old parsing. It does not revert orders already executed.
+
+Parser test, from the repository root:
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+  -Imodules/mod_legends_bots/src/Orders \
+  contrib/playerbots/test_legends_chat_order_policy.cpp \
+  -o /tmp/test_legends_chat_order_policy
+/tmp/test_legends_chat_order_policy
+```
+
+## Sage: nearby realm facts
+
+Set `LegendsBots.Enable = 1` and `LegendsBots.Sage = 1`, then use `.reload config`. Sage is off by default and independent of recruitment, chat orders, and bot login. It replies privately to explicit player commands:
+
+- `.legends sage item 159` — nearby NPCs whose vendor lists include the item.
+- `.legends sage quest 54` — nearby creature quest starters, if this character currently qualifies for the quest.
+- `.legends sage npc 197` — location of the nearby live NPC.
+
+Use a numeric ID, an exact base-data name/title (ASCII case-insensitive), or an item/quest link of the corresponding type. Duplicate names return IDs rather than guessing. Known templates and observed sources are reported separately. Sources must be living, visible database-spawned creatures within 60 yards on the player's current map/instance and phase. Sage reports at most three, with map, area, spawn ID, and world coordinates. This pilot does not look across the realm or into unloaded grids, and does not cover loot, stock or purchase eligibility, quest turn-ins, objects, or routes.
+
+Name indexes are built from loaded templates and refreshed after template reloads. Vendor lists, quest starter relations and spawn visibility are read at query time, so they do not require a cached source index or a SQL query. No AI provider or chat storage is used.
+
+## Local private conversation
+
+With `LegendsBots.Enable`, `LegendsBots.Conversation`, and `AiPlayerbot.Enabled` set to `1`, whisper `legends talk hello`, `legends talk thanks`, or `legends talk help` to a same-account bot you manage. Both characters must be alive, on the same map instance and in the same phase, and you must be its current master. This reloadable switch defaults off and is independent of Sage, orders, and recruitment.
+
+When enabled, the explicit, lowercase `legends talk` prefix is reserved in non-addon bot whispers. Other chat, commands, and whispers to players are unchanged. Replies are private system text, not chat from the bot. Invalid, unauthorized, and throttled requests get no reply and do not fall through to the legacy bot parser. The local responder accepts up to 160 printable ASCII bytes after the prefix separator (no `|`), keeps only a topic, and gives a fixed fallback for other text. The module does not store prompts or reply history, call a provider, or use the network beyond normal game chat.
+
+One pending request per bot, a five-second account cooldown, a 16-request queue, and a two-second deadline bound the work. Logout, config reload, and shutdown clear applicable pending replies; ownership, group, chat eligibility, map, and phase are rechecked before replying. Test the parser and queue with `contrib/playerbots/test_legends_local_conversation.cpp`.
+
+## Bound companions (opt-in pilot)
+
+- `.legends companion bind` claims one offline companion from the operator-enrolled pool, for the current character only. `status`, `summon`, and `dismiss` inspect, activate, and log out that companion. `release confirm` ends the binding and erases its history. Summon needs a solo player or normal party leader outdoors, out of combat and queues, with space in the party.
+- Optional `memory` shows up to eight shared milestones privately. `forget confirm` erases them and advances the binding epoch. Only a nearby owner/companion pair in the same normal party can record typed level-ups, boss kills, and PvE or PvP kills of a member. Storage holds up to 64 milestones per binding epoch and contains no chat text.
+- `LegendsBots.CompanionStorage` and `LegendsBots.CompanionMemoryStorage` install the character DB schema at startup; memory needs both. Both default off. MySQL 8.0.29+ and `TRIGGER` privileges on the characters schema are required. Disabling the migrations preserves bindings, history, and soft-delete cleanup. `LegendsBots.Companion` and `LegendsBots.CompanionMemory` are separate default-off runtime switches, reloadable once the corresponding storage exists. Disabling the companion runtime dismisses active companions.
+- Dedicated accounts are reserved by the exact case-insensitive ASCII pattern `LOASVC` followed by digits. Verify no existing player or random prefix collides before upgrading; the namespace is protected even with the module disabled. Never transfer or enroll a real user's alt or a random/addclass bot. Pool enrollment is an explicit offline operator action; the module does not generate bots or populate the pool.
+
+Run `bash contrib/playerbots/test_legends_companion_storage.sh` against a fresh socket-only MySQL instance and fixture characters. It does not use the realm databases. Override `MYSQL_BIN_DIR` and `MYSQL_CLIENT` to use a different MySQL 8.0.29+ install/client. The standalone namespace regression test is `contrib/playerbots/test_legends_service_bot_account.cpp`.
+
+For interactive staging acceptance, use two ordinary 5.4.8 clients and a disposable enrolled bot. Verify the companion appears and disappears in the owner's party UI, follows the owner and participates in ordinary combat, never takes party leadership, and does not reappear after an owner relog until resummoned. Confirm that only the bound character sees milestone recall and that the next owner starts with no history. Repeat with the runtime disabled and confirm that ordinary recruitment still works.
+
 See [the port plan](../../doc/WoW-Legends-Bot-Port-Plan.md) for the coordinator and staging gates.

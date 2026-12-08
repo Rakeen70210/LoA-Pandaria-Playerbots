@@ -450,6 +450,13 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
                 (HasPermission(rbac::RBAC_PERM_CAN_FILTER_WHISPERS) && !sender->isAcceptWhispers() && !sender->IsInWhisperWhiteList(receiver->GetGUID())))
                 sender->AddWhisperWhiteList(receiver->GetGUID());
 
+            if (lang != LANG_ADDON)
+                if (auto const handler = ChatTextHandlers::Directed::Find(sender, receiver, nullptr, msg))
+                {
+                    handler(sender, receiver, nullptr, msg);
+                    return;
+                }
+
             GetPlayer()->Whisper(msg, Language(lang), receiver);
         } break;
         case CHAT_MSG_PARTY:
@@ -470,12 +477,22 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             // Preserve script order for ordinary chat. Matched text must pass
             // moderation before it can dispatch or reach party listeners.
             auto const handler = lang != LANG_ADDON ? ChatTextHandlers::Find(sender, msg) : nullptr;
-            if (!handler)
+            auto const directed = !handler && lang != LANG_ADDON
+                ? ChatTextHandlers::Directed::Find(sender, nullptr, group, msg) : nullptr;
+            if (!handler && !directed)
                 sScriptMgr->OnPlayerChat(sender, type, lang, msg, group);
 #ifdef ELUNA
+            std::string const original = directed ? msg : std::string();
             if (!sHookMgr->OnChat(sender, type, lang, msg, group))
                 return;
+            if (directed && msg != original)
+                return;
 #endif
+            if (directed)
+            {
+                directed(sender, nullptr, group, msg);
+                return;
+            }
             if (handler)
             {
                 if (handler == ChatTextHandlers::Find(sender, msg))

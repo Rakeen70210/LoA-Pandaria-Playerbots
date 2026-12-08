@@ -23,6 +23,7 @@ Category: commandscripts
 EndScriptData */
 
 #include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "Chat.h"
 #include "ObjectMgr.h"
 #include "PlayerDump.h"
@@ -796,7 +797,6 @@ public:
         {
             characterGuid = player->GetGUID();
             accountId = player->GetSession()->GetAccountId();
-            player->GetSession()->KickPlayer();
         }
         else
         {
@@ -811,8 +811,15 @@ public:
         }
 
         std::string accountName;
-        AccountMgr::GetName(accountId, accountName);
+        if (!AccountMgr::GetName(accountId, accountName) || ServiceBotAccount::IsReserved(accountName))
+        {
+            handler->SendSysMessage("Character erase refused: protected or unverified account.");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
 
+        if (player)
+            player->GetSession()->KickPlayer();
         Player::DeleteFromDB(characterGuid, accountId, true, true);
         handler->PSendSysMessage(LANG_CHARACTER_DELETED, characterName.c_str(), characterGuid.GetCounter(), accountName.c_str(), accountId);
 

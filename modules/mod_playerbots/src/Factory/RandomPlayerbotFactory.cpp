@@ -19,6 +19,7 @@
 #include "RandomPlayerbotFactory.h"
 
 #include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "DBCStore.h"
 #include "DatabaseEnv.h"
 #include "CharacterCache.h"
@@ -543,6 +544,8 @@ void RandomPlayerbotFactory::CreateRandomBots()
         std::ostringstream out;
         out << sPlayerbotAIConfig->randomBotAccountPrefix << accountNumber;
         std::string const accountName = out.str();
+        if (ServiceBotAccount::IsReserved(accountName))
+            continue;
 
         // Account names are stored in upper case (AccountMgr::CreateAccount normalizes them)
         std::string storedName = accountName;
@@ -595,6 +598,8 @@ void RandomPlayerbotFactory::CreateRandomBots()
         std::ostringstream out;
         out << sPlayerbotAIConfig->randomBotAccountPrefix << accountNumber;
         std::string accountName = out.str();
+        if (ServiceBotAccount::IsReserved(accountName))
+            continue;
         std::transform(accountName.begin(), accountName.end(), accountName.begin(), ::toupper);
 
         LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_GET_ACCOUNT_ID_BY_USERNAME);

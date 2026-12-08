@@ -27,6 +27,7 @@ public:
     AttackMyTargetAction(PlayerbotAI* botAI, std::string const name = "attack my target") : AttackAction(botAI, name) {}
 
     bool Execute(Event event) override;
+    bool ExecuteCapturedTarget(Unit* target);
 };
 
 class AttackDuelOpponentAction : public AttackAction

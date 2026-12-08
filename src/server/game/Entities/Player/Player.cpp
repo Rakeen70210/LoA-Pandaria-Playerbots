@@ -19,6 +19,7 @@
 #include "RBAC.h"
 #include "GameClient.h"
 #include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "AchievementMgr.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
@@ -4681,6 +4682,23 @@ TrainerSpellState Player::GetTrainerSpellState(TrainerSpell const* trainer_spell
  */
 void Player::DeleteFromDB(ObjectGuid playerguid, uint32 accountId, bool updateRealmChars, bool deleteFinally)
 {
+    // Read the actual character account, including when called by a GM purge
+    // that supplied no account. Do not start destructive cleanup on failure.
+    auto* accountStmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_ACCOUNT_BY_GUID);
+    accountStmt->setUInt32(0, playerguid.GetCounter());
+    auto actualAccount = CharacterDatabase.Query(accountStmt);
+    if (!actualAccount)
+        return;
+    if (uint32 id = (*actualAccount)[0].GetUInt32())
+    {
+        std::string accountName;
+        if (!AccountMgr::GetName(id, accountName) || ServiceBotAccount::IsReserved(accountName))
+        {
+            TC_LOG_WARN("entities.player", "Refusing character deletion for GUID %u: protected or unverified account", playerguid.GetCounter());
+            return;
+        }
+    }
+
     // Avoid realm-update for non-existing account
     if (accountId == 0)
         updateRealmChars = false;

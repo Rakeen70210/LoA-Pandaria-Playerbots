@@ -1,5 +1,10 @@
 #include "PartyRecruitmentPolicy.h"
+#include "Companion/Runtime.h"
+#include "Conversation/LocalConversation.h"
+#include "Orders/ChatOrderPolicy.h"
+#include "Sage/RealmFacts.h"
 
+#include "AttackActions.h"
 #include "Chat.h"
 #include "ChatTextHandlers.h"
 #include "Config.h"
@@ -31,6 +36,15 @@
 namespace
 {
 using namespace LegendsBots::Recruitment;
+
+LegendsBots::Companion::Runtime Companion;
+
+// Both migrations preserve data when switched off.
+ModuleContentRegistrar const CompanionStorage({
+    { "mod_legends_bots", "Companion", { "LegendsBots.CompanionStorage" }, false, ModuleContentDatabase::Characters },
+    { "mod_legends_bots", "CompanionMemory", { "LegendsBots.CompanionStorage", "LegendsBots.CompanionMemoryStorage" }, false, ModuleContentDatabase::Characters },
+});
+
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
@@ -46,6 +60,27 @@ bool Enabled = false; // Guarded with the queue; only the world thread reloads a
 bool ChatAliasEnabled = false;
 std::deque<Request> Pending;
 std::unordered_map<ObjectGuid, Clock::time_point> Cooldowns;
+
+namespace Orders = LegendsBots::Orders;
+using Orders::Intent;
+struct ChatOrder
+{
+    Intent intent;
+    ObjectGuid sender;
+    ObjectGuid bot;
+    ObjectGuid group;
+    ObjectGuid target;
+    bool party;
+    Clock::time_point deadline;
+};
+
+// All directed intake, reload, logout and drain run on the world thread.
+bool OrdersEnabled = false;
+std::deque<ChatOrder> PendingOrders;
+
+namespace Conversation = LegendsBots::Conversation;
+bool ConversationEnabled = false;
+Conversation::Queue<ObjectGuid> PendingTalk;
 
 Role SpecRole(Player* player)
 {
@@ -91,6 +126,213 @@ ObjectGuid GroupIdentity(Player* player)
     Group* group = player->GetGroup();
     return group ? group->GetGUID() : ObjectGuid::Empty;
 }
+
+bool OrderParticipant(Player* player)
+{
+    return player && player->IsInWorld() && player->IsAlive() && !player->IsBeingTeleported() &&
+        player->GetSession() && !player->GetSession()->isLogingOut();
+}
+
+bool HumanSender(Player* player)
+{
+    return player && player->GetSession() && !player->GetSession()->IsBot() && !GET_PLAYERBOT_AI(player);
+}
+
+bool InOrderParty(Player* player, Group* group)
+{
+    // Normal parties use the Original slot; GetGroup() prefers any active instance group.
+    return group && player->GetOriginalGroup() == group && player->GetGroup() == group &&
+        !group->isRaidGroup() && !group->isBGGroup() && !group->isBFGroup() && !group->isLFGGroup();
+}
+
+bool LeadsOrderParty(Player* sender, Group* group)
+{
+    return InOrderParty(sender, group) && group->IsLeader(sender->GetGUID());
+}
+
+PlayerbotAI* CanOrder(Player* sender, Player* bot, bool party, ObjectGuid expectedGroup)
+{
+    if (!HumanSender(sender) || !OrderParticipant(sender) || !sender->CanSpeak() || sender->HasAura(1852) ||
+        !OrderParticipant(bot) || !bot->GetSession()->IsBot() || !sender->InSamePhase(bot) ||
+        sender->GetMap() != bot->GetMap() || GroupIdentity(sender) != expectedGroup)
+        return nullptr;
+
+    Group* group = sender->GetGroup();
+    bool const sameParty = InOrderParty(bot, group);
+    if (party && (!LeadsOrderParty(sender, group) || !sameParty))
+        return nullptr;
+
+    PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
+    if (!ai || ai->GetMaster() != sender)
+        return nullptr;
+
+    auto* ownerMgr = GET_PLAYERBOT_MGR(sender);
+    bool const owned = ownerMgr && ownerMgr->GetPlayerBot(bot->GetGUID()) == bot;
+    bool const controlledRecruit = sameParty && LeadsOrderParty(sender, group) &&
+        sRandomPlayerbotMgr->GetPlayerBot(bot->GetGUID()) == bot && sRandomPlayerbotMgr->IsRandomBot(bot);
+    if (!owned && !controlledRecruit)
+        return nullptr;
+
+    auto* security = ai->GetSecurity();
+    return security->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, true, sender) &&
+        security->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, sender) ? ai : nullptr;
+}
+
+Unit* OrderTarget(Player* sender, Player* bot, ObjectGuid guid)
+{
+    if (!guid || sender->GetTarget() != guid)
+        return nullptr;
+    Unit* target = sender->GetSelectedUnit();
+    if (!target || target->GetGUID() != guid || !target->IsInWorld() || !target->IsAlive() ||
+        target->GetMap() != bot->GetMap() || !sender->InSamePhase(target) || !bot->InSamePhase(target) ||
+        !sender->IsHostileTo(target) || bot->IsFriendlyTo(target) || !sender->IsValidAttackTarget(target) ||
+        !bot->IsValidAttackTarget(target))
+        return nullptr;
+    return target;
+}
+
+Intent ParseOrder(std::string const& text)
+{
+    return Orders::Parse(text, sPlayerbotAIConfig->commandPrefix, sPlayerbotAIConfig->commandSeparator);
+}
+
+void QueueChatOrder(Player* sender, Player* receiver, Group* party, std::string const& text)
+{
+    Intent const intent = ParseOrder(text);
+    if (!OrdersEnabled || !sPlayerbotAIConfig->enabled || intent == Intent::None ||
+        (party && !LeadsOrderParty(sender, party)))
+        return;
+
+    ObjectGuid const group = GroupIdentity(sender);
+    ObjectGuid const target = intent == Intent::Attack ? sender->GetTarget() : ObjectGuid::Empty;
+    auto const deadline = Clock::now() + 2s;
+    auto const queue = [&](Player* bot)
+    {
+        if (!CanOrder(sender, bot, party != nullptr, group) ||
+            (intent == Intent::Attack && !OrderTarget(sender, bot, target)))
+            return;
+
+        ObjectGuid const botGuid = bot->GetGUID();
+        auto const existing = std::find_if(PendingOrders.begin(), PendingOrders.end(),
+            [botGuid](ChatOrder const& item) { return item.bot == botGuid; });
+        if (intent == Intent::Cancel)
+        {
+            if (existing != PendingOrders.end() && existing->sender == sender->GetGUID())
+                PendingOrders.erase(existing);
+            return;
+        }
+        ChatOrder const order{intent, sender->GetGUID(), botGuid, group, target, party != nullptr, deadline};
+        if (existing != PendingOrders.end())
+            *existing = order;
+        else if (PendingOrders.size() < 64)
+            PendingOrders.push_back(order);
+    };
+    if (party)
+        for (GroupReference* ref = party->GetFirstMember(); ref; ref = ref->next())
+            queue(ref->GetSource());
+    else
+        queue(receiver);
+}
+
+ChatTextHandlers::Directed::Handler MatchChatOrder(Player* sender, Player* receiver, Group*, std::string const& text)
+{
+    if (!OrdersEnabled || !sPlayerbotAIConfig->enabled || !HumanSender(sender) || ParseOrder(text) == Intent::None ||
+        (receiver && (!receiver->GetSession() || !receiver->GetSession()->IsBot() || !GET_PLAYERBOT_AI(receiver))))
+        return nullptr;
+    return &QueueChatOrder;
+}
+
+void DrainChatOrders()
+{
+    auto const now = Clock::now();
+    for (unsigned i = 0; i < 16 && !PendingOrders.empty(); ++i)
+    {
+        ChatOrder const order = PendingOrders.front();
+        PendingOrders.pop_front();
+        if (!OrdersEnabled || !sPlayerbotAIConfig->enabled || order.deadline <= now)
+            continue;
+        Player* sender = ObjectAccessor::FindPlayer(order.sender);
+        Player* bot = ObjectAccessor::FindPlayer(order.bot);
+        PlayerbotAI* ai = CanOrder(sender, bot, order.party, order.group);
+        if (!ai)
+            continue;
+        switch (order.intent)
+        {
+            case Intent::Follow: ai->DoSpecificAction("follow chat shortcut", Event("legends order", "", sender)); break;
+            case Intent::Stay: ai->DoSpecificAction("stay chat shortcut", Event("legends order", "", sender)); break;
+            case Intent::Attack:
+                if (Unit* target = OrderTarget(sender, bot, order.target))
+                    AttackMyTargetAction(ai).ExecuteCapturedTarget(target);
+                break;
+            case Intent::None:
+            case Intent::Cancel: break;
+        }
+    }
+}
+
+bool CanTalk(Player* sender, Player* bot, ObjectGuid group)
+{
+    if (!CanOrder(sender, bot, false, group) ||
+        sender->GetSession()->GetAccountId() != bot->GetSession()->GetAccountId() ||
+        sender->GetTeam() != bot->GetTeam() || !bot->GetSocial() || bot->GetSocial()->HasIgnore(sender->GetGUID()) ||
+        !sender->GetSocial() || sender->GetSocial()->HasIgnore(bot->GetGUID()))
+        return false;
+    auto* owner = GET_PLAYERBOT_MGR(sender);
+    return owner && owner->GetPlayerBot(bot->GetGUID()) == bot;
+}
+
+void QueueTalk(Player* sender, Player* bot, Group*, std::string const& text)
+{
+    auto const topic = Conversation::Parse(text);
+    ObjectGuid const group = GroupIdentity(sender);
+    if (topic && CanTalk(sender, bot, group))
+        PendingTalk.Push(sender->GetGUID(), bot->GetGUID(), group,
+            sender->GetSession()->GetAccountId(), *topic, Clock::now());
+}
+
+ChatTextHandlers::Directed::Handler MatchTalk(Player* sender, Player* receiver, Group* group, std::string const& text)
+{
+    if (!ConversationEnabled || !sPlayerbotAIConfig->enabled || group || !receiver ||
+        !receiver->GetSession() || !receiver->GetSession()->IsBot() || !GET_PLAYERBOT_AI(receiver) ||
+        !HumanSender(sender) || !Conversation::Matches(text))
+        return nullptr;
+    return &QueueTalk;
+}
+
+void DrainTalk()
+{
+    if (!ConversationEnabled || !sPlayerbotAIConfig->enabled)
+    {
+        PendingTalk.Clear();
+        return;
+    }
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        auto const request = PendingTalk.Pop(Clock::now());
+        if (!request)
+            return;
+        Player* sender = ObjectAccessor::FindPlayer(request->sender);
+        Player* bot = ObjectAccessor::FindPlayer(request->bot);
+        if (!CanTalk(sender, bot, request->group) || sender->GetSession()->GetAccountId() != request->account)
+            continue;
+        ChatHandler(sender->GetSession()).PSendSysMessage("Legends (%s): %s",
+            bot->GetName().c_str(), Conversation::Reply(request->topic));
+    }
+}
+
+class LegendsOrderLifecycle : public PlayerScript
+{
+public:
+    LegendsOrderLifecycle() : PlayerScript("LegendsOrderLifecycle") { }
+
+    void OnLogout(Player* player) override
+    {
+        ObjectGuid const guid = player->GetGUID();
+        PendingTalk.Cancel(guid);
+        PendingOrders.erase(std::remove_if(PendingOrders.begin(), PendingOrders.end(),
+            [guid](ChatOrder const& item) { return item.sender == guid || item.bot == guid; }), PendingOrders.end());
+    }
+};
 
 bool CanRecruit(Player* leader, ObjectGuid expectedGroup)
 {
@@ -234,17 +476,28 @@ void Execute(Request const& request)
         chat.SendSysMessage("Your party is already full.");
 }
 
-class LegendsRecruitmentWorld : public WorldScript
+LegendsBots::Sage::RealmFacts SageFacts;
+
+class LegendsBotsWorld : public WorldScript
 {
 public:
-    LegendsRecruitmentWorld() : WorldScript("LegendsRecruitmentWorld") { }
+    LegendsBotsWorld() : WorldScript("LegendsBotsWorld") { }
 
     void OnConfigLoad(bool /*reload*/) override
     {
         ModuleConfig::Load("mod_legends_bots");
         std::lock_guard<std::mutex> lock(IntakeMutex);
-        Enabled = sConfigMgr->GetBoolDefault("LegendsBots.Enable", false) &&
-            sConfigMgr->GetBoolDefault("LegendsBots.Recruit", false);
+        bool const moduleEnabled = sConfigMgr->GetBoolDefault("LegendsBots.Enable", false);
+        Companion.Configure(moduleEnabled);
+        bool const sageEnabled = moduleEnabled && sConfigMgr->GetBoolDefault("LegendsBots.Sage", false);
+        SageFacts.Configure(sageEnabled);
+        TC_LOG_INFO("server.loading", "mod_legends_bots: Sage %s", sageEnabled ? "enabled" : "disabled");
+        Enabled = moduleEnabled && sConfigMgr->GetBoolDefault("LegendsBots.Recruit", false);
+        OrdersEnabled = moduleEnabled && sConfigMgr->GetBoolDefault("LegendsBots.ChatOrders", false);
+        PendingOrders.clear();
+        ConversationEnabled = moduleEnabled && sConfigMgr->GetBoolDefault("LegendsBots.Conversation", false);
+        PendingTalk.Clear();
+        TC_LOG_INFO("server.loading", "mod_legends_bots: local conversation %s", ConversationEnabled ? "enabled" : "disabled");
         ChatAliasEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.ChatAlias", false);
         if (!Enabled)
         {
@@ -253,10 +506,23 @@ public:
         }
         TC_LOG_INFO("server.loading", "mod_legends_bots: recruitment %s, $lfg say/party alias %s",
             Enabled ? "enabled" : "disabled", ChatAliasEnabled ? "enabled" : "disabled");
+        TC_LOG_INFO("server.loading", "mod_legends_bots: deterministic chat orders %s",
+            OrdersEnabled ? "enabled" : "disabled");
     }
+
+    void OnStartup() override
+    {
+        SageFacts.Refresh();
+        Companion.Startup();
+    }
+    void OnShutdown() override { PendingTalk.Clear(); }
 
     void OnUpdate(uint32 /*diff*/) override
     {
+        SageFacts.Refresh();
+        DrainChatOrders();
+        DrainTalk();
+        Companion.Update();
         Request request;
         {
             std::lock_guard<std::mutex> lock(IntakeMutex);
@@ -276,10 +542,28 @@ public:
 
     std::vector<ChatCommand> GetCommands() const override
     {
+        static std::vector<ChatCommand> sage = {
+            { "item", &HandleSage<LegendsBots::Sage::Kind::Item>, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
+            { "quest", &HandleSage<LegendsBots::Sage::Kind::Quest>, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
+            { "npc", &HandleSage<LegendsBots::Sage::Kind::Npc>, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
+        };
         static std::vector<ChatCommand> subcommands = {
             { "recruit", &HandleRecruit, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
+            { "sage", sage, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
+            { "companion", &HandleCompanion, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
         };
         return {{ "legends", subcommands, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No }};
+    }
+
+    template<LegendsBots::Sage::Kind kind>
+    static bool HandleSage(ChatHandler* handler, char const* args)
+    {
+        return SageFacts.Reply(*handler, kind, args);
+    }
+
+    static bool HandleCompanion(ChatHandler* handler, char const* args)
+    {
+        return Companion.Command(*handler, args ? args : "");
     }
 
     static bool HandleRecruit(ChatHandler* handler, char const* args)
@@ -330,7 +614,11 @@ ChatTextHandlers::Handler MatchRecruitmentChat(Player* player, std::string const
 
 void AddSC_mod_legends_bots()
 {
-    new LegendsRecruitmentWorld();
+    new LegendsBotsWorld();
     new LegendsRecruitmentCommands();
+    new LegendsOrderLifecycle();
+    new LegendsBots::Companion::Events(Companion);
     ChatTextHandlers::Register(&MatchRecruitmentChat);
+    ChatTextHandlers::Directed::Register(&MatchChatOrder);
+    ChatTextHandlers::Directed::Register(&MatchTalk);
 }

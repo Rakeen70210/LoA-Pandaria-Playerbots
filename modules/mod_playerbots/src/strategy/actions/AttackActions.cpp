@@ -55,6 +55,17 @@ bool AttackMyTargetAction::Execute(Event event)
     return result;
 }
 
+bool AttackMyTargetAction::ExecuteCapturedTarget(Unit* target)
+{
+    if (!Attack(target))
+        return false;
+
+    ObjectGuid const guid = target->GetGUID();
+    context->GetValue<GuidVector>("prioritized targets")->Set({guid});
+    context->GetValue<ObjectGuid>("pull target")->Set(guid);
+    return true;
+}
+
 bool AttackAction::Attack(Unit* target, bool with_pet /*true*/)
 {
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FLIGHT_MOTION_TYPE ||

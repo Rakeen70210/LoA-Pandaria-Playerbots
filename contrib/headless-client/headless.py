@@ -1299,7 +1299,7 @@ class WorldClient:
             # #8: error form is flags byte 0x00 then the ResponseCodes byte (WorldSocket::SendAuthResponseError)
             code = body[1] if len(body) > 1 else 0xFF
             raise RuntimeError("AUTH_RESPONSE not OK (first byte 0x%02X, code %d %s) for account %r"
-                               % (body[0] if body else 0xFF, code, _world_auth_fail_name(code), account))
+                               % (body[0] if body else 0xFF, code, _world_auth_fail_name(code), self.account))
         log("world auth OK (AUTH_OK bit set)")
 
     def char_enum(self, timeout=60.0):

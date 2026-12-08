@@ -8,3 +8,27 @@ LegendsBots.Recruit = 0
 # Optional exact $lfg alias in say and party; requires both switches above.
 # Changes take effect on .reload config. Does not change legacy lfg or addon chat.
 LegendsBots.ChatAlias = 0
+
+# Exact deterministic bot orders in whispers and leader party chat. Requires
+# LegendsBots.Enable and AiPlayerbot.Enabled, but not recruitment. Reloadable.
+LegendsBots.ChatOrders = 0
+
+# Read-only .legends sage item|quest|npc lookup for nearby verified sources.
+# Requires LegendsBots.Enable only. Reloadable; no AI provider or bot login needed.
+LegendsBots.Sage = 0
+
+# Private `legends talk <text>` whispers to same-account owned bots only.
+# Local scripted replies; no AI, network or history. Requires LegendsBots.Enable
+# and AiPlayerbot.Enabled, but not Sage, chat orders, or recruitment. Reloadable.
+LegendsBots.Conversation = 0
+
+# Character DB migrations (restart required). Turning these off preserves rows.
+# MySQL 8.0.29+ and the TRIGGER privilege are required for soft-delete cleanup.
+LegendsBots.CompanionStorage = 0
+LegendsBots.CompanionMemoryStorage = 0
+
+# Runtime switches (reloadable), default off. Storage must have been loaded at
+# startup. Companions require LegendsBots.Enable and AiPlayerbot.Enabled; memory
+# additionally requires Companion and CompanionMemoryStorage.
+LegendsBots.Companion = 0
+LegendsBots.CompanionMemory = 0

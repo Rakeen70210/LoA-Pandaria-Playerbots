@@ -6,6 +6,7 @@
 */
 
 #include "Chat.h"
+#include "ChatTextHandlers.h"
 #include "ChannelMgr.h"
 #include "Config.h"
 #include "cs_playerbots.h"
@@ -297,7 +298,9 @@ public:
 
     void OnChat(Player* player, uint32 type, uint32 /*lang*/, std::string& msg, Player* receiver) override
     {
-        if (type != CHAT_MSG_WHISPER)
+        // Addon whispers can reach this hook as CHAT_MSG_WHISPER/LANG_UNIVERSAL.
+        // Reserved directed text may only dispatch through the validated chat route.
+        if (type != CHAT_MSG_WHISPER || ChatTextHandlers::Directed::Find(player, receiver, nullptr, msg))
             return;
 
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(receiver))
@@ -306,7 +309,8 @@ public:
 
     void OnChat(Player* player, uint32 type, uint32 /*lang*/, std::string& msg, Group* group) override
     {
-        if (!group)
+        if (!group || ((type == CHAT_MSG_PARTY || type == CHAT_MSG_PARTY_LEADER) &&
+            ChatTextHandlers::Directed::Find(player, nullptr, group, msg)))
             return;
 
         for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())

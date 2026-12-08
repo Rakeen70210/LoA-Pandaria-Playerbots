@@ -37,6 +37,7 @@
 #include "MapManager.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
+#include "WorldDataRevision.h"
 #include "Pet.h"
 #include "PoolMgr.h"
 #include "ReputationMgr.h"
@@ -468,8 +469,19 @@ void ObjectMgr::LoadCreatureTemplates()
     TC_LOG_INFO("server.loading", ">> Loaded %u creature definitions in %u ms", uint32(_creatureTemplateStore.size()), GetMSTimeDiffToNow(oldMSTime));
 }
 
+namespace
+{
+uint64 TemplateRevision = 0;
+}
+
+std::uint64_t WorldDataRevision::Templates()
+{
+    return TemplateRevision;
+}
+
 void ObjectMgr::LoadCreatureTemplate(Field* fields)
 {
+    ++TemplateRevision;
         uint32 entry = fields[0].GetUInt32();
 
         CreatureTemplate& creatureTemplate = _creatureTemplateStore[entry];
@@ -2905,6 +2917,7 @@ void FillDisenchantFields(uint32* disenchantID, uint32* requiredDisenchantSkill,
 
 void ObjectMgr::LoadItemTemplates()
 {
+    ++TemplateRevision;
     uint32 oldMSTime = getMSTime();
     uint32 sparseCount = 0;
     uint32 dbCount = 0;
@@ -4277,6 +4290,7 @@ static bool IsBreadcrumbLeadingTo(Quest const* quest, uint32 targetId)
 
 void ObjectMgr::LoadQuests()
 {
+    ++TemplateRevision;
     uint32 oldMSTime = getMSTime();
 
     // For reload case

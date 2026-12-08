@@ -32,6 +32,7 @@
 #include "DatabaseEnv.h"
 
 #include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "Battleground.h"
 #include "BattlegroundMgr.h"
 #include "BattlegroundQueue.h"
@@ -686,6 +687,8 @@ bool PickDeferredPandarenFaction(Player* bot);   // #952, defined below
 
 bool RandomPlayerbotMgr::ProcessBot(Player* player)
 {
+    if (ServiceBotAccount::IsReserved(player->GetSession()->GetAccountName()))
+        return false;
     ObjectGuid bot = player->GetGUID();
 
     if (player->InBattleground())
@@ -1408,6 +1411,8 @@ void RandomPlayerbotMgr::RandomizeFirst(Player* bot)
 
 void RandomPlayerbotMgr::Randomize(Player* bot)
 {
+    if (!bot || ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()))
+        return;
     // #808: 1:1 with AC RandomPlayerbotMgr::Randomize (Bot/RandomPlayerbotMgr.cpp:1956-1975) for every random bot,
     // whatever DisableRandomLevels says (the old "else" path below the branch - GetValue(bot, "level") +
     // factory.Randomize(false) + Refresh + teleport - has no AC counterpart).
@@ -1633,6 +1638,8 @@ void RandomPlayerbotMgr::AddCurrentBotForTest(uint32 guidLow)
 
 bool RandomPlayerbotMgr::IsRandomBot(Player* bot)
 {
+    if (bot && ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()))
+        return false;
     if (bot && GET_PLAYERBOT_AI(bot))
     {
         if (GET_PLAYERBOT_AI(bot)->IsRealPlayer())
@@ -1662,6 +1669,8 @@ bool RandomPlayerbotMgr::IsRandomBot(ObjectGuid::LowType bot)
 // of an addclass account (playerbots_account_type 2).
 bool RandomPlayerbotMgr::IsAddclassBot(Player* bot)
 {
+    if (bot && ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()))
+        return false;
     if (bot && GET_PLAYERBOT_AI(bot))
     {
         if (GET_PLAYERBOT_AI(bot)->IsRealPlayer())
@@ -3766,11 +3775,13 @@ void RandomPlayerbotMgr::AssignAccountTypes()
     pattern += "[0-9]+$";
 
     std::vector<uint32> allRandomBotAccounts;
-    if (QueryResult allAccounts = LoginDatabase.PQuery("SELECT id FROM account WHERE username REGEXP '%s' ORDER BY id", pattern.c_str()))
+    if (QueryResult allAccounts = LoginDatabase.PQuery("SELECT id, username FROM account WHERE username REGEXP '%s' ORDER BY id", pattern.c_str()))
     {
         do
         {
-            allRandomBotAccounts.push_back(allAccounts->Fetch()[0].GetUInt32());
+            Field* fields = allAccounts->Fetch();
+            if (!ServiceBotAccount::IsReserved(fields[1].GetString()))
+                allRandomBotAccounts.push_back(fields[0].GetUInt32());
         } while (allAccounts->NextRow());
     }
 
@@ -3785,6 +3796,18 @@ void RandomPlayerbotMgr::AssignAccountTypes()
             Field* fields = existingAssignments->Fetch();
             currentAssignments[fields[0].GetUInt32()] = fields[1].GetUInt8();
         } while (existingAssignments->NextRow());
+    }
+
+    // Exclude stale type assignments for protected accounts even if they no
+    // longer match the random prefix. No destructive cleanup of metadata here.
+    if (auto reserved = LoginDatabase.Query("SELECT id, username FROM account WHERE username LIKE 'LOASVC%'"))
+    {
+        do
+        {
+            Field* fields = reserved->Fetch();
+            if (ServiceBotAccount::IsReserved(fields[1].GetString()))
+                currentAssignments.erase(fields[0].GetUInt32());
+        } while (reserved->NextRow());
     }
 
     // Mark ALL randombot accounts as unassigned if not already assigned

@@ -16,6 +16,7 @@
 */
 
 #include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "ArenaTeam.h"
 #include "Battleground.h"
 #include "BattlePayMgr.h"
@@ -913,6 +914,13 @@ void WorldSession::HandleLoadScreenOpcode(WorldPacket& recvPacket)
 
 void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
 {
+    if (!IsBot() && ServiceBotAccount::IsReserved(GetAccountName()))
+    {
+        m_playerLoading = false;
+        KickPlayer();
+        return;
+    }
+
     ObjectGuid playerGuid = holder.GetGuid();
 
     Player* pCurrChar = new Player(this);

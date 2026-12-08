@@ -12,6 +12,7 @@
 #include "QueryHolder.h"
 #include "QueryResult.h"
 
+#include <functional>
 #include <shared_mutex>
 #include <unordered_set>
 #include <vector>
@@ -33,6 +34,9 @@ public:
 
     void AddPlayerBot(ObjectGuid guid, uint32 masterAccountId);
     void HandlePlayerBotLoginCallback(PlayerbotLoginQueryHolder const& holder);
+    // Separate from ordinary/randombot login. Authorization is checked both
+    // before dispatch and again on the world thread before loading the bot.
+    bool QueueServiceBot(ObjectGuid guid, Player& owner, std::function<bool(Player&, bool completed)> authorize);
 
     void LogoutPlayerBot(ObjectGuid guid);
     void DisablePlayerBot(ObjectGuid guid);
@@ -56,6 +60,7 @@ public:
 
     void LogoutAllBots();
     void OnBotLogin(Player* const bot);
+    static bool CanStartServiceBot(Player& owner);
 
     std::vector<std::string> HandlePlayerbotCommand(char const* args, Player* master = nullptr);
     std::string const ProcessBotCommand(std::string const cmd, ObjectGuid guid, ObjectGuid masterguid, bool admin,

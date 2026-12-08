@@ -1,0 +1,473 @@
+#ifndef LOA_LEGENDS_COMPANION_RUNTIME_H
+#define LOA_LEGENDS_COMPANION_RUNTIME_H
+
+#include "AccountMgr.h"
+#include "CharacterCache.h"
+#include "Chat.h"
+#include "Config.h"
+#include "Creature.h"
+#include "DatabaseEnv.h"
+#include "GameTime.h"
+#include "Group.h"
+#include "ModuleContent.h"
+#include "ObjectAccessor.h"
+#include "Playerbots.h"
+#include "ScriptMgr.h"
+#include "ServiceBotAccount.h"
+#include "WorldSession.h"
+
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace LegendsBots::Companion
+{
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+struct Binding
+{
+    ObjectGuid bot;
+    uint64 generation;
+    uint64 epoch;
+};
+
+struct Request
+{
+    Binding binding;
+    uint64 token;
+    Clock::time_point expires;
+};
+
+struct Milestone
+{
+    Binding binding;
+    uint32 owner;
+    unsigned kind;
+    uint32 subject;
+    uint64 actor;
+    uint64 occurrence;
+};
+
+class Runtime
+{
+public:
+    // World-thread methods except Record. Map hooks only enqueue small typed
+    // values; they never query the DB or retain pointers to game objects.
+    void Configure(bool enabled)
+    {
+        Enabled = enabled && sConfigMgr->GetBoolDefault("LegendsBots.Companion", false);
+        bool const memory = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        RecordMemory = memory && HaveMemory;
+        if (!RecordMemory)
+            Events.clear();
+        if (!Enabled)
+            Pending.clear();
+    }
+
+    void Startup()
+    {
+        auto tables = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            "AND table_name IN ('legends_companion_binding','legends_companion_pool')");
+        auto trigger = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE() "
+            "AND trigger_name='legends_companion_owner_soft_delete'");
+        HaveStorage = Installed("Companion") &&
+            tables && tables->Fetch()[0].GetUInt64() == 2 && trigger && trigger->Fetch()[0].GetUInt64() == 1;
+        auto history = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            "AND table_name='legends_companion_milestone'");
+        HaveMemory = HaveStorage && Installed("CompanionMemory") &&
+            history && history->Fetch()[0].GetUInt64() == 1;
+        {
+            std::lock_guard<std::mutex> lock(EventsMutex);
+            RecordMemory = Enabled && HaveMemory && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
+        }
+        Reconcile();
+    }
+
+    bool Command(ChatHandler& chat, std::string_view verb)
+    {
+        Player* owner = chat.GetSession()->GetPlayer();
+        if (!Enabled || !sPlayerbotAIConfig->enabled || !HaveStorage || !owner ||
+            owner->GetSession()->IsBot() || GET_PLAYERBOT_AI(owner))
+            return Reply(chat, "Legends companions are unavailable.");
+
+        if (verb != "bind" && verb != "status" && verb != "summon" && verb != "dismiss" &&
+            verb != "release" && verb != "release confirm" && verb != "memory" &&
+            verb != "forget" && verb != "forget confirm")
+            return Reply(chat, "Usage: .legends companion bind|status|summon|dismiss|release|memory|forget");
+
+        ObjectGuid const guid = owner->GetGUID();
+        auto const now = Clock::now();
+        if (Cooldowns.count(guid) || Cooldowns.size() >= 128)
+            return Reply(chat, "Please wait before using another companion command.");
+        Cooldowns.emplace(guid, now + 1s);
+        auto binding = Find(*owner);
+        if (verb == "bind")
+        {
+            if (binding)
+                return Reply(chat, "This character already has a bound companion.");
+            if (!PlayerbotHolder::CanStartServiceBot(*owner))
+                return Reply(chat, "Bind outdoors, out of combat, solo or leading a normal party with space.");
+            return Bind(chat, *owner);
+        }
+        if (!binding)
+            return Reply(chat, "No companion is bound to this character.");
+        if (verb == "status")
+        {
+            std::string name;
+            if (!sCharacterCache->GetCharacterNameByGuid(binding->bot, name))
+                return Reply(chat, "Your bound companion is unavailable.");
+            chat.PSendSysMessage("Companion: %s (%s).", name.c_str(), Managed(*owner, binding->bot) ? "active" :
+                Pending.count(guid) ? "summoning" : "dismissed");
+            return true;
+        }
+        if (verb == "summon")
+            return Summon(chat, *owner, *binding);
+        if (verb == "dismiss" || verb == "release confirm")
+        {
+            if (owner->IsInCombat())
+                return Reply(chat, "Companions cannot be dismissed or released during combat.");
+            if (Player* bot = Managed(*owner, binding->bot); bot && bot->IsInCombat())
+                return Reply(chat, "Your companion is in combat.");
+            Pending.erase(guid);
+            Stop(*owner, binding->bot);
+            if (verb == "dismiss")
+                return Reply(chat, "Companion dismissed. Your binding remains.");
+            if (ObjectAccessor::FindConnectedPlayer(binding->bot))
+                return Reply(chat, "Companion is still online; release refused.");
+            CharacterDatabase.DirectPExecute("DELETE FROM legends_companion_binding WHERE owner_guid=%u AND generation=" UI64FMTD,
+                guid.GetCounter(), binding->generation);
+            auto result = CharacterDatabase.PQuery("SELECT EXISTS(SELECT 1 FROM legends_companion_binding WHERE owner_guid=%u)", guid.GetCounter());
+            return Reply(chat, result && !result->Fetch()[0].GetUInt8() ?
+                "Companion released and its shared history erased." : "Release could not be confirmed.");
+        }
+        if (verb == "release")
+            return Reply(chat, "Release ends ownership and erases the shared history. Type .legends companion release confirm to proceed.");
+        if (!RecordMemory)
+            return Reply(chat, "Companion memory is unavailable.");
+        if (verb == "memory")
+            return Recall(chat, *owner, *binding);
+        if (verb == "forget")
+            return Reply(chat, "Type .legends companion forget confirm to erase the shared history.");
+        return Forget(chat, *owner, *binding);
+    }
+
+    void Update()
+    {
+        auto const now = Clock::now();
+        if (now >= NextSweep)
+        {
+            for (auto it = Cooldowns.begin(); it != Cooldowns.end(); )
+                it = it->second <= now ? Cooldowns.erase(it) : std::next(it);
+            for (auto it = Pending.begin(); it != Pending.end(); )
+                it = it->second.expires <= now ? Pending.erase(it) : std::next(it);
+            NextSweep = now + 1s;
+        }
+        // Active is modified only on the world thread; the lock publishes a
+        // snapshot of the active bindings to map-thread event collectors.
+        std::vector<std::pair<ObjectGuid, Binding>> stopping;
+        for (auto const& [guid, binding] : Active)
+        {
+            Player* owner = ObjectAccessor::FindConnectedPlayer(guid);
+            Player* bot = owner ? Managed(*owner, binding.bot) : nullptr;
+            if (!Enabled || !sPlayerbotAIConfig->enabled || !bot || !owner->GetOriginalGroup() ||
+                owner->GetOriginalGroup() != bot->GetOriginalGroup() ||
+                !IsNormalParty(owner->GetOriginalGroup()))
+                stopping.emplace_back(guid, binding);
+        }
+        for (auto const& [guid, binding] : stopping)
+        {
+            if (Player* owner = ObjectAccessor::FindConnectedPlayer(guid))
+                Stop(*owner, binding.bot);
+            else
+                RemoveActive(guid);
+        }
+        DrainEvents();
+        if (now >= NextReconcile)
+            Reconcile();
+    }
+
+    void Logout(Player& player)
+    {
+        Pending.erase(player.GetGUID());
+        RemoveActive(player.GetGUID()); // Playerbots owns the logout path for its bots.
+    }
+
+    void Record(Player& participant, unsigned kind, uint32 subject, ObjectGuid actor)
+    {
+        Group* group = participant.GetGroup();
+        if (!group || !participant.IsInWorld() || !IsNormalParty(group))
+            return;
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        if (!RecordMemory || Events.size() >= 64)
+            return;
+        for (GroupReference* reference = group->GetFirstMember(); reference; reference = reference->next())
+        {
+            Player* owner = reference->GetSource();
+            if (!owner)
+                continue;
+            auto it = Active.find(owner->GetGUID());
+            if (it == Active.end())
+                continue;
+            Binding const& binding = it->second;
+            ObjectGuid const participantGuid = participant.GetGUID();
+            if (participantGuid != it->first && participantGuid != binding.bot)
+                continue;
+            Player* bot = ObjectAccessor::FindConnectedPlayer(binding.bot);
+            if (!bot || !bot->IsInWorld() || !owner->IsInWorld() || bot->GetGroup() != group ||
+                owner->GetGroup() != group || !owner->IsInMap(bot) || !owner->IsWithinDistInMap(bot, 60.0f))
+                return;
+            uint64 const occurrence = kind == 1 ? subject :
+                (uint64(GameTime::GetGameTime()) << 32) | GameTime::GetGameTimeMS();
+            Events.push_back({binding, it->first.GetCounter(), kind, subject, actor.GetRawValue(), occurrence});
+            return;
+        }
+    }
+
+private:
+    static bool Installed(std::string_view feature)
+    {
+        for (auto const& status : ModuleContent::GetStatus())
+            if (status.Feature->Module == "mod_legends_bots" && status.Feature->Name == feature)
+                return status.Enabled && status.Applied;
+        return false;
+    }
+
+    static bool Reply(ChatHandler& chat, char const* message)
+    {
+        chat.SendSysMessage(message);
+        return true;
+    }
+
+    static bool IsNormalParty(Group const* group)
+    {
+        return !group->isRaidGroup() && !group->isBGGroup() && !group->isBFGroup() && !group->isLFGGroup();
+    }
+
+    static std::optional<Binding> Find(Player& owner)
+    {
+        auto result = CharacterDatabase.PQuery("SELECT b.bot_guid,b.generation,b.memory_epoch FROM legends_companion_binding b "
+            "JOIN characters c ON c.guid=b.owner_guid WHERE b.owner_guid=%u AND c.account=%u AND c.deleteDate IS NULL",
+            owner.GetGUID().GetCounter(), owner.GetSession()->GetAccountId());
+        if (!result)
+            return {};
+        Field* fields = result->Fetch();
+        return Binding{ObjectGuid(HighGuid::Player, fields[0].GetUInt32()), fields[1].GetUInt64(), fields[2].GetUInt64()};
+    }
+
+    static Player* Managed(Player& owner, ObjectGuid bot)
+    {
+        auto* manager = GET_PLAYERBOT_MGR(&owner);
+        return manager ? manager->GetPlayerBot(bot) : nullptr;
+    }
+
+    bool Bind(ChatHandler& chat, Player& owner)
+    {
+        // Enrollment is an operator action. Verify account classification even
+        // for pool rows and let the unique indexes settle concurrent claims.
+        auto pool = CharacterDatabase.Query("SELECT c.guid,c.account,c.race FROM legends_companion_pool p "
+            "JOIN characters c ON c.guid=p.bot_guid LEFT JOIN legends_companion_binding b ON b.bot_guid=p.bot_guid "
+            "WHERE b.bot_guid IS NULL AND c.account<>0 AND c.deleteDate IS NULL AND c.online=0 ORDER BY c.guid LIMIT 64");
+        if (pool)
+        {
+            do
+            {
+                Field* fields = pool->Fetch();
+                uint32 const bot = fields[0].GetUInt32();
+                std::string account;
+                if (Player::TeamForRace(fields[2].GetUInt8()) != owner.GetTeam() ||
+                    !AccountMgr::GetName(fields[1].GetUInt32(), account) || !ServiceBotAccount::IsReserved(account) ||
+                    ObjectAccessor::FindConnectedPlayer(ObjectGuid(HighGuid::Player, bot)))
+                    continue;
+                CharacterDatabase.DirectPExecute("INSERT IGNORE INTO legends_companion_binding(owner_guid,bot_guid) "
+                    "SELECT o.guid,p.bot_guid FROM legends_companion_pool p JOIN characters c ON c.guid=p.bot_guid "
+                    "JOIN characters o ON o.guid=%u WHERE o.account=%u AND o.deleteDate IS NULL AND p.bot_guid=%u "
+                    "AND c.account=%u AND c.deleteDate IS NULL AND c.online=0",
+                    owner.GetGUID().GetCounter(), owner.GetSession()->GetAccountId(), bot, fields[1].GetUInt32());
+                if (Find(owner))
+                    return Reply(chat, "Companion bound. Use .legends companion status or summon.");
+            } while (pool->NextRow());
+        }
+        return Reply(chat, "No eligible companion could be claimed.");
+    }
+
+    bool Summon(ChatHandler& chat, Player& owner, Binding binding)
+    {
+        ObjectGuid const guid = owner.GetGUID();
+        if (Managed(owner, binding.bot))
+            return Reply(chat, "Your companion is already active.");
+        if (Pending.count(guid) || Pending.size() >= 16)
+            return Reply(chat, "A summon is pending or the service is busy.");
+        auto* manager = GET_PLAYERBOT_MGR(&owner);
+        uint64 const token = ++NextToken;
+        Pending.emplace(guid, Request{binding, token, Clock::now() + 10s});
+        bool const queued = manager && manager->QueueServiceBot(binding.bot, owner,
+            [this, guid, token](Player& current, bool completed)
+        {
+            auto it = Pending.find(guid);
+            if (!Enabled || current.GetGUID() != guid || it == Pending.end() || it->second.token != token)
+                return false;
+            Request const request = it->second;
+            auto rechecked = Find(current);
+            bool const valid = Clock::now() < request.expires && rechecked &&
+                rechecked->generation == request.binding.generation && rechecked->bot == request.binding.bot;
+            if (completed)
+            {
+                Pending.erase(it);
+                if (valid)
+                {
+                    std::lock_guard<std::mutex> lock(EventsMutex);
+                    Active.insert_or_assign(guid, *rechecked);
+                }
+            }
+            return valid;
+        });
+        if (!queued)
+        {
+            Pending.erase(guid);
+            return Reply(chat, "Summon refused. Be outdoors, out of combat and queues, solo or leading a normal party with space.");
+        }
+        return Reply(chat, "Companion summon requested.");
+    }
+
+    void RemoveActive(ObjectGuid owner)
+    {
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        Active.erase(owner);
+    }
+
+    void Stop(Player& owner, ObjectGuid bot)
+    {
+        RemoveActive(owner.GetGUID());
+        if (auto* manager = GET_PLAYERBOT_MGR(&owner))
+            manager->LogoutPlayerBot(bot);
+    }
+
+    void Reconcile()
+    {
+        NextReconcile = Clock::now() + 30s;
+        if (!HaveStorage)
+            return;
+        CharacterDatabase.DirectExecute("DELETE b FROM legends_companion_binding b JOIN characters o ON o.guid=b.owner_guid "
+            "WHERE o.account=0 OR o.deleteDate IS NOT NULL");
+        std::vector<std::pair<ObjectGuid, ObjectGuid>> invalid;
+        for (auto const& [guid, binding] : Active)
+            if (Player* owner = ObjectAccessor::FindConnectedPlayer(guid))
+            {
+                auto current = Find(*owner);
+                if (!current || current->generation != binding.generation || current->bot != binding.bot)
+                    invalid.emplace_back(guid, binding.bot);
+            }
+        for (auto const& [guid, bot] : invalid)
+            if (Player* owner = ObjectAccessor::FindConnectedPlayer(guid))
+                Stop(*owner, bot);
+    }
+
+    bool Forget(ChatHandler& chat, Player& owner, Binding const& binding)
+    {
+        auto tx = CharacterDatabase.BeginTransaction();
+        tx->PAppend("DELETE FROM legends_companion_milestone WHERE generation=" UI64FMTD " AND memory_epoch=" UI64FMTD,
+            binding.generation, binding.epoch);
+        tx->PAppend("UPDATE legends_companion_binding SET memory_epoch=memory_epoch+1 WHERE owner_guid=%u AND generation=" UI64FMTD
+            " AND memory_epoch=" UI64FMTD, owner.GetGUID().GetCounter(), binding.generation, binding.epoch);
+        CharacterDatabase.DirectCommitTransaction(tx);
+        auto current = Find(owner);
+        if (!current || current->generation != binding.generation || current->epoch != binding.epoch + 1)
+            return Reply(chat, "Forget could not be confirmed.");
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        if (auto it = Active.find(owner.GetGUID()); it != Active.end() && it->second.generation == current->generation)
+            it->second.epoch = current->epoch;
+        return Reply(chat, "Shared companion history erased.");
+    }
+
+    static bool Recall(ChatHandler& chat, Player& owner, Binding const& binding)
+    {
+        auto result = CharacterDatabase.PQuery("SELECT m.kind,m.subject_id FROM legends_companion_milestone m "
+            "JOIN legends_companion_binding b ON b.generation=m.generation AND b.memory_epoch=m.memory_epoch "
+            "WHERE b.owner_guid=%u AND b.generation=" UI64FMTD " ORDER BY m.slot DESC LIMIT 8",
+            owner.GetGUID().GetCounter(), binding.generation);
+        if (!result)
+            return Reply(chat, "No shared milestones to show.");
+        do
+        {
+            Field* fields = result->Fetch();
+            auto const subject = fields[1].GetUInt32();
+            switch (fields[0].GetUInt8())
+            {
+                case 1: chat.PSendSysMessage("Shared level-up: level %u.", subject); break;
+                case 2: chat.PSendSysMessage("Shared boss defeat: creature %u.", subject); break;
+                case 3: chat.SendSysMessage("One of you fell while adventuring together."); break;
+            }
+        } while (result->NextRow());
+        return true;
+    }
+
+    void DrainEvents()
+    {
+        std::vector<Milestone> events;
+        {
+            std::lock_guard<std::mutex> lock(EventsMutex);
+            if (Events.empty())
+                return;
+            events.swap(Events);
+        }
+        // Older binding generations and epochs cannot write.
+        for (auto const& event : events)
+        {
+            auto const& b = event.binding;
+            CharacterDatabase.DirectPExecute("INSERT IGNORE INTO legends_companion_milestone "
+                "(generation,memory_epoch,slot,kind,event_id,subject_id) "
+                "SELECT b.generation,b.memory_epoch,slots.next_slot,%u,"
+                "UNHEX(CONCAT(LPAD(HEX(" UI64FMTD "),16,'0'),LPAD(HEX(" UI64FMTD "),16,'0'))),%u "
+                "FROM legends_companion_binding b JOIN characters o ON o.guid=b.owner_guid "
+                "CROSS JOIN (SELECT COALESCE(MAX(slot)+1,0) next_slot FROM legends_companion_milestone "
+                "WHERE generation=" UI64FMTD " AND memory_epoch=" UI64FMTD ") slots "
+                "WHERE b.generation=" UI64FMTD " AND b.memory_epoch=" UI64FMTD " AND b.owner_guid=%u "
+                "AND o.account<>0 AND o.deleteDate IS NULL AND slots.next_slot<64",
+                event.kind, event.actor, event.occurrence, event.subject, b.generation, b.epoch,
+                b.generation, b.epoch, event.owner);
+        }
+    }
+
+    bool Enabled = false;
+    bool HaveStorage = false;
+    bool HaveMemory = false;
+    bool RecordMemory = false; // written by world thread with EventsMutex held
+    uint64 NextToken = 0;
+    Clock::time_point NextSweep{};
+    Clock::time_point NextReconcile{};
+    std::map<ObjectGuid, Request> Pending;
+    std::map<ObjectGuid, Clock::time_point> Cooldowns;
+    std::mutex EventsMutex;
+    std::map<ObjectGuid, Binding> Active;
+    std::vector<Milestone> Events;
+};
+
+class Events final : public PlayerScript
+{
+public:
+    explicit Events(Runtime& runtime) : PlayerScript("LegendsCompanionEvents"), Service(runtime) { }
+    void OnLogout(Player* player) override { Service.Logout(*player); }
+    void OnLevelChanged(Player* player, uint8 oldLevel) override
+    {
+        if (player->GetLevel() > oldLevel)
+            Service.Record(*player, 1, player->GetLevel(), player->GetGUID());
+    }
+    void OnCreatureKill(Player* player, Creature* killed) override
+    {
+        if (killed->IsDungeonBoss() || killed->isWorldBoss())
+            Service.Record(*player, 2, killed->GetEntry(), killed->GetGUID());
+    }
+    void OnPlayerKilledByCreature(Creature*, Player* player) override { Service.Record(*player, 3, 0, player->GetGUID()); }
+    void OnPVPKill(Player*, Player* killed) override { Service.Record(*killed, 3, 0, killed->GetGUID()); }
+
+private:
+    Runtime& Service;
+};
+}
+
+#endif

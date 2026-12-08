@@ -16,6 +16,8 @@
 */
 
 #include "WorldSocket.h"
+#include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "AuthenticationPackets.h"
 #include "BigNumber.h"
 #include "DatabaseEnv.h"
@@ -976,6 +978,16 @@ void WorldSocket::HandleAuthSessionCallback(std::shared_ptr<AuthSession> authSes
     {
         SendAuthResponseError(AUTH_REJECT);
         TC_LOG_ERROR("network", "WorldSocket::HandleAuthSession: World closed, denying client (%s).", GetRemoteIpAddress().to_string().c_str());
+        DelayedCloseSocket();
+        return;
+    }
+
+    // Classify the stored username, not the client's spelling: the DB login
+    // lookup can return collation-equivalent spellings of the same account.
+    std::string canonicalName;
+    if (!AccountMgr::GetName(account.Id, canonicalName) || ServiceBotAccount::IsReserved(canonicalName))
+    {
+        SendAuthResponseError(AUTH_REJECT);
         DelayedCloseSocket();
         return;
     }

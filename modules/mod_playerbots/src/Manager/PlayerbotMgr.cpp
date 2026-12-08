@@ -37,6 +37,8 @@
 #include "PlayerbotGuildMgr.h"
 #include "PlayerbotRepository.h"
 #include "CharacterCache.h"
+#include "AccountMgr.h"
+#include "ServiceBotAccount.h"
 #include "ChannelMgr.h"
 #include "CharacterHandler.h"
 #include "Common.h"
@@ -76,16 +78,62 @@ private:
     PlayerbotHolder* playerbotHolder;
 
 public:
-    PlayerbotLoginQueryHolder(PlayerbotHolder* playerbotHolder, uint32 masterAccount, uint32 accountId, ObjectGuid guid)
+    PlayerbotLoginQueryHolder(PlayerbotHolder* playerbotHolder, uint32 masterAccount, uint32 accountId, ObjectGuid guid, bool service = false)
         : LoginQueryHolder(accountId, guid)
         , masterAccountId(masterAccount)
         , playerbotHolder(playerbotHolder)
+        , Service(service)
     {
     }
 
     uint32 GetMasterAccountId() const { return masterAccountId; }
     PlayerbotHolder* GetPlayerbotHolder() { return playerbotHolder; }
+    bool const Service;
 };
+
+bool PlayerbotHolder::CanStartServiceBot(Player& owner)
+{
+    if (!sPlayerbotAIConfig->enabled || !owner.IsInWorld() || !owner.IsAlive() || owner.IsInCombat() ||
+        owner.GetSession()->IsBot() || owner.GetSession()->PlayerLogout() || owner.IsBeingTeleported() ||
+        owner.GetMap()->Instanceable() || owner.HasUnitState(UNIT_STATE_IN_FLIGHT) || owner.GetGroupInvite() ||
+        owner.InBattlegroundQueue() || owner.IsUsingLfg() || GET_PLAYERBOT_AI(&owner))
+        return false;
+    Group* group = owner.GetGroup();
+    return !group || (group == owner.GetOriginalGroup() && group->IsLeader(owner.GetGUID()) &&
+        !group->isRaidGroup() && !group->isLFGGroup() && !group->isBGGroup() && !group->isBFGroup() && group->GetMembersCount() < 5);
+}
+
+bool PlayerbotHolder::QueueServiceBot(ObjectGuid guid, Player& owner, std::function<bool(Player&, bool completed)> authorize)
+{
+    if (GET_PLAYERBOT_MGR(&owner) != this || !CanStartServiceBot(owner) || !authorize(owner, false) ||
+        ObjectAccessor::FindConnectedPlayer(guid))
+        return false;
+    uint32 const account = sCharacterCache->GetCharacterAccountIdByGuid(guid);
+    std::string accountName;
+    if (!account || !AccountMgr::GetName(account, accountName) || !ServiceBotAccount::IsReserved(accountName))
+        return false;
+
+    auto holder = std::make_shared<PlayerbotLoginQueryHolder>(nullptr, owner.GetSession()->GetAccountId(), account, guid, true);
+    if (!holder->Initialize())
+        return false;
+    // Resolve the owner and manager again; never dereference a saved raw manager
+    // pointer after logout. The authorization predicate also owns the request token.
+    sWorld->AddQueryHolderCallback(CharacterDatabase.DelayQueryHolder(holder)).AfterComplete(
+        [ownerGuid = owner.GetGUID(), guid, authorize = std::move(authorize)](SQLQueryHolderBase const& base)
+    {
+        auto const& query = static_cast<PlayerbotLoginQueryHolder const&>(base);
+        Player* current = ObjectAccessor::FindConnectedPlayer(ownerGuid);
+        auto* manager = current ? GET_PLAYERBOT_MGR(current) : nullptr;
+        if (!manager)
+            return;
+        auto const permitted = current->GetSession()->GetAccountId() == query.GetMasterAccountId() &&
+            CanStartServiceBot(*current) && !ObjectAccessor::FindConnectedPlayer(guid) &&
+            sCharacterCache->GetCharacterAccountIdByGuid(guid) == query.GetAccountId() && authorize(*current, true);
+        if (permitted)
+            manager->HandlePlayerBotLoginCallback(query);
+    });
+    return true;
+}
 
 void PlayerbotHolder::AddPlayerBot(ObjectGuid playerGuid, uint32 masterAccountId)
 {
@@ -110,6 +158,10 @@ void PlayerbotHolder::AddPlayerBot(ObjectGuid playerGuid, uint32 masterAccountId
         TC_LOG_DEBUG("playerbots", "Bot %u has invalid accountid", playerGuid.GetCounter());
         return;
     }
+
+    std::string accountName;
+    if (!AccountMgr::GetName(accountId, accountName) || ServiceBotAccount::IsReserved(accountName))
+        return;
 
     // #934 (AC Bot/PlayerbotMgr.cpp AddPlayerBot): decide whether the master may control this character BEFORE it is
     // loaded, with the rule HandlePlayerBotLoginCallback applies after login (same account, same guild, random-bot
@@ -155,10 +207,18 @@ void PlayerbotHolder::HandlePlayerBotLoginCallback(PlayerbotLoginQueryHolder con
     uint32 botAccountId = holder.GetAccountId();
     ObjectGuid botGUID = holder.GetGuid();
 
+    std::string accountName;
+    if (!AccountMgr::GetName(botAccountId, accountName) || ServiceBotAccount::IsReserved(accountName) != holder.Service ||
+        ObjectAccessor::FindConnectedPlayer(botGUID))
+    {
+        botLoading.erase(botGUID);
+        return;
+    }
+
     // At login DBC locale should be what the server is set to use by default (as spells etc are hardcoded to ENUS this
     // allows channels to work as intended)
     // Créer une session WorldSession pour le bot
-    WorldSession* botSession = new WorldSession(botAccountId, "", nullptr, AccountTypes::SEC_PLAYER, Expansions::EXPANSION_MISTS_OF_PANDARIA, 0, LOCALE_frFR, 0, false, false, true, true /*isBot, as AC*/);
+    WorldSession* botSession = new WorldSession(botAccountId, holder.Service ? accountName : "", nullptr, AccountTypes::SEC_PLAYER, Expansions::EXPANSION_MISTS_OF_PANDARIA, 0, LOCALE_frFR, 0, false, false, true, true /*isBot, as AC*/);
 
     botSession->HandlePlayerLogin(holder);  // will delete lqh
     Player* bot = botSession->GetPlayer();
@@ -184,7 +244,11 @@ void PlayerbotHolder::HandlePlayerBotLoginCallback(PlayerbotLoginQueryHolder con
 
     std::ostringstream out;
     bool allowed = true;
-    if (botAccountId == masterAccount)
+    if (holder.Service)
+    {
+        allowed = masterPlayer && GET_PLAYERBOT_MGR(masterPlayer) == this;
+    }
+    else if (botAccountId == masterAccount)
     {
         allowed = true;
     }
@@ -226,7 +290,8 @@ void PlayerbotHolder::HandlePlayerBotLoginCallback(PlayerbotLoginQueryHolder con
 
     if (allowed)
     {
-        sRandomPlayerbotMgr->OnPlayerLogin(bot);
+        if (!holder.Service)
+            sRandomPlayerbotMgr->OnPlayerLogin(bot);
         OnBotLogin(bot);
 
         TC_LOG_DEBUG("playerbots", "Player logged: %s", bot->GetName().c_str());
@@ -464,6 +529,8 @@ void PlayerbotHolder::LogoutPlayerBot(ObjectGuid guid)
         else if (bot && (logout || !botWorldSessionPtr->isLogingOut()))
         {
             botAI->TellMaster("Goodbye!");
+            if (ServiceBotAccount::IsReserved(botWorldSessionPtr->GetAccountName()))
+                bot->RemoveFromGroup();
             { std::unique_lock<std::shared_mutex> guard(playerBotsMutex); playerBots.erase(guid); }                  // deletes bot player ptr inside this WorldSession PlayerBotMap
             botWorldSessionPtr->LogoutPlayer(true);  // this will delete the bot Player object and PlayerbotAI object
             delete botWorldSessionPtr;               // finally delete the bot's WorldSession
@@ -656,7 +723,8 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
     bot->SaveToDB(false);
     // AC Bot/PlayerbotMgr.cpp:595-609: an addclass bot more than 3 levels away from its master is re-geared to the
     // master's level and gear score
-    bool addClassBot = sRandomPlayerbotMgr->IsAccountType(accountId, 2);
+    bool addClassBot = !ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()) &&
+        sRandomPlayerbotMgr->IsAccountType(accountId, 2);
     if (addClassBot && master && abs((int)master->GetLevel() - (int)bot->GetLevel()) > 3)
     {
         uint32 mixedGearScore =
@@ -776,6 +844,11 @@ std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, Obje
 {
     if (!sPlayerbotAIConfig->enabled || guid.IsEmpty())
         return "bot system is disabled";
+
+    std::string accountName;
+    uint32 const account = sCharacterCache->GetCharacterAccountIdByGuid(guid);
+    if (!account || !AccountMgr::GetName(account, accountName) || ServiceBotAccount::IsReserved(accountName))
+        return "character is unavailable through ordinary bot commands";
 
     if (cmd == "add" || cmd == "addaccount" || cmd == "login")
     {
@@ -1540,7 +1613,7 @@ void PlayerbotMgr::OnBotLoginInternal(Player* const bot)
             sAddclassPending.erase(it);
         }
     }
-    if (addclassLevel)
+    if (addclassLevel && !ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()))
     {
         sRandomPlayerbotMgr->SetValue(bot, "level", addclassLevel);
         sRandomPlayerbotMgr->Randomize(bot);

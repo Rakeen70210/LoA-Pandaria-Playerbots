@@ -16,6 +16,7 @@
 */
 
 #include "PlayerbotAI.h"
+#include "ServiceBotAccount.h"
 #include "RBAC.h"
 #include "Timer.h"
 #include <map>
@@ -397,7 +398,8 @@ namespace
 
 void PlayerbotAI::HandleCommand(uint32 type, std::string const text, Player* fromPlayer)
 {
-    if (!bot || !fromPlayer)
+    if (!bot || !fromPlayer ||
+        (ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()) && fromPlayer != master))
         return;
 
     std::string filtered = text;
@@ -2171,7 +2173,7 @@ std::vector<std::string> PlayerbotAI::GetStrategies(BotState type)
 // accepted. Running the release first, as AC does, leaves the queued "accept invitation" alive.
 void PlayerbotAI::UpdateAIGroupMaster()
 {
-    if (!bot)
+    if (!bot || ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()))
         return;
 
     Group* group = bot->GetGroup();
