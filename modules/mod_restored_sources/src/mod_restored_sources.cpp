@@ -12,7 +12,10 @@
  *   CooldownRecipes  Celestial Cloth / Hardened Magnificent Hide / Balanced Trillium Ingot recipes as Pandaria world drops
  *   MissingLoot      creature / object / container loot TauriShoot (5.4.8) has and this server lacked
  *   MissingVendors   vendor items TauriShoot has and this server lacked (Challenge Cards, Darkmoon, Blue War Fuel, ...)
- *   QuestFixes       quest giver / turn-in fixes (Patricide turn-in)
+ *   QuestFixes       quest giver / turn-in / reward fixes (Patricide, Theramore's Fall, Isle of Thunder lore books,
+ *                    Curious Text in Kun-Lai, Anduin for The Murksweats)
+ *   VendorSpawns     unspawned vendors whose stock exists (Whizzig, Merchant Tantan)
+ *   DarkspearRebellion  Ravika with her 5.3 stock; Kor'kron Lumber / Radical Mojo from the Barrens supply objects
  */
 
 #include "Chat.h"
@@ -38,6 +41,8 @@ namespace
         { "mod_restored_sources", "MissingLoot",      { "RestoredSources.Enable", "RestoredSources.MissingLoot" } },
         { "mod_restored_sources", "MissingVendors",   { "RestoredSources.Enable", "RestoredSources.MissingVendors" } },
         { "mod_restored_sources", "QuestFixes",       { "RestoredSources.Enable", "RestoredSources.QuestFixes" } },
+        { "mod_restored_sources", "VendorSpawns",     { "RestoredSources.Enable", "RestoredSources.VendorSpawns" } },
+        { "mod_restored_sources", "DarkspearRebellion", { "RestoredSources.Enable", "RestoredSources.DarkspearRebellion" } },
     });
 
     bool BurdenEnabled = true;

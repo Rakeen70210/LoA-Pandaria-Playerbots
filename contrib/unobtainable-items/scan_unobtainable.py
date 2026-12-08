@@ -119,7 +119,7 @@ always_loot = [loot(t) for t in ('fishing_loot_template', 'disenchant_loot_templ
 ctempl = {r[0]: r[1:] for r in q('SELECT entry,lootid,pickpocketloot,skinloot,difficulty_entry_1,difficulty_entry_2,'
                                   'difficulty_entry_3,difficulty_entry_4,difficulty_entry_5,AIName,ScriptName,npcflag '
                                   'FROM creature_template')}
-gtempl = {r[0]: r[1:] for r in q('SELECT entry,type,data0,data1,data4,AIName,ScriptName FROM gameobject_template')}
+gtempl = {r[0]: r[1:] for r in q('SELECT entry,type,data0,data1,data4,AIName,ScriptName,data10 FROM gameobject_template')}
 spawned_c = {r[0] for r in q('SELECT DISTINCT id FROM creature')}
 spawned_g = {r[0] for r in q('SELECT DISTINCT id FROM gameobject')} | {r[0] for r in q('SELECT DISTINCT goEntry FROM research_digsite_finds')}
 event_c = {r[0] for r in q('SELECT DISTINCT c.id FROM game_event_creature e JOIN creature c ON c.guid=ABS(e.guid)')}
@@ -335,6 +335,7 @@ while wq:
             typ, d0, d1 = t[0], t[1], t[2]
             if typ in (3, 25): add_items(expand_loot(go_loot.get(d1, [])), f'gameobject loot {x}')
             if typ in (6, 22, 30): add_spell(d1 if typ == 6 else d0)
+            if typ == 10: add_spell(t[6])            # goober: spell cast on the user when clicked
         for qu in q_by_g.get(x, ()): add_q(qu)
         smart_actions(smart_by.get(('g', x), ()))
     elif kind == 'i':
@@ -436,6 +437,22 @@ tauri = {int(k): v for k, v in json.load(open(TAURI)).items()} if os.path.exists
 # only other sources count as evidence.
 WOWHEAD = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wowhead_sources.json')
 wowhead = {int(k): v for k, v in json.load(open(WOWHEAD)).items()} if os.path.exists(WOWHEAD) else {}
+# How TauriShoot says the crafting spells of those items were learned (restore/tauri_items.py spell pages)
+SPELLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tauri_spells.json')
+tauri_spells = json.load(open(SPELLS)) if os.path.exists(SPELLS) else {}
+def dead_recipe_only(it):
+    # every 5.4.8 source is a craft whose only teacher is a recipe item nobody could get (deprecated Lightsteel /
+    # Spiritguard plans, Grand noodle cart recipes, ...)
+    t = tauri.get(it)
+    if not t or set(t) != {'created-by'}:
+        return False
+    for x in t['created-by']:
+        sp = tauri_spells.get(str(x.get('id')))
+        if not sp or sp['by_npc'] or not sp['by_item']:
+            return False
+        if any(tauri.get(r, {'?': 1}) for r in sp['by_item']):      # recipe item has a source (or was not checked)
+            return False
+    return True
 def wowhead_evidence(it):
     w = wowhead.get(it)
     if not w or not w['source'] or set(w['source']) <= {1}:
@@ -485,6 +502,8 @@ for it, r in items.items():
         status = 'Black Market AH only'
     elif any(x.startswith('reward of unavailable quest') for x in d) and e != 'MoP':
         status = 'Removed quest reward (likely)'
+    elif e == 'MoP' and dead_recipe_only(it) and not wowhead_evidence(it):
+        status = 'No 5.4.8 source (recipe never available)'
     elif e == 'MoP' and it in tauri and not tauri[it] and wowhead_evidence(it):
         status = 'Server data gap (Wowhead MoP Classic only, unconfirmed)'
     elif e == 'MoP' and it in tauri and not tauri[it]:

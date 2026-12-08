@@ -1,11 +1,11 @@
-rounds=150960 items=80064 obtainable=58487 unobtainable=21553
-reachable creatures=42461 gameobjects=25876 quests=11393/18606 spells=24136
-  8373 No source (likely removed or never released)
+rounds=151546 items=80064 obtainable=58542 unobtainable=21498
+reachable creatures=42491 gameobjects=25882 quests=11412/18606 spells=24631
+  8358 No source (likely removed or never released)
   7290 Dev/test/NPC-only or never released
-  2287 Removed quest reward (likely)
+  2281 Removed quest reward (likely)
   2146 No 5.4.8 source (none on TauriShoot or Wowhead)
    306 Never released (cut before launch)
-   297 Server data gap (MoP content with no source here)
+   223 Server data gap (MoP content with no source here)
    188 Removed from WoW
    148 Removed from WoW (patch unknown, possibly after MoP)
    107 Server data gap (Wowhead MoP Classic only, unconfirmed)
@@ -13,6 +13,7 @@ reachable creatures=42461 gameobjects=25876 quests=11393/18606 spells=24136
     93 Black Market AH only
     56 Removed from WoW (patch 5.0.4)
     45 Removed from WoW (patch 4.3.0)
+    40 No 5.4.8 source (recipe never available)
     29 Removed from WoW (patch 4.0.1)
     19 Removed from WoW (patch 3.0.2)
     12 Removed from WoW (patch 3.3.0)

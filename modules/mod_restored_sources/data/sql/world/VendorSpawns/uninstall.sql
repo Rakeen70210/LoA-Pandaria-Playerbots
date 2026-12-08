@@ -1,0 +1,1 @@
+DELETE FROM creature WHERE guid IN (5340002, 5340003);

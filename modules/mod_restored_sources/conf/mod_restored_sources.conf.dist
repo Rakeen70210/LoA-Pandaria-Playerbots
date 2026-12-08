@@ -102,7 +102,27 @@ RestoredSources.MissingVendors = 1
 #    RestoredSources.QuestFixes
 #        Description: Patricide (rogue legendary daggers): Wrathion in Ravenholdt takes the turn-in, the
 #                     turn-in NPC was never spawned. Theramore's Fall gives its Spoils of Theramore
-#                     reward again (first completion per character).
+#                     reward again (first completion per character). The Isle of Thunder lore achievements mail
+#                     their quest books again. Curious Text (Kun-Lai, starts the Image of Lorewalker Cho chain from
+#                     "It Was Almost Alive") and Anduin Wrynn ("The Murksweats", Krasarang) are spawned.
 #        Default:     1
 
 RestoredSources.QuestFixes = 1
+
+#
+#    RestoredSources.VendorSpawns
+#        Description: Spawn vendors whose stock exists but who were never placed: Whizzig (Timeless Isle pet
+#                     costumes) and Merchant Tantan (Vale of Eternal Blossoms supplies).
+#        Default:     1
+
+RestoredSources.VendorSpawns = 1
+
+#
+#    RestoredSources.DarkspearRebellion
+#        Description: Ravika, Darkspear Rebellion Quartermaster, in the Shrine of Two Moons with her 5.3 stock
+#                     (Latent Kor'kron armor, toys, Gahz'rooki pet) for Kor'kron Stone / Oil / Meat / Lumber and
+#                     Radical Mojo. Lumber and Mojo lost their source with 5.4, so the Barrens Kor'kron supply
+#                     objects also give Lumber (60%) and Radical Mojo (5%) - a server choice, not retail.
+#        Default:     1
+
+RestoredSources.DarkspearRebellion = 1
