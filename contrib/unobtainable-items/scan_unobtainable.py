@@ -431,6 +431,17 @@ def pver(x):
 # has no source for either was most likely never obtainable in 5.4.8 (unused difficulty variant, cut content, ...)
 TAURI = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tauri_sources.json')
 tauri = {int(k): v for k, v in json.load(open(TAURI)).items()} if os.path.exists(TAURI) else {}
+# Wowhead MoP Classic list-page sources of the same items (restore/wowhead_lists.py). MoP Classic added some content
+# (catch-up vendors with NPC IDs >= 200000) and "created by spell" alone does not show the recipe was learnable, so
+# only other sources count as evidence.
+WOWHEAD = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wowhead_sources.json')
+wowhead = {int(k): v for k, v in json.load(open(WOWHEAD)).items()} if os.path.exists(WOWHEAD) else {}
+def wowhead_evidence(it):
+    w = wowhead.get(it)
+    if not w or not w['source'] or set(w['source']) <= {1}:
+        return False
+    sm = w.get('sourcemore') or []
+    return not sm or any(not (x.get('t') == 1 and (x.get('ti') or 0) >= 200000) for x in sm)
 
 rows = []
 for it, r in items.items():
@@ -474,8 +485,10 @@ for it, r in items.items():
         status = 'Black Market AH only'
     elif any(x.startswith('reward of unavailable quest') for x in d) and e != 'MoP':
         status = 'Removed quest reward (likely)'
+    elif e == 'MoP' and it in tauri and not tauri[it] and wowhead_evidence(it):
+        status = 'Server data gap (Wowhead MoP Classic only, unconfirmed)'
     elif e == 'MoP' and it in tauri and not tauri[it]:
-        status = 'No 5.4.8 source (none on TauriShoot)'
+        status = 'No 5.4.8 source (none on TauriShoot or Wowhead)'
     elif e == 'MoP':
         status = 'Server data gap (MoP content with no source here)'
     else:

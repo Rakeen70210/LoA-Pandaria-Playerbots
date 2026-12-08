@@ -7,6 +7,7 @@
 | `scan_stats.txt` | Counts from the last scan. |
 | `scan_unobtainable.py` | The scanner: reachability closure over the world DB + client DBC/DB2 files. |
 | `make_summary.py` | Builds the Markdown report from the CSV. |
+| `wowhead_sources.json` | Wowhead MoP Classic source summary (type, NPC/object/quest, zone) for the same items, from `restore/wowhead_lists.py`. Items with a source here but not on TauriShoot are "Server data gap (Wowhead MoP Classic only, unconfirmed)". |
 | `tauri_sources.json` | Sources TauriShoot (mop-shoot.tauri.hu, a MoP 5.4.8 database) lists for every earlier "server data gap" item. Gap items with none there get status "No 5.4.8 source". |
 | `wowpedia_fetch_categories.py`, `wowpedia_fetch_pages.py`, `wp_pages.json`, `wp_info.json` | Wowpedia cross-check (category membership, item IDs, removal patch, "never released" flag). Wowpedia content is CC BY-SA. |
 
@@ -50,6 +51,20 @@ python3 restore/tauri_items.py GAP_IDS.txt tauri.json        # fetch (cached in 
 python3 restore/plan_tauri_sources.py tauri.json plan.json    # match against this DB
 python3 restore/gen_tauri_restore.py plan.json                # write the module SQL (skip lists inside)
 ```
+
+Wowhead blocks scripts (403), so it is read through a real browser: start Edge with
+`--remote-debugging-port=9222 --user-data-dir=C:\\Temp\\edge-wowhead` (from WSL: `cmd.exe /c start "" "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" ...`,
+WSL needs mirrored networking) and open any www.wowhead.com page in it. Then
+
+```
+python3 restore/wowhead_lists.py GAP_IDS.txt wowhead_sources.json   # ~30 list pages, source summary for all items
+node restore/wowhead_fetch.mjs IDS.txt item mop-classic 7000 nav     # full item pages (drop %, costs), slow
+python3 restore/wowhead_items.py IDS.txt wowhead_items.json          # parse full pages (same shape as tauri_items.py)
+```
+
+Wowhead's firewall shows "confirm you are human" after ~30 pages in a few minutes; the scripts wait 5 minutes and
+retry (solving it in the browser ends the wait). Keep to ~1 page per 12 s. MoP Classic is not 5.4.8: it added
+vendors (NPC IDs >= 200000) and lists every item as "Added in patch 5.5.0".
 
 Scan a scratch copy with the module SQL applied: `WORLD_DB=world_new python3 scan_unobtainable.py`.
 Quest-giver / turn-in / scenario-reward fixes are hand-written in the QuestFixes feature.

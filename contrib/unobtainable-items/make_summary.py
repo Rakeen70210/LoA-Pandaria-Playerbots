@@ -60,7 +60,7 @@ md.append('''## How the list was made
 | No source (likely removed or never released) | Pre-MoP item nothing in the game drops, sells, rewards or creates. |
 | Black Market AH only | Only appears in the Black Market Auction House table. |
 | Server data gap | **Should be obtainable in MoP 5.4.8**, but this server's loot/vendor/quest data is missing (or the item was removed only after MoP). Fixable. Each was checked against TauriShoot (a 5.4.8 database, `tauri_sources.json`); the "dead sources" column of the CSV shows what is missing here. |
-| No 5.4.8 source | MoP-era item that TauriShoot (5.4.8) has no source for either: unused difficulty variants (e.g. Thunderforged tier tokens), cut or placeholder content, arena season rewards. Not restored. |
+| No 5.4.8 source | MoP-era item that neither TauriShoot (5.4.8) nor Wowhead MoP Classic (`wowhead_sources.json`; Classic-only vendors and bare "created by" spells ignored) has a source for: unused difficulty variants (e.g. Thunderforged tier tokens), cut or placeholder content, arena season rewards. Not restored. |
 | Shop only | Only available from this server's in-game store (`BattlePay.StoreEnabled = 1`). |
 | Dev/test/NPC-only | Test items, NPC weapon models ("Monster - …"), placeholders, no model. Not shown below. |
 
