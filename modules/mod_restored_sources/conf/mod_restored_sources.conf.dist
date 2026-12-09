@@ -120,9 +120,9 @@ RestoredSources.VendorSpawns = 1
 #
 #    RestoredSources.DarkspearRebellion
 #        Description: Ravika, Darkspear Rebellion Quartermaster, in the Shrine of Two Moons with her 5.3 stock
-#                     (Latent Kor'kron armor, toys, Gahz'rooki pet) for Kor'kron Stone / Oil / Meat / Lumber and
+#                     (Latent Kor'kron and 133 Darkspear Rebellion armor pieces, toys, Gahz'rooki pet) for Kor'kron Stone / Oil / Meat / Lumber and
 #                     Radical Mojo. Lumber and Mojo lost their source with 5.4, so the Barrens Kor'kron supply
-#                     objects also give Lumber (60%) and Radical Mojo (5%) - a server choice, not retail.
+#                     objects also give Lumber (60%) and Radical Mojo (15%) - a server choice, not retail.
 #        Default:     1
 
 RestoredSources.DarkspearRebellion = 1

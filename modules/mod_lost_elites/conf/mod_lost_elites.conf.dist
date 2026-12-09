@@ -60,3 +60,14 @@ LostElites.OverseerDrakgor = 1
 #        Default:     1 - (Enabled)
 
 LostElites.RaidGear = 1
+
+#
+#    LostElites.ZoneRelics
+#        Description: About 1,400 removed weapons and armor (rewards of quests that no longer exist, gear
+#                     Blizzard removed) drop again where they came from: every kill of a rare in that zone
+#                     drops one (two in zones with 12+ items), dungeon / raid bosses drop one 35% of the time.
+#                     Items with no known zone go to rares of a matching level. Changes stock rare and boss
+#                     loot (adds one reference row each; uninstall removes exactly those rows).
+#        Default:     1 - (Enabled)
+
+LostElites.ZoneRelics = 1
