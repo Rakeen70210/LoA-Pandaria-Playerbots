@@ -71,3 +71,21 @@ LostElites.RaidGear = 1
 #        Default:     1 - (Enabled)
 
 LostElites.ZoneRelics = 1
+
+#
+#    LostElites.PvPElites60
+#    LostElites.PvPElites70
+#    LostElites.PvPElites80
+#    LostElites.PvPElites85
+#        Description: One class-themed elite per class and bracket (a warlock who casts Shadow Bolt and Fear, a
+#                     shaman of lightning and lava, ...) that always drops 2-3 pieces of that class's removed PvP
+#                     gear: a set piece, a piece of the class pool and a 50% bonus piece.
+#                     60: Classic honor ranks, 70: TBC arena / honor seasons, 80: Wrath seasons,
+#                     85: Cataclysm seasons. Soloable but not easy (about 4x a normal creature's health).
+#                     MoP seasons are sold by the restored quartermasters (RestoredSources.PvPVendors).
+#        Default:     1 - (Enabled)
+
+LostElites.PvPElites60 = 1
+LostElites.PvPElites70 = 1
+LostElites.PvPElites80 = 1
+LostElites.PvPElites85 = 1

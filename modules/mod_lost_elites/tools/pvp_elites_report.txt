@@ -1,0 +1,38 @@
+621001  60  warrior     Warlord Grakk Ironhide             hp~  12000 (3.93x)  set  11  pool  13  @map0 zone46 area5653  Rend=85/tick
+621002  60  paladin     Justicar Aldren Fairhold           hp~  12000 (4.91x)  set   4  pool   6  @map0 zone139 area2277  Holy Shock=744, Avenger's Shield=765, Holy Wrath=765, Holy Smite=553
+621003  60  hunter      Huntmaster Kelris Windarrow        hp~  12000 (3.93x)  set  10  pool  12  @map1 zone618 area2249  Arcane Shot=428
+621004  60  rogue       Shadowmaster Vex Nightshade        hp~  12000 (3.93x)  set  10  pool  12  @map1 zone1377 area1377  Eviscerate=472, Deadly Poison=238/tick
+621005  60  priest      Confessor Mirelle Duskmourne       hp~  12000 (4.91x)  set  10  pool  12  @map0 zone41 area2558  Shadow Word: Pain=143/tick, Holy Smite=553, Mind Flay=73/tick, Holy Nova=360
+621006  60  shaman      Farseer Magmok Thundercaller       hp~  12000 (4.91x)  set   6  pool   8  @map1 zone490 area537  Lightning Bolt=638, Lava Burst=572, Chain Lightning=740, Flame Shock=570
+621007  60  mage        Archmage Velaris Frostweave        hp~  12000 (4.91x)  set  10  pool  12  @map1 zone618 area2245  Frostbolt=510, Fireball=510, Arcane Barrage=720, Fire Blast=490
+621008  60  warlock     Grand Warlock Morthis Felbrand     hp~  12000 (4.91x)  set  10  pool  12  @map0 zone4 area5078  Shadow Bolt=680, Immolate=201/tick, Death Coil=601, Corruption=151/tick
+621009  60  druid       Archdruid Thalanor Wildmane        hp~  12000 (4.91x)  set  10  pool  12  @map1 zone361 area2480  Starfire=694, Moonfire=151/tick
+621011  70  warrior     Gladiator Gor'mak the Unbroken     hp~  28000 (4.01x)  set   0  pool  16  @map530 zone3518 area3617  Thunder Clap=901, Rend=301/tick
+621012  70  paladin     Vindicator Arandos the Steadfast   hp~  28000 (5.01x)  set   1  pool  38  @map530 zone3519 area3697  Hammer of Wrath=1313, Holy Shock=1488, Avenger's Shield=810, Judgment of Command=836
+621013  70  hunter      Ranger Sylvaris Dawnshot           hp~  28000 (4.01x)  set   1  pool  14  @map530 zone3522 area3867  Arcane Shot=1473, Serpent Sting=417/tick, Multi-Shot=1157
+621014  70  rogue       Ilyssa Shadowveil                  hp~  28000 (4.01x)  set   0  pool  12  @map530 zone3520 area3753  Eviscerate=1497, Deadly Poison=324/tick
+621015  70  priest      Confessor Vaelin Shadowmend        hp~  28000 (5.01x)  set   7  pool  25  @map530 zone3519 area3697  Shadow Word: Pain=501/tick, Mind Flay=161/tick, Holy Fire=837, Holy Nova=1080
+621016  70  shaman      Stormseer Grothak                  hp~  28000 (5.01x)  set   2  pool  38  @map530 zone3518 area3631  Lightning Bolt=1275, Lava Burst=1332, Chain Lightning=875, Flame Shock=925
+621017  70  mage        Magister Selendris Sunflare        hp~  28000 (5.01x)  set   1  pool  19  @map530 zone3523 area3730  Frostbolt=1530, Fireball=1275, Arcane Barrage=1080, Fire Blast=1080
+621018  70  warlock     Zelthrax the Fel-Touched           hp~  28000 (5.01x)  set   2  pool  20  @map530 zone3520 area3743  Shadow Bolt=943, Immolate=201/tick, Death Coil=900, Incinerate=925
+621019  70  druid       Thornwarden Kaelis                 hp~  28000 (5.01x)  set   5  pool  40  @map530 zone3521 area3648  Wrath=849, Starfire=900, Moonfire=226/tick, Maul=1360
+621021  80  warrior     Brakka the Relentless              hp~  75000 (5.95x)  set   3  pool  99  @map571 zone66 area4375  Whirlwind=3770, Rend=1001/tick
+621022  80  paladin     Justicar Valena Brightshield       hp~  75000 (5.95x)  set   6  pool 116  @map571 zone210 area4537  Hammer of Wrath=2844, Avenger's Shield=3150, Exorcism=3040, Judgment of Command=3563
+621023  80  hunter      Dark Ranger Selyra                 hp~  75000 (5.95x)  set  12  pool 106  @map571 zone3711 area3711  Arcane Shot=2945, Serpent Sting=694/tick, Multi-Shot=3770
+621024  80  rogue       Nightblade Vorrin Ashgrave         hp~  75000 (5.95x)  set   9  pool  84  @map571 zone2817 area4553  Eviscerate=2357, Fan of Knives=3750, Deadly Poison=855/tick
+621025  80  priest      Battle-Priest Halvane Dawnmourne   hp~  75000 (5.95x)  set   9  pool  79  @map571 zone65 area4167  Mind Blast=3469, Shadow Word: Pain=501/tick, Holy Smite=2763, Mind Flay=1388/tick
+621026  80  shaman      Thunderseer Orgath                 hp~  75000 (5.95x)  set   9  pool 151  @map571 zone67 area4435  Lightning Bolt=2828, Lava Burst=2638, Chain Lightning=3600, Flame Shock=3063
+621027  80  mage        Arcanist Malvenna Frostfire        hp~  75000 (5.95x)  set   9  pool  74  @map571 zone3537 area4105  Frostbolt=2125, Fireball=2925, Arcane Barrage=2250, Fire Blast=2700
+621028  80  warlock     Xarvos the Soulflayer              hp~  75000 (5.95x)  set   9  pool  74  @map571 zone210 area4517  Shadow Bolt=3600, Immolate=1131/tick, Death Coil=3501, Chaos Bolt=3965
+621029  80  deathknight Deathlord Thoran Coldheart         hp~  75000 (5.95x)  set   3  pool  67  @map571 zone210 area4523  Icy Touch=3781, Death Coil=3501, Blood Boil=2250, Frost Blast=3060
+621030  80  druid       Archdruid Fenwen Mossmane          hp~  75000 (5.95x)  set  11  pool 132  @map571 zone394 area394  Wrath=2880, Starfire=3150, Moonfire=901/tick, Hurricane=2001
+621031  85  warrior     Warmaster Drogran Bloodthirst      hp~ 310000 (4.0x)  set  21  pool  75  @map0 zone4922 area5472  Whirlwind=9425, Rend=3001/tick
+621032  85  paladin     Templar Corinne Highwall           hp~ 310000 (4.0x)  set  50  pool 139  @map732 zone5389 area5542  Holy Smite=13500, Radiance=13500, Judgment of Wrath=2501/tick
+621033  85  hunter      Sharpshooter Nefera Sandwind       hp~ 310000 (4.0x)  set  40  pool  99  @map1 zone5034 area5034  Aimed Shot=9500, Multi-Shot=7540
+621034  85  rogue       Kaedra Nightwhisper                hp~ 310000 (4.0x)  set  44  pool  85  @map646 zone5042 area5330  Eviscerate=9425, Fan of Knives=9750
+621035  85  priest      High Confessor Elandra Vael        hp~ 310000 (4.0x)  set  47  pool 108  @map1 zone5034 area5717  Mind Blast=8325, Shadow Word: Pain=3501/tick, Holy Smite=13500, Mind Flay=2501/tick
+621036  85  shaman      Earthwarden Torvak Magmafist       hp~ 310000 (4.0x)  set  79  pool 175  @map646 zone5042 area5302  Lightning Bolt=11250, Lava Burst=12025, Chain Lightning=9250, Flame Shock=13125
+621037  85  mage        Magister Kaelith Emberstorm        hp~ 310000 (4.0x)  set  33  pool  92  @map1 zone616 area5045  Frostbolt=10063, Fireball=11390, Arcane Barrage=9500, Fire Blast=14137
+621038  85  warlock     Felcaller Myrnox the Black         hp~ 310000 (4.0x)  set  33  pool  92  @map0 zone4922 area5595  Shadow Bolt=12187, Immolate=2701/tick, Death Coil=7501, Chaos Bolt=8396
+621039  85  deathknight Deathlord Varkhan Frostgrave       hp~ 310000 (4.0x)  set  20  pool  68  @map732 zone5389 area5536  Death Coil=7501, Rune Punch=11100
+621040  85  druid       Archdruid Sylvenna Flameleaf       hp~ 310000 (4.0x)  set  89  pool 155  @map1 zone616 area5087  Wrath=8788, Insect Swarm=2313/tick

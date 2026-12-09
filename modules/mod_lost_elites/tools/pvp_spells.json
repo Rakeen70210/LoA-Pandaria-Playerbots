@@ -1,0 +1,850 @@
+{
+ "deathknight:60": [
+  [
+   50349,
+   "Icy Touch",
+   662,
+   false
+  ],
+  [
+   122283,
+   "Death Coil",
+   601,
+   false
+  ],
+  [
+   49729,
+   "Rune Punch",
+   608,
+   false
+  ]
+ ],
+ "deathknight:70": [
+  [
+   60952,
+   "Icy Touch",
+   1040,
+   false
+  ],
+  [
+   60949,
+   "Death Coil",
+   900,
+   false
+  ],
+  [
+   53641,
+   "Unholy Blight",
+   861,
+   false
+  ]
+ ],
+ "deathknight:80": [
+  [
+   55313,
+   "Icy Touch",
+   3781,
+   false
+  ],
+  [
+   53769,
+   "Death Coil",
+   3501,
+   false
+  ],
+  [
+   55974,
+   "Blood Boil",
+   2250,
+   false
+  ],
+  [
+   71361,
+   "Frost Blast",
+   3060,
+   false
+  ]
+ ],
+ "deathknight:85": [
+  [
+   55320,
+   "Death Coil",
+   7501,
+   false
+  ],
+  [
+   64874,
+   "Rune Punch",
+   11100,
+   false
+  ]
+ ],
+ "druid:60": [
+  [
+   63032,
+   "Starfire",
+   694,
+   false
+  ],
+  [
+   27737,
+   "Moonfire",
+   151,
+   true
+  ]
+ ],
+ "druid:70": [
+  [
+   59986,
+   "Wrath",
+   849,
+   false
+  ],
+  [
+   35243,
+   "Starfire",
+   900,
+   false
+  ],
+  [
+   59987,
+   "Moonfire",
+   226,
+   true
+  ],
+  [
+   54459,
+   "Maul",
+   1360,
+   false
+  ]
+ ],
+ "druid:80": [
+  [
+   20698,
+   "Wrath",
+   2880,
+   false
+  ],
+  [
+   75332,
+   "Starfire",
+   3150,
+   false
+  ],
+  [
+   47072,
+   "Moonfire",
+   901,
+   true
+  ],
+  [
+   86487,
+   "Hurricane",
+   2001,
+   false
+  ]
+ ],
+ "druid:85": [
+  [
+   63569,
+   "Wrath",
+   8788,
+   false
+  ],
+  [
+   65855,
+   "Insect Swarm",
+   2313,
+   true
+  ]
+ ],
+ "hunter:60": [
+  [
+   36623,
+   "Arcane Shot",
+   428,
+   false
+  ]
+ ],
+ "hunter:70": [
+  [
+   34829,
+   "Arcane Shot",
+   1473,
+   false
+  ],
+  [
+   36984,
+   "Serpent Sting",
+   417,
+   true
+  ],
+  [
+   30990,
+   "Multi-Shot",
+   1157,
+   false
+  ]
+ ],
+ "hunter:80": [
+  [
+   58973,
+   "Arcane Shot",
+   2945,
+   false
+  ],
+  [
+   38914,
+   "Serpent Sting",
+   694,
+   true
+  ],
+  [
+   48872,
+   "Multi-Shot",
+   3770,
+   false
+  ]
+ ],
+ "hunter:85": [
+  [
+   59243,
+   "Aimed Shot",
+   9500,
+   false
+  ],
+  [
+   59244,
+   "Multi-Shot",
+   7540,
+   false
+  ]
+ ],
+ "mage:60": [
+  [
+   59280,
+   "Frostbolt",
+   510,
+   false
+  ],
+  [
+   24611,
+   "Fireball",
+   510,
+   false
+  ],
+  [
+   58456,
+   "Arcane Barrage",
+   720,
+   false
+  ],
+  [
+   25028,
+   "Fire Blast",
+   490,
+   false
+  ]
+ ],
+ "mage:70": [
+  [
+   44606,
+   "Frostbolt",
+   1530,
+   false
+  ],
+  [
+   36711,
+   "Fireball",
+   1275,
+   false
+  ],
+  [
+   59248,
+   "Arcane Barrage",
+   1080,
+   false
+  ],
+  [
+   20623,
+   "Fire Blast",
+   1080,
+   false
+  ]
+ ],
+ "mage:80": [
+  [
+   46035,
+   "Frostbolt",
+   2125,
+   false
+  ],
+  [
+   47074,
+   "Fireball",
+   2925,
+   false
+  ],
+  [
+   76589,
+   "Arcane Barrage",
+   2250,
+   false
+  ],
+  [
+   37110,
+   "Fire Blast",
+   2700,
+   false
+  ]
+ ],
+ "mage:85": [
+  [
+   28478,
+   "Frostbolt",
+   10063,
+   false
+  ],
+  [
+   20692,
+   "Fireball",
+   11390,
+   false
+  ],
+  [
+   81013,
+   "Arcane Barrage",
+   9500,
+   false
+  ],
+  [
+   43245,
+   "Fire Blast",
+   14137,
+   false
+  ]
+ ],
+ "paladin:60": [
+  [
+   36340,
+   "Holy Shock",
+   744,
+   false
+  ],
+  [
+   32774,
+   "Avenger's Shield",
+   765,
+   false
+  ],
+  [
+   53638,
+   "Holy Wrath",
+   765,
+   false
+  ],
+  [
+   31740,
+   "Holy Smite",
+   553,
+   false
+  ]
+ ],
+ "paladin:70": [
+  [
+   32772,
+   "Hammer of Wrath",
+   1313,
+   false
+  ],
+  [
+   38921,
+   "Holy Shock",
+   1488,
+   false
+  ],
+  [
+   59999,
+   "Avenger's Shield",
+   810,
+   false
+  ],
+  [
+   33554,
+   "Judgment of Command",
+   836,
+   false
+  ]
+ ],
+ "paladin:80": [
+  [
+   37255,
+   "Hammer of Wrath",
+   2844,
+   false
+  ],
+  [
+   38631,
+   "Avenger's Shield",
+   3150,
+   false
+  ],
+  [
+   58822,
+   "Exorcism",
+   3040,
+   false
+  ],
+  [
+   41368,
+   "Judgment of Command",
+   3563,
+   false
+  ]
+ ],
+ "paladin:85": [
+  [
+   20695,
+   "Holy Smite",
+   13500,
+   false
+  ],
+  [
+   129982,
+   "Radiance",
+   13500,
+   false
+  ],
+  [
+   46033,
+   "Judgment of Wrath",
+   2501,
+   true
+  ]
+ ],
+ "priest:60": [
+  [
+   27605,
+   "Shadow Word: Pain",
+   143,
+   true
+  ],
+  [
+   31740,
+   "Holy Smite",
+   553,
+   false
+  ],
+  [
+   38243,
+   "Mind Flay",
+   73,
+   true
+  ],
+  [
+   29514,
+   "Holy Nova",
+   360,
+   false
+  ]
+ ],
+ "priest:70": [
+  [
+   34441,
+   "Shadow Word: Pain",
+   501,
+   true
+  ],
+  [
+   22919,
+   "Mind Flay",
+   161,
+   true
+  ],
+  [
+   29563,
+   "Holy Fire",
+   837,
+   false
+  ],
+  [
+   37669,
+   "Holy Nova",
+   1080,
+   false
+  ]
+ ],
+ "priest:80": [
+  [
+   41374,
+   "Mind Blast",
+   3469,
+   false
+  ],
+  [
+   34441,
+   "Shadow Word: Pain",
+   501,
+   true
+  ],
+  [
+   41370,
+   "Holy Smite",
+   2763,
+   false
+  ],
+  [
+   28310,
+   "Mind Flay",
+   1388,
+   true
+  ]
+ ],
+ "priest:85": [
+  [
+   58850,
+   "Mind Blast",
+   8325,
+   false
+  ],
+  [
+   37275,
+   "Shadow Word: Pain",
+   3501,
+   true
+  ],
+  [
+   20695,
+   "Holy Smite",
+   13500,
+   false
+  ],
+  [
+   29407,
+   "Mind Flay",
+   2501,
+   true
+  ]
+ ],
+ "rogue:60": [
+  [
+   57641,
+   "Eviscerate",
+   472,
+   false
+  ],
+  [
+   34616,
+   "Deadly Poison",
+   238,
+   true
+  ]
+ ],
+ "rogue:70": [
+  [
+   41177,
+   "Eviscerate",
+   1497,
+   false
+  ],
+  [
+   36872,
+   "Deadly Poison",
+   324,
+   true
+  ]
+ ],
+ "rogue:80": [
+  [
+   60008,
+   "Eviscerate",
+   2357,
+   false
+  ],
+  [
+   69921,
+   "Fan of Knives",
+   3750,
+   false
+  ],
+  [
+   63755,
+   "Deadly Poison",
+   855,
+   true
+  ]
+ ],
+ "rogue:85": [
+  [
+   67709,
+   "Eviscerate",
+   9425,
+   false
+  ],
+  [
+   82789,
+   "Fan of Knives",
+   9750,
+   false
+  ]
+ ],
+ "shaman:60": [
+  [
+   48895,
+   "Lightning Bolt",
+   638,
+   false
+  ],
+  [
+   74020,
+   "Lava Burst",
+   572,
+   false
+  ],
+  [
+   79282,
+   "Chain Lightning",
+   740,
+   false
+  ],
+  [
+   34354,
+   "Flame Shock",
+   570,
+   false
+  ]
+ ],
+ "shaman:70": [
+  [
+   59006,
+   "Lightning Bolt",
+   1275,
+   false
+  ],
+  [
+   55659,
+   "Lava Burst",
+   1332,
+   false
+  ],
+  [
+   24680,
+   "Chain Lightning",
+   875,
+   false
+  ],
+  [
+   51588,
+   "Flame Shock",
+   925,
+   false
+  ]
+ ],
+ "shaman:80": [
+  [
+   48698,
+   "Lightning Bolt",
+   2828,
+   false
+  ],
+  [
+   58972,
+   "Lava Burst",
+   2638,
+   false
+  ],
+  [
+   28293,
+   "Chain Lightning",
+   3600,
+   false
+  ],
+  [
+   41115,
+   "Flame Shock",
+   3063,
+   false
+  ]
+ ],
+ "shaman:85": [
+  [
+   83068,
+   "Lightning Bolt",
+   11250,
+   false
+  ],
+  [
+   64991,
+   "Lava Burst",
+   12025,
+   false
+  ],
+  [
+   75813,
+   "Chain Lightning",
+   9250,
+   false
+  ],
+  [
+   125062,
+   "Flame Shock",
+   13125,
+   false
+  ]
+ ],
+ "warlock:60": [
+  [
+   38378,
+   "Shadow Bolt",
+   680,
+   false
+  ],
+  [
+   29928,
+   "Immolate",
+   201,
+   true
+  ],
+  [
+   122283,
+   "Death Coil",
+   601,
+   false
+  ],
+  [
+   57645,
+   "Corruption",
+   151,
+   true
+  ]
+ ],
+ "warlock:70": [
+  [
+   53333,
+   "Shadow Bolt",
+   943,
+   false
+  ],
+  [
+   29928,
+   "Immolate",
+   201,
+   true
+  ],
+  [
+   60949,
+   "Death Coil",
+   900,
+   false
+  ],
+  [
+   44519,
+   "Incinerate",
+   925,
+   false
+  ]
+ ],
+ "warlock:80": [
+  [
+   61558,
+   "Shadow Bolt",
+   3600,
+   false
+  ],
+  [
+   46042,
+   "Immolate",
+   1131,
+   true
+  ],
+  [
+   53769,
+   "Death Coil",
+   3501,
+   false
+  ],
+  [
+   69576,
+   "Chaos Bolt",
+   3965,
+   false
+  ]
+ ],
+ "warlock:85": [
+  [
+   126283,
+   "Shadow Bolt",
+   12187,
+   false
+  ],
+  [
+   76618,
+   "Immolate",
+   2701,
+   true
+  ],
+  [
+   55320,
+   "Death Coil",
+   7501,
+   false
+  ],
+  [
+   77069,
+   "Chaos Bolt",
+   8396,
+   false
+  ]
+ ],
+ "warrior:60": [
+  [
+   18106,
+   "Rend",
+   85,
+   true
+  ]
+ ],
+ "warrior:70": [
+  [
+   60019,
+   "Thunder Clap",
+   901,
+   false
+  ],
+  [
+   29574,
+   "Rend",
+   301,
+   true
+  ]
+ ],
+ "warrior:80": [
+  [
+   61078,
+   "Whirlwind",
+   3770,
+   false
+  ],
+  [
+   59239,
+   "Rend",
+   1001,
+   true
+  ]
+ ],
+ "warrior:85": [
+  [
+   59323,
+   "Whirlwind",
+   9425,
+   false
+  ],
+  [
+   43246,
+   "Rend",
+   3001,
+   true
+  ]
+ ]
+}
