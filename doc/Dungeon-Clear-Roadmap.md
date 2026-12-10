@@ -1,0 +1,308 @@
+# Dungeon Clear: roadmap for every 5-player dungeon
+
+Status: proposal (Dec 10). Extends section 6 of `doc/WoW-Legends-Bot-Port-Plan.md`.
+
+## Where we are
+
+- **What the existing bot dungeon strategies already do.** `mod_playerbots` has strategies for 44 dungeons, between 340 and 3,700 lines each. They handle boss mechanics, and some trash mechanics too: dodging, interrupts, kill priority, positioning, vehicles. They switch on automatically when the bot enters the map. They do not move the group through the dungeon, choose or time pulls, or wait for the healer. That is the leader's job, and Dungeon Clear only adds that leader layer, for when the bot tank leads. If you lead yourself, these strategies already work without Dungeon Clear.
+
+- One route exists: Utgarde Keep (Normal), entrance through Prince Keleseth's room. It is 1 of the 3 bosses in 1 of 72 Normal dungeon entries.
+- It passed on staging with a level-72 party in tier-6 gear. That is well above the dungeon's level, so it does not show the route works for a normal levelling party.
+- The runtime has no Utgarde Keep code. `DungeonClear/Route.h` holds the route data: paths, allowlisted mobs, boss tank spots, and the instance-script state that marks a boss dead. A new dungeon is mostly new data, plus new segment kinds where the dungeon needs them.
+- Getting that one wing working took about three days, most of it spent on tools and pull rules. At that pace, 127 dungeon entries (72 Normal, 55 Heroic) is out of reach. So Phase 0 below makes each new dungeon cheaper before we add more.
+
+## Two ways to play, switchable mid-run
+
+- **You lead.** Your bots follow you, and the dungeon's bot fight script handles the fights. This works today in every dungeon, and nothing here changes it.
+- **A bot tank leads.** Dungeon Clear routes the party and plans the pulls; the same fight scripts handle the fights.
+- **Handing off already works.**
+  - `.legends dungeon start` partway through a dungeon picks the route up at the section nearest the tank, and never skips a boss that is still alive.
+  - `stop`, or a `follow`/`stay` order, gives the lead back to you.
+  - In the bot panel, those are the Dungeon row's Start and Stop buttons.
+- **Two tracks of work:**
+  - **Fight scripts.** Fight scripts for bosses that kill bot parties help both modes, so they are scheduled on their own: in level order, wherever a run shows a boss wipes the party.
+  - **Routes.** Routes only matter when a bot leads.
+- **Handoff is tested.** Each dungeon's acceptance includes a handoff in both directions: you lead part of the way, the bot takes over, then you take it back.
+
+## Scope and order
+
+- **In scope:** every 5-player dungeon in the dungeon finder, **127 entries**. Normal: 27 Classic, 16 Burning Crusade, 16 Wrath, 7 Cataclysm, 6 Mists. Heroic: 16 Burning Crusade, 16 Wrath, 14 Cataclysm, 9 Mists.
+- **Out of scope:** raids, scenarios, holiday bosses and Proving Grounds.
+- **Order:** earliest to latest by dungeon-finder minimum level, and Normal before Heroic. Heroic waits until each expansion's Normal set is done, because it needs gear we do not have fixtures for yet.
+- **Hard dungeons wait:** within an expansion, linear dungeons ship first. Dungeons built around scripted events or vehicles go to that expansion's "special mechanics" pass, so one hard dungeon does not block the rest.
+
+### Dungeon shapes
+
+The shape decides how much engine work a dungeon needs:
+
+- **A, linear:** paths, pulls and boss fights. The current route model already covers it.
+- **B, interactions:** needs at least one of the following:
+  - a door, lever, gong or gossip NPC;
+  - a required kill order;
+  - a choice of wing on a shared map (Maraudon, Dire Maul, Stratholme, Blackrock Depths, Blackrock Spire).
+- **C, scripted event:** an escort, defending against waves, or a timed event. Examples: Violet Hold, Opening of the Dark Portal, Culling of Stratholme, Halls of Reflection, Zul'Farrak's stairs, Blackrock Depths' Ring of Law.
+- **D, vehicles:** The Oculus (fought on drakes) and Trial of the Champion (jousting). The bot strategies `wotlk-occ` and `wotlk-toc` already mount the vehicles and fight from them. Dungeon Clear would only have to lead the group between those fights, so these are hard but not blocked.
+
+The tables tag each dungeon from its known design. This is a guess until the dungeon is surveyed on staging. The current tally:
+
+| Shape | Normal dungeons |
+|---|---|
+| A | 30 |
+| B | 31 |
+| C | 9 |
+| D | 2 |
+
+## Phase 0: make each new dungeon cheap (before any second dungeon)
+
+1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
+2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
+3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:
+   - a throw or shoot;
+   - Avenger's Shield;
+   - Death Grip;
+   - Moonfire or Faerie Fire;
+   - a hunter-style pull;
+   - otherwise, walk into body pull and back up.
+
+   Crowd control gets the same treatment: Polymorph, Hex, Repentance, Freezing Trap, Sap, or none. Without crowd control, the planner sizes pulls to one mob. Tests cover each class's tank kit.
+4. **When no bot is a tank.** Today `start` refuses with "needs a bot tank that you control". It should work out the best fix and offer it:
+   - **A bot could tank in another spec.** That means a warrior, paladin, druid, monk or death knight. The reply names the bot. `.legends dungeon start respec <name>` then asks for confirmation and makes the switch:
+     - it uses the bot's second spec if the bot has dual spec, otherwise the existing `talents spec <tank spec>` command;
+     - it refuses for bots below level 10, in combat, or without the tank's required gear (a shield for a Protection warrior or paladin);
+     - it offers to switch the bot back when the run ends.
+   - **No bot can tank.** The reply suggests `.legends recruit` before entering, since it only fills roles outdoors, or leading the run yourself.
+   - **Unverified tanks.** Paladin, druid, monk and death knight tanks are not yet verified for leading; only a warrior has been. Each class needs one staging run before it is allowed.
+5. **Route tools.** One staging script turns a GM walk into a draft route:
+   - records navmesh legs between the anchors we give it;
+   - lists creature spawns from the database within the corridor (the draft allowlist, which we prune by hand);
+   - fills in boss entries and their instance-script state IDs from the instance script and the boss list in `DungeonEncounter.dbc`;
+   - prints a route block to paste into `Route.h`.
+
+   A route self-check then confirms:
+   - every anchor is on the navmesh;
+   - consecutive anchors have a ground path between them;
+   - every boss state ID exists;
+   - no allowlisted mob is also a boss.
+6. **New segment kinds**, each with unit tests and a staging replay before any dungeon uses it:
+   - `Interact`: use a game object or gossip, then wait for the door or object state to change.
+   - `WaitFor`: hold until an instance state or an NPC flag changes, with a timeout that pauses the run.
+   - `Wing`: on shared maps, choose the wing from where the leader entered or from the dungeon-finder entry.
+   - `Escort` and `Defend` (shape C), later: follow or hold near an NPC and fight whatever attacks it. Build only once the A and B dungeons of an expansion are done.
+7. **Turn routes on and off live.** Add `LegendsBots.DungeonClear.Routes`, a list of map:difficulty pairs. A route can then be disabled with a config reload instead of a rebuild. On an unsupported map, `start` says which dungeons are supported.
+8. **A reusable acceptance kit:**
+   - **Fixtures:** a factory that makes staging-only parties for any level bracket and faction (generalizing `/var/tmp/loa-uk-five-create.py`).
+   - **Test runner:** the `/var/tmp/loa-dc-run.py` runner takes the map, difficulty and level as parameters.
+   - **Skill:** the `accept-loa-dungeon-clear-staging` skill is updated to match.
+
+Phase 0 is done when Utgarde Keep (Normal) passes end to end at an in-bracket level and gear, and when one Classic A dungeon passes using only the new tools and openers. The best candidate for that is Ragefire Chasm or the Stockade.
+
+## The per-dungeon recipe
+
+1. **Survey:** walk the route in GM mode on a disposable instance. This gives the draft route (geometry only, not combat evidence).
+2. **Look up the boss script:** check the boss's script and the bot strategy, if one exists, for its mechanics.
+3. **Run with an ordinary party:** a staging-only, level-appropriate party with no GM powers, using the bot strategies the dungeon has.
+4. **Acceptance bar, all on staging:**
+   - three consecutive clear runs with 0 deaths;
+   - one recovery run covering pause and resume, a manual follow or stay order, a death, and a wipe;
+   - one handoff run: the player leads to a midpoint, `start` resumes from there, then `stop` hands the lead back;
+   - one run with the switch off.
+5. **Commit:** one commit per dungeon (route data, tests, README table row). Bigger engine pieces go in their own commits.
+6. **Ship and enable:** the route ships live disabled in `DungeonClear.Routes`. It is enabled after an in-client run by you, or batched, with your OK.
+
+Dungeons without a bot strategy (most Classic dungeons, half of Burning Crusade, and Halls of Reflection) rely on generic bot combat. For low-level Classic bosses that is probably fine. If a boss's mechanic kills the party, writing that boss's bot strategy becomes part of the dungeon's work.
+
+## Phases after Phase 0
+
+| Phase | Content | Levels | Normal entries | Notes |
+|---|---|---|---|---|
+| 1 | Classic | 15–65 | 27 | A first: Ragefire Chasm, Stockade, Shadowfang Keep, Scarlet Halls, Scarlet Monastery, Razorfen Kraul. Then the B dungeons in level order. The shape C dungeons (Zul'Farrak, Blackrock Depths) come last. |
+| 2 | Burning Crusade | 58–75 | 16 | 12 A dungeons. Special mechanics: Blood Furnace, Arcatraz, Magisters' Terrace; then Durnholde and Dark Portal (shape C). |
+| 3 | Wrath | 68–80 | 15 + UK | Linear: Nexus, Old Kingdom, Drak'Tharon Keep, Halls of Lightning, Forge of Souls. Then Azjol-Nerub, Gundrak, Utgarde Pinnacle, Pit of Saron; then Violet Hold, Halls of Stone, Culling, Halls of Reflection (shape C). Oculus and Trial of the Champion (shape D) are deferred. |
+| 4 | Cataclysm | 80–85 | 7 | Linear: Blackrock Caverns, Stonecore, Grim Batol, Lost City. Then Throne of the Tides, Vortex Pinnacle, Halls of Origination. |
+| 5 | Mists | 85–90 | 6 | Linear: Jade Serpent, Shado-Pan, Niuzao. Then Stormstout, Mogu'shan Palace, Setting Sun. Every Mists dungeon already has a bot strategy. |
+| 6 | Heroic | 70 / 80 / 85 / 90 | 55 | One expansion at a time, after that expansion's Normal set. Needs a gear factory for each tier. Includes the Heroic-only Cataclysm dungeons: Zul'Gurub, Zul'Aman, End Time, Well of Eternity, Hour of Twilight. |
+
+### Effort (rough guess, not measured)
+
+- **Phase 0:** about one to two weeks of sessions.
+- **After Phase 0, per dungeon:**
+
+| Shape | Time per dungeon |
+|---|---|
+| A, has a bot strategy | about one session |
+| B | about two sessions |
+| C | three to five sessions, after the escort and defend segments exist |
+| No bot strategy | add time to write fight scripts for any boss that wipes the party |
+
+- **Normal set:** about 30 A, 31 B and 9 C dungeons, very roughly 120–150 sessions in total.
+- **Revisit:** once Phase 1 shows the real pace, update these numbers.
+
+## Decisions needed from you
+
+1. **Heroic timing:** Normal for every expansion first, then Heroic (as proposed)? Or Heroic right after each expansion's Normal set?
+2. **Vehicle dungeons:** the bots already handle the drakes and jousting. Should Oculus and Trial of the Champion go last, or follow the normal level order?
+3. **Route format:** keep routes compiled into `Route.h`? That needs a rebuild per dungeon, but the code is reviewed and tested. Or move them to a ModuleContent database table, which can be reloaded without a rebuild but is easier to get wrong at runtime?
+4. **Who plays:** for leveling dungeons, should Dungeon Clear expect your own character plus bots? Or should it also run when you play a low-level character whose bots came from `.legends recruit`?
+
+## Dungeon list (from the 5.4.8 client's `LfgDungeons.dbc` and `DungeonEncounter.dbc`)
+
+- **Data sources:** levels are the dungeon-finder range. "Bosses" counts the bosses listed for the whole map, so wings on a shared map show the map total. "Bot strategy" is the playerbot instance strategy chosen in `PlayerbotAI.cpp` ("none" means generic combat only).
+- **Instance scripts:** every map listed has one.
+- **Uncounted maps:** Classic Heroic entries in the same files are holiday bosses and are excluded.
+
+### Classic (Normal)
+
+| # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | Wailing Caverns | 15–25 | 43 | 8 | none | B | Mutanus needs the Disciple of Naralex escort; route can end at Verdan |
+| 2 | Ragefire Chasm | 15–21 | 389 | 4 | none | A |  |
+| 3 | Deadmines | 15–21 | 36 | 6 | cata-dm | B | Cata revamp |
+| 4 | Shadowfang Keep | 16–26 | 33 | 5 | cata-sfk | A | Cata revamp |
+| 5 | Blackfathom Deeps | 20–30 | 48 | 7 | none | B | Aku'mai gate opens after lighting the braziers |
+| 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A |  |
+| 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional; Thermaplugg buttons |
+| 8 | Scarlet Halls | 26–36 | 1001 | 3 | mop-sh | A | MoP revamp of Scarlet Monastery |
+| 9 | Scarlet Monastery | 28–38 | 1004 | 3 | mop-sm | A | MoP revamp |
+| 10 | Razorfen Kraul | 30–40 | 47 | 6 | none | A |  |
+| 11 | Maraudon - The Wicked Grotto | 30–40 | 349 | 8 | none | B | Three wings on one map: pick the wing from the LFG entry |
+| 12 | Maraudon - Foulspore Cavern | 32–42 | 349 | 8 | none | B | Three wings on one map: pick the wing from the LFG entry |
+| 13 | Maraudon - Earth Song Falls | 34–44 | 349 | 8 | none | B | Three wings on one map: pick the wing from the LFG entry |
+| 14 | Uldaman | 35–45 | 70 | 7 | none | B | Ironaya door and Archaedas need interactions |
+| 15 | Dire Maul - Warpwood Quarter | 36–46 | 429 | 16 | none | B | Three wings; pylons (West), tribute run (North) |
+| 16 | Scholomance | 38–48 | 1007 | 5 | mop-scholo | B | MoP revamp; Rattlegore bone piles |
+| 17 | Dire Maul - Capital Gardens | 39–49 | 429 | 16 | none | B | Three wings; pylons (West), tribute run (North) |
+| 18 | Razorfen Downs | 40–50 | 129 | 4 | none | B | Tuten'kash gong |
+| 19 | Dire Maul - Gordok Commons | 42–52 | 429 | 16 | none | B | Three wings; pylons (West), tribute run (North) |
+| 20 | Stratholme - Main Gate | 42–52 | 329 | 13 | none | B | Two wings; ziggurats before the Baron |
+| 21 | Zul'Farrak | 44–54 | 209 | 8 | none | C | Sergeant Bly stairs event, Gahz'rilla gong |
+| 22 | Stratholme - Service Entrance | 46–56 | 329 | 13 | none | B | Two wings; ziggurats before the Baron |
+| 23 | Blackrock Depths - Detention Block | 47–57 | 230 | 19 | none | C | Two parts; Ring of Law, Lyceum braziers, bar event |
+| 24 | Sunken Temple | 50–60 | 109 | 7 | none | B | Statue order to summon Avatar of Hakkar |
+| 25 | Blackrock Depths - Upper City | 51–61 | 230 | 19 | none | C | Two parts; Ring of Law, Lyceum braziers, bar event |
+| 26 | Lower Blackrock Spire | 55–65 | 229 | 14 | none | B | LBRS and UBRS on one map; Emberseer and Rend events |
+| 27 | Upper Blackrock Spire | 55–65 | 229 | 14 | none | B | LBRS and UBRS on one map; Emberseer and Rend events |
+
+### Burning Crusade (Normal)
+
+| # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | Hellfire Ramparts | 58–67 | 543 | 3 | tbc-ramp | A |  |
+| 2 | Blood Furnace | 59–68 | 542 | 3 | none | B | Broggok cell event |
+| 3 | Slave Pens | 60–69 | 547 | 3 | none | A |  |
+| 4 | Underbog | 61–70 | 546 | 4 | tbc-ub | A |  |
+| 5 | Mana-Tombs | 62–71 | 557 | 4 | none | A |  |
+| 6 | Auchenai Crypts | 63–72 | 558 | 2 | tbc-ac | A |  |
+| 7 | The Escape From Durnholde | 64–73 | 560 | 3 | none | C | Thrall escort, barrels |
+| 8 | Sethekk Halls | 65–73 | 556 | 3 | tbc-seth | A |  |
+| 9 | Shattered Halls | 67–75 | 540 | 4 | none | A |  |
+| 10 | The Steamvault | 67–75 | 545 | 3 | none | A |  |
+| 11 | Shadow Labyrinth | 67–75 | 555 | 4 | none | A |  |
+| 12 | The Mechanar | 67–75 | 554 | 3 | tbc-mech | A |  |
+| 13 | The Botanica | 67–75 | 553 | 5 | none | A |  |
+| 14 | Opening of the Dark Portal | 68–75 | 269 | 3 | none | C | Defend Medivh against waves |
+| 15 | The Arcatraz | 68–75 | 552 | 4 | none | B | Skyriss prison-cell event |
+| 16 | Magisters' Terrace | 68–75 | 585 | 4 | tbc-mgt | B | Delrissa party fight; Kael'thas |
+
+### Wrath of the Lich King (Normal)
+
+| # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | Utgarde Keep | 68–78 | 574 | 3 | wotlk-uk | A | **Pilot: entrance through Keleseth done (Normal)** |
+| 2 | The Nexus | 69–79 | 576 | 5 | wotlk-nex | A |  |
+| 3 | Azjol-Nerub | 70–80 | 601 | 3 | wotlk-an | B | Krik'thir watchers; Hadronox gauntlet |
+| 4 | Ahn'kahet: The Old Kingdom | 71–80 | 619 | 5 | wotlk-ok | A |  |
+| 5 | Drak'Tharon Keep | 72–80 | 600 | 4 | wotlk-dtk | A |  |
+| 6 | Violet Hold | 73–80 | 608 | 3 | wotlk-vh | C | Wave defense |
+| 7 | Gundrak | 74–80 | 604 | 5 | wotlk-gd | B | Altar activations for the Colossus room |
+| 8 | Halls of Stone | 75–80 | 599 | 4 | wotlk-hos | C | Tribunal: escort and defend Brann |
+| 9 | Utgarde Pinnacle | 77–80 | 575 | 4 | wotlk-up | B | Gortok orb start; Skadi harpoon phase |
+| 10 | The Oculus | 77–80 | 578 | 4 | wotlk-occ | D | Fought on drakes (vehicles) |
+| 11 | Halls of Lightning | 77–80 | 602 | 4 | wotlk-hol | A |  |
+| 12 | The Culling of Stratholme | 78–80 | 595 | 4 | wotlk-cos | C | Arthas escort; crates; timed |
+| 13 | Trial of the Champion | 78–80 | 650 | 3 | wotlk-toc | D | Jousting on mounts (vehicles) |
+| 14 | The Forge of Souls | 80–80 | 632 | 3 | wotlk-fos | A |  |
+| 15 | Pit of Saron | 80–80 | 658 | 3 | wotlk-pos | B | Tyrannus gauntlet with icicles |
+| 16 | Halls of Reflection | 80–80 | 668 | 3 | none | C | Waves, then the escape from the Lich King |
+
+### Cataclysm (Normal)
+
+| # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | Throne of the Tides | 80–85 | 643 | 4 | cata-tott | B | Ozumat event |
+| 2 | Blackrock Caverns | 80–85 | 645 | 5 | cata-bc | A |  |
+| 3 | The Stonecore | 81–85 | 725 | 4 | cata-sc | A |  |
+| 4 | The Vortex Pinnacle | 81–85 | 657 | 3 | cata-vp | B | Wind-stream jumps between platforms |
+| 5 | Grim Batol | 84–85 | 670 | 4 | cata-gb | A |  |
+| 6 | Halls of Origination | 84–85 | 644 | 7 | cata-hoo | B | Lift and four-elemental wing order |
+| 7 | Lost City of the Tol'vir | 84–85 | 755 | 4 | cata-lct | A |  |
+
+### Mists of Pandaria (Normal)
+
+| # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | Temple of the Jade Serpent | 85–90 | 960 | 4 | mop-tjs | A |  |
+| 2 | Stormstout Brewery | 85–90 | 961 | 3 | mop-ssb | B | Ook-Ook needs barrel kills |
+| 3 | Shado-Pan Monastery | 87–90 | 959 | 4 | mop-spm | A |  |
+| 4 | Mogu'shan Palace | 87–90 | 994 | 3 | mop-msp | B | Trial of the King event |
+| 5 | Siege of Niuzao Temple | 88–90 | 1011 | 4 | mop-snt | A |  |
+| 6 | Gate of the Setting Sun | 88–90 | 962 | 4 | mop-gss | B | Kip'tilak bombs; Ga'dok strafing |
+
+### Heroic
+
+| Expansion | Dungeon | Level | Map | Notes |
+|---|---|---|---|---|
+| TBC | Auchenai Crypts | 70 | 558 |  |
+| TBC | Mana-Tombs | 70 | 557 |  |
+| TBC | Sethekk Halls | 70 | 556 |  |
+| TBC | Shadow Labyrinth | 70 | 555 |  |
+| TBC | Opening of the Dark Portal | 70 | 269 |  |
+| TBC | The Escape From Durnholde | 70 | 560 |  |
+| TBC | Slave Pens | 70 | 547 |  |
+| TBC | The Steamvault | 70 | 545 |  |
+| TBC | Underbog | 70 | 546 |  |
+| TBC | Blood Furnace | 70 | 542 |  |
+| TBC | Hellfire Ramparts | 70 | 543 |  |
+| TBC | Shattered Halls | 70 | 540 |  |
+| TBC | The Arcatraz | 70 | 552 |  |
+| TBC | The Botanica | 70 | 553 |  |
+| TBC | The Mechanar | 70 | 554 |  |
+| TBC | Magisters' Terrace | 70 | 585 |  |
+| Wrath | Utgarde Pinnacle | 80 | 575 |  |
+| Wrath | The Culling of Stratholme | 80 | 595 |  |
+| Wrath | The Oculus | 80 | 578 |  |
+| Wrath | Halls of Lightning | 80 | 602 |  |
+| Wrath | Halls of Stone | 80 | 599 |  |
+| Wrath | Drak'Tharon Keep | 80 | 600 |  |
+| Wrath | Gundrak | 80 | 604 |  |
+| Wrath | Ahn'kahet: The Old Kingdom | 80 | 619 |  |
+| Wrath | Violet Hold | 80 | 608 |  |
+| Wrath | The Nexus | 80 | 576 |  |
+| Wrath | Azjol-Nerub | 80 | 601 |  |
+| Wrath | Utgarde Keep | 80 | 574 |  |
+| Wrath | Trial of the Champion | 80 | 650 |  |
+| Wrath | The Forge of Souls | 80 | 632 |  |
+| Wrath | Pit of Saron | 80 | 658 |  |
+| Wrath | Halls of Reflection | 80 | 668 |  |
+| Cata | The Vortex Pinnacle | 85 | 657 |  |
+| Cata | The Stonecore | 85 | 725 |  |
+| Cata | Halls of Origination | 85 | 644 |  |
+| Cata | Grim Batol | 85 | 670 |  |
+| Cata | Blackrock Caverns | 85 | 645 |  |
+| Cata | Throne of the Tides | 85 | 643 |  |
+| Cata | Lost City of the Tol'vir | 85 | 755 |  |
+| Cata | Deadmines | 85 | 36 | Heroic of a leveling dungeon |
+| Cata | Shadowfang Keep | 85 | 33 | Heroic of a leveling dungeon |
+| Cata | Zul'Gurub | 85 | 859 | Heroic only |
+| Cata | Zul'Aman | 85 | 568 | Heroic only |
+| Cata | End Time | 85 | 938 | Heroic only |
+| Cata | Well of Eternity | 85 | 939 | Heroic only |
+| Cata | Hour of Twilight | 85 | 940 | Heroic only |
+| MoP | Temple of the Jade Serpent | 90 | 960 |  |
+| MoP | Stormstout Brewery | 90 | 961 |  |
+| MoP | Shado-Pan Monastery | 90 | 959 |  |
+| MoP | Gate of the Setting Sun | 90 | 962 |  |
+| MoP | Scholomance | 90 | 1007 | Heroic of a leveling dungeon |
+| MoP | Scarlet Halls | 90 | 1001 | Heroic of a leveling dungeon |
+| MoP | Scarlet Monastery | 90 | 1004 | Heroic of a leveling dungeon |
+| MoP | Mogu'shan Palace | 90 | 994 |  |
+| MoP | Siege of Niuzao Temple | 90 | 1011 |  |
