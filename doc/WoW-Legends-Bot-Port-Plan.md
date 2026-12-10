@@ -152,7 +152,7 @@ The staged incremental build and a debugger control passed the repeat of a GM NP
 
 **Guide:** implement `guide <verified destination>`, `status`, `stop` for one owner and one same-map destination first. Resolve through Sage/world data; refuse ambiguous, phased or unreachable goals. Use LoA travel targets and navmesh movement; pause for combat or a lagging owner, resume only if still authorized. Cancel on logout, party change, map change or no-progress timeout; restore the prior movement strategy. The donor Guide also changes grinding/strategy selection in `mod-playerbots`; prove normal targeting resumes after cancellation. Do not enable road routing globally. If local navigation proves insufficient, build a versioned graph offline from **LoA** map/vmap/mmap data; invalidate on data change, budget route requests and verify each segment on the live navmesh. **Gate:** arrival, combat interruption, owner left behind, unreachable destination and missing navmesh all terminate or recover without teleporting. Repeat in a changed post-Cataclysm zone before extending coverage.
 
-**Guide implementation checkpoint:** The default-off `LegendsBots.Guide` pilot wires `.legends companion guide lions pride inn|status|stop` to one verified spawn (`295`, spawn `177592`) in Goldshire. The adapter revalidates binding generation, party, map and phase, allows only a complete ground-only navmesh path, and temporarily removes the normal non-combat follow strategy so it cannot override guide movement. The initial staging walk surfaced that conflict; the retest on isolated staging passed explicit stop, restart, client-observed movement toward the inn, arrival reported by the server and idle status afterward. Reloading Guide off denied the route command while companion status and summon still worked. Combat, owner lag and timeouts are covered by the standalone policy test, not yet exercised in-game. No live deployment.
+**Guide implementation checkpoint:** The default-off `LegendsBots.Guide` pilot wires `.legends companion guide lions pride inn|status|stop` to one verified spawn (`295`, spawn `177592`) in Goldshire. The adapter revalidates binding generation, party, map and phase, allows only a complete ground-only navmesh path, and temporarily removes the normal non-combat follow strategy so it cannot override guide movement. The initial staging walk surfaced that conflict; the retest on isolated staging passed explicit stop, restart, client-observed movement toward the inn, arrival reported by the server and idle status afterward. Reloading Guide off denied the route command while companion status and summon still worked. Combat, owner lag and timeouts are covered by the standalone policy test, not yet exercised in-game. Committed in `3fd3535c` and shipped live on Dec 10 with `LegendsBots.Guide = 0` (see the deployment note under Dungeon Clear); not enabled live.
 
 ## 6. Tank-led Dungeon Clear: one supported route, not a global toggle
 
@@ -279,7 +279,7 @@ The last two trash in his room, Ironhelm `96689` and Strategist `96688`, are 10�
 - `SelectTargetList` has the same issue.
 - About 224 call sites in 53+ script files use these selectors.
 
-**Fixed in commit `ec49efce`** (`Core/AI: pick TOPAGGRO/BOTTOMAGGRO targets in threat order`), touching only `UnitAI.h`. Non-distance selections now come from `GetSortedThreatList()`, with the current victim first. For a future upstream PR, the same patch is on local branch `pr/threat-ordered-select-target` (`c548b0f5`), based on `origin/playerbot` (`f74e0824`, the 1LineAtaTime playerbots repo this fork tracks). A copy based on Legends of Azeroth `upstream-loa/master` is on `upstream-pr/threat-ordered-select-target`. Staging check with a full rebuild (`/var/tmp/loa-stage-latest/worldserver-threatfix`): `kel-threat1` sent all 4 Shadow Bolts to the tank, and the continuous run `t6-full-threat1` passed with 0 deaths and all 5 bolts on the tank. Not deployed live.
+**Fixed in commit `ec49efce`** (`Core/AI: pick TOPAGGRO/BOTTOMAGGRO targets in threat order`), touching only `UnitAI.h`. Non-distance selections now come from `GetSortedThreatList()`, with the current victim first. For a future upstream PR, the same patch is on local branch `pr/threat-ordered-select-target` (`c548b0f5`), based on `origin/playerbot` (`f74e0824`, the 1LineAtaTime playerbots repo this fork tracks). A copy based on Legends of Azeroth `upstream-loa/master` is on `upstream-pr/threat-ordered-select-target`. Staging check with a full rebuild (`/var/tmp/loa-stage-latest/worldserver-threatfix`): `kel-threat1` sent all 4 Shadow Bolts to the tank, and the continuous run `t6-full-threat1` passed with 0 deaths and all 5 bolts on the tank. Deployed live on Dec 10 as part of the `b7d86037` build (see the deployment note under Dungeon Clear). The `pr/threat-ordered-select-target` branch has not been built or tested on its own.
 
 The tank-led Dungeon Clear pilot can now be scoped through Keleseth and his room. The next wing (Skarvald and Dalronn) has not been surveyed.
 
@@ -295,7 +295,7 @@ Code:
 - Switch: `LegendsBots.DungeonClear`, default 0, reloadable.
 - Commands: `.legends dungeon start|status|pause|resume|stop`.
 - Policy test: `contrib/playerbots/test_legends_dungeon_clear.cpp`.
-- No database migration. Nothing deployed live.
+- No database migration.
 
 The harness rules became server rules:
 
@@ -365,6 +365,14 @@ Not yet covered:
 - Corpse runs without `summon`.
 - The next wing (Skarvald and Dalronn), Ingvar, Heroic, and any other dungeon.
 - Fight snapshots and catch-up moves are logged at DEBUG level; plan, pull and unplanned-fight lines at INFO.
+
+**Live deployment (Dec 10, pilots off).** `loa-custom` at `b7d86037` (threat-order fix `ec49efce`, Guide `3fd3535c`, Dungeon Clear `b7d86037`) went live as worldserver SHA256 `e41c6b9518de82ab…`. That is byte-identical to the staging-tested `worldserver-dc9`, rebuilt from a tree verified equal to the commit.
+
+- The live `mod_legends_bots.conf` now states `LegendsBots.Guide = 0` and `LegendsBots.DungeonClear = 0`.
+- Only `loa-world` was restarted, with no real players online; auth was untouched.
+- Startup: 32 module features, 0 changed, 0 failed, and "Dungeon Clear disabled". The companion pool (20) and bindings (0) were unchanged, and random bots logged back in.
+- Rollback copy of the previous binary (`1b88c3b9…`) and configs: `/var/tmp/loa-backups/pre-live-dungeon-clear-1tfYlxdB`.
+- Not yet done live: an in-client companion bind/summon/dismiss check, then enabling Guide or Dungeon Clear for a real party.
 
 Use normal **Utgarde Keep** as the proposed pilot: the donor has `UtgardeKeepEvents.cpp` and LoA already has `PB/strategy/dungeons/UK/`. That overlap gives us a comparison, not proof of compatibility. Read LoA's instance script and walk the route on 5.4.8 before coding. Record map/difficulty, encounter IDs and order, doors and their unlock conditions, reachable staging points, reset boundaries and navmesh gaps. Stop if the map cannot be validated. Do not import a Wrath route pack.
 
