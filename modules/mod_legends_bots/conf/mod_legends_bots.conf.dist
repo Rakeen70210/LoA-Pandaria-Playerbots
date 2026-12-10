@@ -36,3 +36,11 @@ LegendsBots.CompanionMemory = 0
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.
 LegendsBots.Guide = 0
+
+# Tank-led Dungeon Clear pilot (reloadable; disabling stops running sessions).
+# The party leader runs `.legends dungeon start|status|pause|resume|stop`. A bot tank
+# the leader controls walks the route, pulls one isolated pack at a time from range
+# and lets the bots fight with their own strategies. Supported route only:
+# Utgarde Keep (Normal), entrance to Prince Keleseth's room. Requires
+# LegendsBots.Enable and AiPlayerbot.Enabled.
+LegendsBots.DungeonClear = 0

@@ -146,11 +146,225 @@ The staged incremental build and a debugger control passed the repeat of a GM NP
 
 ## 5. Personality, social behavior and guide
 
+**Revised priority:** same-map Guide first, then the normal Utgarde Keep pilot. Personality/social is deferred. Guide and Dungeon Clear will have separate default-off switches; neither rollout is implied by the companion rollout.
+
 **Personality/social:** implement deterministic voice cards (text style, not client audio) keyed by bot identity and MoP race/class. Put one speech governor ahead of every emitter: per-bot, per-recipient and channel budgets, deduplication, quiet mode, and priority for direct answers over ambient lines. Then add opt-in party narration and greetings; add acquaintance history only if capped, expiring and isolated by player/bot pair. Idle scenes and bot-to-bot lines must not trigger orders or new conversations. Treat healing triage, PvP targeting, material contributions and idle movement as independent gameplay changes: compare with LoA's existing strategies first, give each an off switch and a scenario proving the difference. Do not bundle them with voice cards. **Gate:** crowded hub plus a full party; measure messages/minute and queue depth, verify quiet mode and deterministic fallback with no provider.
 
 **Guide:** implement `guide <verified destination>`, `status`, `stop` for one owner and one same-map destination first. Resolve through Sage/world data; refuse ambiguous, phased or unreachable goals. Use LoA travel targets and navmesh movement; pause for combat or a lagging owner, resume only if still authorized. Cancel on logout, party change, map change or no-progress timeout; restore the prior movement strategy. The donor Guide also changes grinding/strategy selection in `mod-playerbots`; prove normal targeting resumes after cancellation. Do not enable road routing globally. If local navigation proves insufficient, build a versioned graph offline from **LoA** map/vmap/mmap data; invalidate on data change, budget route requests and verify each segment on the live navmesh. **Gate:** arrival, combat interruption, owner left behind, unreachable destination and missing navmesh all terminate or recover without teleporting. Repeat in a changed post-Cataclysm zone before extending coverage.
 
+**Guide implementation checkpoint:** The default-off `LegendsBots.Guide` pilot wires `.legends companion guide lions pride inn|status|stop` to one verified spawn (`295`, spawn `177592`) in Goldshire. The adapter revalidates binding generation, party, map and phase, allows only a complete ground-only navmesh path, and temporarily removes the normal non-combat follow strategy so it cannot override guide movement. The initial staging walk surfaced that conflict; the retest on isolated staging passed explicit stop, restart, client-observed movement toward the inn, arrival reported by the server and idle status afterward. Reloading Guide off denied the route command while companion status and summon still worked. Combat, owner lag and timeouts are covered by the standalone policy test, not yet exercised in-game. No live deployment.
+
 ## 6. Tank-led Dungeon Clear: one supported route, not a global toggle
+
+**Source audit (not a route walk):** LoA's `instance_utgarde_keep.cpp` uses map 574, resolves Prince Keleseth (entry 23953) through `DATA_PRINCEKELESETH`, and exposes the actual encounter state through `GetData(DATA_PRINCEKELESETH_EVENT)`. The bot UK strategy already handles Keleseth's Frost Tomb; it does not define a route. The forge hazards have separate script state, and the final portcullises are keyed to Ingvar, not Keleseth. The staging database places the entrance trigger (4745) at `(157.878, -84.7025, 12.5537)` inside map 574 and Keleseth at `(189.630, 218.185, 40.8164)`. These are anchors, not waypoints. In isolated instance 1 (difficulty 1, Normal), a GM-mode headless client walked server-generated normal navmesh segments from the entrance to the first-boss room. This verifies geometric reachability, not a safe combat route; the observed endpoints below are not bot pull targets.
+
+| Leg | Server path endpoint (map 574) | Landmark |
+| --- | --- | --- |
+| Start | `157.878, -84.702, 12.554` | Entrance |
+| 1 | `213.882, -70.958, 24.679` | Entrance Ironhelms |
+| 2 | `268.509, -54.450, 24.679` | First smithing area |
+| 3 | `290.020, -47.010, 24.679` | Smithing corridor |
+| 4 | `346.173, 1.050, 24.679` | Forge area |
+| 5 | `340.512, 101.353, 30.760` | First proto-drake area |
+| 6 | `354.968, 154.043, 30.754` | Proto-drake hall |
+| 7 | `313.367, 169.887, 32.340` | Upper approach |
+| 8 | `213.806, 195.628, 40.816` | Strategist at first-boss room |
+| 9 | `190.011, 206.777, 40.816` | Keleseth's patrol path |
+
+Keleseth patrols; his spawn coordinates are not his current position. The final `.gps` confirmed the walker at `(189.858, 209.468, 40.816)` in the same normal instance. A separate GM death probe in that instance observed each forge's bellows, fire and anvil change from READY (`1`) to ACTIVE (`0`) after its linked Forge Master died (rough master positions: `350.8,-39.9`, `384.5,-14.0`, `346.2,1.1`, in script order). This proves the death transition, not whether a party can cross a fire safely or how the Forge Masters engage or evade. Before scripting pulls, record aggro radius, linked packs, forge engagement/evade behavior, and safe party wait positions in an ordinary tank-led run. Do not use this table as a tank pull script.
+
+**Ordinary-party entrance probe:** Two level-70 Alliance warrior fixtures with no GM access formed a normal party and entered map 574 via trigger 4745. With movement heartbeats, Dark Ranger Marrah (`24137`) reached the lead at roughly `(166.0, -82.5, 14.5)`; the second player, still at the entrance, took no damage during the observation window. A faster ramp approach drew Marrah and both Dragonflayer Ironhelms (`23961`): the Ironhelms hit for 3,739 and 3,569 and the lead died before the retreat. In the shield-equipped repeat, the lead used Defensive Stance and Shield Wall, only Marrah hit during the approach to `(189.0, -77.0, 19.2)`, and the lead returned alive to `(165.0, -82.9, 14.2)` with 8,449 of 10,334 health. Marrah did not disengage at the entrance during the short retreat; the cleanup logout in combat killed the fixture and does not count as an encounter death. These are observed Alliance approach points, not faction-independent avoidance or leash rules. The normal-mode Ironhelm difficulty row uses `DamageModifier=7.8`; no tuning was changed. Next validate a deliberate Marrah-first pull with a healer and a full party before advancing onto the forge legs.
+
+**Full-party entrance probe:** Five ordinary level-70 Alliance headless clients (warrior, paladin healer, three mages) entered via trigger 4745. With the group at the entrance and the lead alone near `(168.0, -82.3, 14.4)`, the warrior killed Marrah with Shield Slam before the healer or mages needed to land a spell; neither Ironhelm hit anyone. The first follow-up pull of the two Ironhelms demonstrated real healing and mage damage, but did not clear either guard. The untagged second Ironhelm switched to the healer, landed a 4,882-damage Heroic Strike (`57846`), and killed the healer early in the attempt. Waiting near `(166.0, -82.5, 14.5)` keeps allies back from the ramp but does not protect them from a guard whose threat the tank has not established. In the successful replay, a Protection warrior near `(199.0, -74.6, 21.4)` used Shield Wall, Heroic Throw, Taunt and Thunder Clap; combat packets confirmed damage from the tank to **both** Ironhelms before healer/DPS release. Both guards died, all five players survived, and all three mages dealt damage. The paladin healed during the fight (e.g. tank HP rose from `5,021` to `10,904`); no incoming damage to the healer or mages was observed. This passes the normal Alliance entrance sequence, not the forge route or automated bot behavior. Next repeat the same measurement on the smiths and Forge Masters without bypassing their combat scripts.
+
+**First smithing room (ordinary five-player party, Normal):** The room on the upper floor (`x 245–295, y -80…-25, z≈24.7`) holds seven units: patrolling Forge Masters `96667` and `78951` (waypoint paths cross the room between `x≈248` and `x≈290`), Weaponsmiths `96666` and `96670` (random movement), and Metalworkers `96668`, `78952`, `96669` (work emote `233`). The database defines no formations or links. In four runs, the tank crept east from `(213.9,-71.0,24.7)` in 1.5-yard steps, then pulled back to the party. Engagement distances were 9.4–21.7 yd for patrols and nearby units; Metalworker `96668` engaged only at about 1 yd. Several pulls also drew a second or third mob (e.g. `78952` plus Weaponsmith `96670`).
+
+- **Failed: tag before heal, no crowd control.** A Weaponsmith's Concussion Blow (`22427`) stunned the tank (`SPELL_FAILED_STUNNED`) before it could hit both mobs. With healing held, the tank died at 10,904 max HP from about 2,000–2,500 damage per hit. When an emergency heal was released before both were tagged, the Weaponsmith switched to the healer and hit for 4,447, and the party wiped.
+- **Passed: Polymorph extra mobs, then tank one.** A mage polymorphed each additional engaged mob, including later adds. The tank skipped Thunder Clap while any sheep remained, held the primary mob, and broke sheep one at a time after the primary died. The healer held until the tank landed a hit except below 50%, and DPS waited one second after the tank's first hit. All seven mobs were cleared in five pulls, and all five players survived. The healer was hit briefly twice when a mob slipped away (a Metalworker and a Weaponsmith), and the tank taunted it back.
+
+For a bot pilot, the rule is: never release healing/DPS into more than one untagged mob. Crowd-control or single-pull extras, and treat a stunned tank as a pause condition rather than a reason to heal into fresh mobs. The forge-linked Forge Master groups and the fire hazards remain untested in ordinary combat. Evidence: `/var/tmp/loa-uk-five-run-smith4.log` (pass), `smith2`/`smith` logs (failures).
+
+**Pull method comparison and forge area (same fixtures, fresh Normal instances):**
+
+- **Creep pulls are unsafe.** One rerun of the creep-and-polymorph method wiped in the first room. A creep to `(249.8,-60.2)` engaged four mobs (`78952`, Forge Master `78951`, Weaponsmith `96666`, plus `96670` as an add). With three mages assigned to crowd control, no one was left to deal damage. When the Polymorphs expired, the party wiped. A separate failure showed Polymorph returning `SPELL_FAILED_OUT_OF_RANGE` while the mobs were still about 35 yd from the mages.
+- **Ranged single pulls cleared the first room.** The planner picks a Heroic Throw spot 25–27 yd from the target, with no other room unit within 24 yd of the tank's path or the throw spot. It waits for patrols when no spot qualifies. It also caps crowd control at two mages and casts Polymorph only within 28 yd. Polymorph is confirmed by the absence of `SMSG_CAST_FAILED`, and the sheeping mage stops dealing damage. The healer heals only when every non-polymorphed mob has taken a tank hit, except below 50% HP. With this method, the first room took five pulls, and all players survived. One Weaponsmith hit the healer once before the tank taunted it back.
+- **Forge area, partial.** Units: forge 1 group (Weaponsmith `78953`, Metalworkers `96671`/`96673`, Forge Master `96672`), forge 3 group (Metalworkers `97278`/`97279`, Weaponsmith `97277`, Forge Master `97280`), and forge 2 group (Forge Master `97274`, Metalworkers `97273`/`97275`, Weaponsmith `97276`). Four pulls cleared all of forge 1 and three of forge 3's four units, with no deaths. A Weaponsmith-first pull drew two Metalworkers, and two Polymorphs held them. No fire or environmental damage appeared in combat logs.
+- **Stopped at Forge Master `97280`.** Heroic Throw from the planned spot failed with `SPELL_FAILED_LINE_OF_SIGHT`, and the fallback creep reached its spawn point without engaging it. The harness moves along straight client-side lines, so it can clip through forge geometry. This invalidates the remaining forge-area measurements; they must follow navmesh paths instead.
+
+Next: build forge-area approach points from GM `.mmap path` legs (geometry only), require LoS at the throw spot, finish the forge 3 and forge 2 groups, then cross to the proto-drake hall. Evidence: `/var/tmp/loa-uk-five-run-forge4.log` (throw method), `forge2` (creep wipe), `forge1` (Polymorph range failure).
+
+**Forge corridor on navmesh points (pass, Dec 9):** Movement and throw spots were restricted to points sampled every 1 yd along the recorded GM path legs, using the navmesh z instead of a flat 24.7. Only units within 26 yd of that corridor were targets. Mages and healer trail 24 samples behind the throw spot, and the tank fights 12 samples behind it. Polymorph is refreshed after 38 s. Result: forge 3's Metalworkers `97278`/`97279` and Weaponsmith `97277` were cleared in two pulls with no deaths. The party then walked the full corridor to `(374.7, 89.6, 30.7)` with no aggro and no damage to anyone. Forge Master `97280` failed Heroic Throw with `SPELL_FAILED_LINE_OF_SIGHT` from all nine path spots 19.5–27.5 yd away and did not engage when the party walked through its spawn point. It was skipped and stayed alive. Forge 1 and forge 2 groups are off the corridor and never engaged. **So the required clear from the entrance to the drake hall is: Marrah, two Ironhelms, all seven first-room units, and three forge 3 units.** Do not use the forge-state change as a route gate. An earlier run with mages 45 yd behind the tank failed: Frostbolt was out of range, a Polymorph expired, and the freed Weaponsmith killed a mage. Evidence: `/var/tmp/loa-uk-five-run-path5.log` (pass), `path4` (trailing-distance failure).
+
+**Proto-drake hall, first pass at level 70 (superseded):** Fixtures at level 70 in T4 (ilvl 120) gear wiped on Enslaved Proto-Drake `96674` (entry `24083`, dragonkin, 71,856 HP, not Polymorph-able) four times. The cause was the party's level, gear and positions, not a broken encounter. Evidence: `/var/tmp/loa-uk-five-run-hall1.log`, `hall3`, `drake2`–`drake5`. Two of its behaviours still matter:
+
+- It does not follow a tank down the ramp; it stops about 13 yd away, out of the party's line of sight.
+- After a wipe it stays where it was and attacks anyone who logs in nearby.
+
+**Required level and gear (from data):** LFGDungeons.dbc `202` sets Normal Utgarde Keep to level 68–78, with a recommended level of 72 (range 69–72). `access_requirement` requires level 67 to enter and sets no item level for Normal; Heroic needs level 80 and ilvl 180. Trash is level-70 elite, while Marrah and Keleseth are level 72. Northrend quest rewards for levels 71–72 average ilvl 140–142, and level-70 quest gear averages 115. So the target fixture is **level 72, about ilvl 140**. The closest tier set is T6 (ilvl 146), so fixtures use these sets:
+
+- Prot Warrior: T6 Onslaught `673`
+- Holy Paladin: T6 Lightbringer `681`
+- Mages: T6 Tempest `671`
+
+Other slots are role-scored ilvl 141–146 epics, with trinkets at ilvl 115–146. Average equipped ilvl is 140.1–140.7. Health is tank 17,133, healer 13,413 and mages 11,243. The kit is staging-only SQL: `/var/tmp/loa-uk-five-t6-kit.sql`.
+
+**Staging build used:** worldserver SHA256 `1b88c3b9…`, the newest live build (Guide/companion plus `mod_lost_elites`/`mod_restored_sources` at `01308af6`). Staging `SourceDirectory` now points at the repo, so all 32 module features apply (10 newly applied, 0 failed). `mod_creature_damage` config matches live.
+
+**Entrance to Keleseth's approach: pass in one continuous run (level 72/T6, Dec 9).** Fresh Normal instance, ordinary five-player party, no GM. Run time was 37 min, with 15 pulls after Marrah and the Ironhelms. There were **0 deaths**. The only damage to non-tanks was 9 Flame Breath cone hits. The party stopped at `(240.0, 211.3, 41.8)`, 51 yd from Keleseth at `(189.6, 218.2)`. Pulls:
+
+1. Marrah alone, then the Ironhelm pair.
+2. All seven first smithing-room units.
+3. Forge 3 corridor: three units. Forge Master `97280` was again left alive, LoS-blocked and never engaged.
+4. The entrance proto-drake.
+5. Hall: drake plus handler, a lone drake, drake plus handler, a lone handler, a Runecaster `23960` with two Ironhelms, and Strategist `23956` with a Runecaster.
+
+Evidence: `/var/tmp/loa-uk-five-run-t6-full6.log`. The hall section also passed separately: `t6-hall9`, `t6-hall10`.
+
+The pilot needs these hall rules. Each was found from a failure:
+
+- **Drake pull:** party waits at `(370.0, 97.0)`, 29.8 yd from the drake. A spot 21.6 yd away let the drake aggro the healer (`t6-full2`). The tank throws from `(367.3, 97.7)`, 27 yd away. It then drags the drake past its spawn to `(334.0, 103.0)` so the breath faces west, away from the party. Result: 24 s kill, 2–4 heals, only the tank hit.
+- **Drake reach:** never step in toward a proto-drake. Its reach makes it stop about 14 yd from the tank while still hitting; walking to it pulled the tank out of the party's LoS (`t6-hall4`/`5`).
+- **Drake plus handler packs:** the tank takes the un-CC-able drake and a mage polymorphs the handler. If the tank is below 85% when the drake dies, keep the handler sheeped and heal first, for up to 25 s. Without this hold the tank died to the handler at 46% HP (`t6-full5`).
+- **Ranged mobs:** Proto-Drake Handlers (`24082`) and the Strategist (`23956`) throw from 8–25 yd. Their SmartAI only re-enables movement beyond 25 yd, so they stand still out of LoS. The tank must go to them (`t6-hall6`, `hall8`).
+- **Line-of-sight dead spots:** a GM `.debug los` probe found that `(328.3, 221.3, 30.78)` is "not in LoS" to every unit, including one 9.5 yd away. It is 2 yd from a clean spot, so it is probably inside a pillar. Straight-line closing moves had put the tank there, and every heal, Polymorph and Shield Slam then failed (`t6-full3`). The rule: after two LoS failures on its own casts within 6 s, the tank returns to its last navmesh path point.
+- **Healer catch-up:** between pulls, heal the party to 92% or more. If a top-off heal fails LoS, move the healer to 8 yd from the target. If a party member's spell fails LoS in combat, move them toward the tank.
+- **Stop short of Keleseth:** ending the route at `(213.8, 195.6)`, 33 yd from Keleseth, pulled him once (`t6-full4`). End at `(240.0, 211.3)` instead.
+
+**Prince Keleseth: pass (level 72/T6, Dec 9).** Ordinary five-player Normal party, no GM. Keleseth (`23953`) has 192,200 HP and patrols every ~16 s between `(189.6, 218.2)` and `(195.3, 196.9)`; ending the approach at `(213.8, 195.6)` pulled him at his south end. His script (`boss_keleseth.cpp`):
+
+- **Zone-wide combat on aggro.** Everyone in the instance enters combat when he is pulled.
+- **Shadow Bolt (`43667`).** Cast at once on aggro, then every 10 s, for 3.3–4.0k. It is meant to hit the top-threat player, but see the core bug below.
+- **Five Vrykul Skeletons (`23970`, 2,500 HP).** Spawn 5 s in at `(156.3, 259.2)` and run to him. At 0 HP they pretend to die (non-attackable) and get up 12 s later. They die for good when he dies. They are immune to stun, snare, Polymorph and silence, but not to root.
+- **Frost Tomb (`23965`, 1,929 HP).** Starts at 28 s, then every 15 s, on a random player. Killing the tomb frees the player.
+
+Pull and positions:
+
+- **Tank** stands at `(222.0, 200.5)` on the navmesh leg `(240, 211.3)`→`(213.8, 195.6)`. It never steps toward him, waits until his patrol brings him within 29 yd (about 26.8 yd at the south end), then uses Heroic Throw.
+- **Mages** stay at `(236, 209)`, 14 yd back on the same leg.
+- **Healer** moves 4 yd behind the tank on pull, so skeletons that go for the healer (heal threat) land inside Thunder Clap range.
+
+Tank rules:
+
+- Taunt any skeleton on a non-tank.
+- Thunder Clap whenever a skeleton is within 7.5 yd.
+- Shield Slam every 6 s; Devastate in between.
+
+DPS rules:
+
+- Start 4 s after the pull.
+- When a tomb exists, all mages switch to it with Ice Lance plus Frostbolt. It dies within about 3 s.
+- Then return to Frostbolt on Keleseth.
+
+Results:
+
+| Run | Kill time | Deaths | Lowest HP | Note |
+|---|---|---|---|---|
+| `kel2` | 40 s | 0 | — | |
+| `kel3` | 58 s | 0 | healer 44% | Variant: Frost Nova, then step back along the leg. The skeletons chased the party out of Thunder Clap range. Dropped. |
+| `kel4` | 41 s | 0 | — | |
+| `t6-full7` | 39 s | 0 | healer 62% | Continuous run |
+
+All runs used `/var/tmp/loa-uk-five-run-*.log`. In every run the skeletons and tombs were gone after the kill.
+
+The last two trash in his room, Ironhelm `96689` and Strategist `96688`, are 10–23 yd from his patrol, so they are pulled **after** he dies. The tank throws from `(210.9, 203.6)` on the extra leg `(213.8, 195.6)`→`(208.0, 211.5, 42.3)`, and both died in one pull.
+
+**Whole first wing in one continuous run: pass.** `/var/tmp/loa-uk-five-run-t6-full7.log`, fresh instance:
+
+- 43 min, 16 trash pulls plus Keleseth, 0 deaths.
+- Order: Marrah, Ironhelms, smithing room, forge 3, entrance drake, hall, Keleseth, Keleseth's room.
+
+**Core bug found: `SELECT_TARGET_TOPAGGRO` is not threat-ordered.** `UnitAI::SelectTarget` (`src/server/game/AI/CoreAI/UnitAI.h`) builds its candidate list from `GetUnsortedThreatList()`. So `TOPAGGRO` and `BOTTOMAGGRO` return threat-list insertion order, not the highest or lowest threat.
+
+- On Keleseth, every Shadow Bolt went to the same mage, or once to the healer. That held even right after the tank taunted him, while he kept meleeing the tank.
+- `SelectTargetList` has the same issue.
+- About 224 call sites in 53+ script files use these selectors.
+
+**Fixed in commit `ec49efce`** (`Core/AI: pick TOPAGGRO/BOTTOMAGGRO targets in threat order`), touching only `UnitAI.h`. Non-distance selections now come from `GetSortedThreatList()`, with the current victim first. For a future upstream PR, the same patch is on local branch `pr/threat-ordered-select-target` (`c548b0f5`), based on `origin/playerbot` (`f74e0824`, the 1LineAtaTime playerbots repo this fork tracks). A copy based on Legends of Azeroth `upstream-loa/master` is on `upstream-pr/threat-ordered-select-target`. Staging check with a full rebuild (`/var/tmp/loa-stage-latest/worldserver-threatfix`): `kel-threat1` sent all 4 Shadow Bolts to the tank, and the continuous run `t6-full-threat1` passed with 0 deaths and all 5 bolts on the tank. Not deployed live.
+
+The tank-led Dungeon Clear pilot can now be scoped through Keleseth and his room. The next wing (Skarvald and Dalronn) has not been surveyed.
+
+### Pilot implementation: steps 1-3 (Dec 10, staging only)
+
+Code:
+
+- `modules/mod_legends_bots/src/DungeonClear/`:
+  - `Planner.h`: pure pull planner and recovery policy.
+  - `Route.h`: the allowlisted route.
+  - `Runtime.h`: world-thread controller.
+- Wired into `mod_legends_bots.cpp`.
+- Switch: `LegendsBots.DungeonClear`, default 0, reloadable.
+- Commands: `.legends dungeon start|status|pause|resume|stop`.
+- Policy test: `contrib/playerbots/test_legends_dungeon_clear.cpp`.
+- No database migration. Nothing deployed live.
+
+The harness rules became server rules:
+
+- **Route.** Navmesh polylines between anchors, built at start with `PathGenerator`. Start is refused if any leg is not a normal ground-only path. There are five sections:
+  1. Entrance and first smithing room.
+  2. Forge corridor.
+  3. Proto-drake hall (Keleseth is a never-pull unit here).
+  4. Keleseth, as a boss section.
+  5. Keleseth's room.
+- **Pull planning.** Allowlisted hostile units within the section's corridor are taken in route order. A pack is every unit within the 10-yard assistance radius.
+  - Candidate spots are route samples, plus two spots straight back toward the tank, 19-28 yards from the target.
+  - A spot is used only if three things hold:
+    - The server has line of sight from it to the target.
+    - The tank's navmesh walk to it never comes within 24 yards of another unit, or 36 yards of a never-pull unit.
+    - The walk never comes closer to anyone than the tank already is.
+  - A pack containing a never-pull unit is never pulled.
+- **Pull.** The tank casts the first ready ranged pull (warrior: Heroic Throw, then Taunt). A pull that does not land within 8 seconds rejects that spot.
+  - The tank and the party run to their spots first: the party waits 14 yards back along the tank's walk.
+  - Human members must be within 40 yards.
+  - If Keleseth patrols within 28 yards of the target pack, the pull is held for up to 45 seconds.
+- **Fight.** The bots' own combat strategies fight. The controller only moves healer and ranged bots that are more than 30-32 yards from the tank, or without line of sight to it, to within 15 yards; without line of sight, to within 4 yards.
+- **Regroup and rest.** The tank returns to the last spot the planner cleared, and the party gathers there. This replaced resting wherever a fight ended: in a hall-start run (`dc5`) that rest spot pulled Keleseth. The party rests until 70% health and 70% healer mana.
+- **Boss.** The tank stands at `(222.0, 200.5)` and the party at `(236.0, 208.9)`. The tank pulls when his patrol is within 29 yards and in line of sight. The route continues only after `GetData(DATA_PRINCEKELESETH_EVENT) == DONE`.
+- **Recovery** (no timer-only advancement):
+  - Unplanned combat: bots fight, then the party rests and re-plans.
+  - Death outside a fight: waits a minute for a resurrection (the paladin bot resurrected in testing), then pauses.
+  - Tank and healer dead: wipe pause.
+  - No movement progress for 30 seconds, or three failed approaches or pulls: "(stuck?)" pause.
+  - A `follow`/`stay` order to a bot: pause (manual takeover).
+  - A member outside the instance for 10 seconds: pause.
+  - Party, leader or instance change, member logout, or 30 minutes paused: end, with strategies restored.
+
+Staging results:
+
+- Leader `Ukmagea` was a human client that only follows the healer. Bots `Uktank`, `Ukhealer`, `Ukmageb` and `Ukmagec` were added with `.playerbots bot add` through a staging-only guild.
+- Everything ran on a fresh normal instance from the entrance, using `/var/tmp/loa-dc-stage.sh` and `/var/tmp/loa-dc-run.py`.
+
+| Run | Binary | Result |
+|---|---|---|
+| `dc7` | dc5 | Finished in 7.4 min, 13 pulls, 0 deaths. Keleseth pulled by the boss section. |
+| `dc8` | dc7 | Finished in 7.5 min, 0 deaths. Keleseth joined the Strategist/Runecaster fight, which led to the pull hold. |
+| `dc9` | dc8 | Finished in 7.6 min, 13 pulls, 0 deaths. Keleseth pulled by plan. |
+| `dc10` | final dc9 | Finished in 7.6 min, 13 pulls, 0 deaths. Keleseth pulled by plan. |
+
+In every run:
+
+- Forge Master `97280` was left alone. As in the harness, it has no line of sight from the route and never engages.
+- Patrolling Forge Masters or Weaponsmiths caused 0-1 unplanned fights in the smithing room.
+
+Recovery run `rec2`. The temporary staging GM grant on `LUKMAGEA` was removed afterwards.
+
+- Pause and resume worked, and the bots follow the leader while paused.
+- A `stay` whisper paused the session.
+- A `.die` mage outside a fight was noticed and resurrected by the healer bot, and the session continued. A natural mage death in a Forge Master fight recovered the same way.
+- A `.freeze` tank paused with "(stuck?)" after 30 seconds, and resume worked after `.unfreeze`.
+- `.die` on tank and healer paused as a wipe. Whispering `summon` revived them, and resume worked.
+- `.playerbots bot remove` on a member ended the session.
+
+The one check that failed in `rec2` was bots following during pause (2 within 8 yards). It passed in `rec1` with 3, and the check was relaxed to 12 yards. Off run `off1`, with the switch at 0, replied "Legends Dungeon Clear is unavailable."
+
+Not yet covered:
+
+- A graphical 5.4.8 client.
+- A second human member.
+- Loot and doors: there are none on this route segment.
+- A real wipe from combat.
+- Corpse runs without `summon`.
+- The next wing (Skarvald and Dalronn), Ingvar, Heroic, and any other dungeon.
+- Fight snapshots and catch-up moves are logged at DEBUG level; plan, pull and unplanned-fight lines at INFO.
 
 Use normal **Utgarde Keep** as the proposed pilot: the donor has `UtgardeKeepEvents.cpp` and LoA already has `PB/strategy/dungeons/UK/`. That overlap gives us a comparison, not proof of compatibility. Read LoA's instance script and walk the route on 5.4.8 before coding. Record map/difficulty, encounter IDs and order, doors and their unlock conditions, reachable staging points, reset boundaries and navmesh gaps. Stop if the map cannot be validated. Do not import a Wrath route pack.
 
@@ -163,7 +377,7 @@ Use normal **Utgarde Keep** as the proposed pilot: the donor has `UtgardeKeepEve
 
 - **Before PR 1:** capture the unchanged `lfg` staging baseline above; do not infer observed failures from code alone.
 - **PR 1:** harden the existing five-slot recruitment path, add build/config guards, then wire `$lfg` to that same path. Demonstrate the baseline comparison, feature-off parity and mixed-command contention test. No database migrations or provider. Stop here for a playable review before investing in subsequent features.
-- **PR 2–3:** deterministic orders; then Sage facts and optional directed conversation, separately switchable. **PR 4:** exclusive companion lifecycle, followed by memory after persistence/rollback tests. **Later PRs:** personality/social, same-map guide, then Dungeon Clear pilot. Split per dungeon after that. None requires a wholesale donor module merge.
+- **PR 2–3:** deterministic orders; then Sage facts and optional directed conversation, separately switchable. **PR 4:** exclusive companion lifecycle, followed by memory after persistence/rollback tests. **Later PRs:** same-map Guide, then Dungeon Clear pilot; personality/social is deferred. Split per dungeon after that. None requires a wholesale donor module merge.
 - For each PR record build revision, enabled switches, test characters, before/after group or binding state, expected vs observed results, failures and rollback result. Unit-test parsers, role allocation, claims, authorization, facts and state transitions without a server. Use an isolated realm/DB for lifecycle, concurrency and restart tests; use [`contrib/headless-client`](../contrib/headless-client/) for scripted player interactions where supported, and a real 5.4.8 client for chat visibility, party UI, movement and instance play. Compare feature-off behavior and world-update latency against the same bot population before enabling more features.
 - Ship config defaults off. Test one feature with a small staging cohort; watch invite failures, stuck claims, chat drops/timeouts, world-thread queue depth and no-progress events. Do not log secrets or private chat. Block rollout for unauthorized control, roster/gear loss, leaked memory, duplicated group membership, deadlocks or a sustained world-tick regression. Before any live enablement: confirm no real players online, back up affected DB/config/binary, deploy the tested revision and enable only the accepted switch. Roll back by disabling it and restarting where required; verify ordinary playerbots and saved ownership before removing code or restoring data. Live rollouts require separate authorization; completed rollouts are recorded above.
 Briefly: the first milestone is a real five-person party; the last is a real dungeon completion. A successful compile, a bot saying it joined, or a tank walking toward a door is not evidence that any of those milestones is complete.

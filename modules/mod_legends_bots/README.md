@@ -67,6 +67,25 @@ One pending request per bot, a five-second account cooldown, a 16-request queue,
 - Near Goldshire's Lion's Pride Inn, summon your companion, then use `.legends companion guide lions pride inn`. Use `.legends companion guide status` or `.legends companion guide stop` to check or cancel. The pilot resolves only the verified local innkeeper spawn; it does not accept arbitrary destinations or teleport.
 - Start on foot, out of combat, and leading the party. Guide pauses for combat or if you fall behind. It stops if the party or map changes, the route is not safe, or movement makes no progress. It temporarily suspends the companion's normal non-combat follow strategy and restores it when the guide ends.
 
+## Tank-led Dungeon Clear (opt-in pilot)
+
+- `LegendsBots.DungeonClear` defaults off and reloads with `.reload config`. Turning it off ends any running session and gives the leader back control. It has no database migration.
+- Only one route is supported: Utgarde Keep (Normal), from the entrance through Prince Keleseth and his room. Other dungeons and difficulties are refused.
+- To start, the leader runs `.legends dungeon start` inside the dungeon. The leader must be a human leading a normal party (not a raid, battleground or dungeon finder group). Everyone must be in the instance, alive, out of combat and at least level 68.
+- The party needs exactly one bot tank and a healer. The leader must control the tank and every other bot. The tank needs a ranged pull: Heroic Throw or Taunt for warriors, Reckoning or Avenger's Shield for paladins, Dark Command for death knights, Growl or Faerie Fire for druids, Provoke for monks.
+- The other commands are `status`, `pause`, `resume` and `stop`.
+- The tank walks the route, picks the next pack, and pulls it from 19-28 yards. The tank's walk to that spot keeps 24 yards from every other unit and 36 yards from Prince Keleseth.
+- The tank never walks toward a pack. Bots fight with their own strategies. Out-of-range or blocked bots move to within 15 yards of the tank.
+- After each fight, the party regroups at the last pull spot and rests. It continues at 70% health with the healer at 70% mana, or a lower bar after 90 seconds.
+- Keleseth is pulled from a fixed spot once his patrol comes within reach. Trash near his patrol is held until he walks away. The encounter must be recorded as done before the route moves on.
+- Units with no clean pull spot for 30 seconds are left alone and named in the status.
+- While a session runs, the bots' non-combat `follow` and `stay` strategies are suspended. They are restored on pause, stop, finish, or when a member logs out.
+- A `follow` or `stay` order to a bot pauses the session, so manual control wins.
+- A death outside a fight waits up to a minute for a resurrection, then pauses. A wipe (tank and healer dead) pauses at once. Whispering `summon` revives bots and brings them back.
+- A tank or party that makes no progress for 30 seconds pauses with "(stuck?)".
+- These changes end the session: the party or its leader changing, a member logging out, a different instance, or 30 minutes paused. A member leaving the dungeon pauses it.
+- Policy test: `g++ -std=c++17 -Wall -Wextra -Werror contrib/playerbots/test_legends_dungeon_clear.cpp`.
+
 ## Bound companions (opt-in pilot)
 
 - `.legends companion bind` randomly claims one eligible, unbound, offline companion of your faction from the operator-enrolled pool, for the current character only. `status`, `summon`, and `dismiss` inspect, activate, and log out that companion. `release confirm` ends the binding and erases its history. Summon needs a solo player or normal party leader outdoors, out of combat and queues, with space in the party.

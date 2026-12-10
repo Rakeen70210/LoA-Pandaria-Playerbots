@@ -1,5 +1,6 @@
 #include "PartyRecruitmentPolicy.h"
 #include "Companion/Runtime.h"
+#include "DungeonClear/Runtime.h"
 #include "Conversation/LocalConversation.h"
 #include "Orders/ChatOrderPolicy.h"
 #include "Sage/RealmFacts.h"
@@ -38,6 +39,7 @@ namespace
 using namespace LegendsBots::Recruitment;
 
 LegendsBots::Companion::Runtime Companion;
+LegendsBots::DungeonClear::Runtime DungeonClear;
 
 // Both migrations preserve data when switched off.
 ModuleContentRegistrar const CompanionStorage({
@@ -328,6 +330,7 @@ public:
     void OnLogout(Player* player) override
     {
         ObjectGuid const guid = player->GetGUID();
+        DungeonClear.Logout(*player);
         PendingTalk.Cancel(guid);
         PendingOrders.erase(std::remove_if(PendingOrders.begin(), PendingOrders.end(),
             [guid](ChatOrder const& item) { return item.sender == guid || item.bot == guid; }), PendingOrders.end());
@@ -489,6 +492,7 @@ public:
         std::lock_guard<std::mutex> lock(IntakeMutex);
         bool const moduleEnabled = sConfigMgr->GetBoolDefault("LegendsBots.Enable", false);
         Companion.Configure(moduleEnabled);
+        DungeonClear.Configure(moduleEnabled);
         bool const sageEnabled = moduleEnabled && sConfigMgr->GetBoolDefault("LegendsBots.Sage", false);
         SageFacts.Configure(sageEnabled);
         TC_LOG_INFO("server.loading", "mod_legends_bots: Sage %s", sageEnabled ? "enabled" : "disabled");
@@ -523,6 +527,7 @@ public:
         DrainChatOrders();
         DrainTalk();
         Companion.Update();
+        DungeonClear.Update();
         Request request;
         {
             std::lock_guard<std::mutex> lock(IntakeMutex);
@@ -551,6 +556,7 @@ public:
             { "recruit", &HandleRecruit, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
             { "sage", sage, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
             { "companion", &HandleCompanion, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
+            { "dungeon", &HandleDungeon, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No },
         };
         return {{ "legends", subcommands, rbac::RBAC_PERM_COMMAND_COMMANDS, Trinity::ChatCommands::Console::No }};
     }
@@ -564,6 +570,11 @@ public:
     static bool HandleCompanion(ChatHandler* handler, char const* args)
     {
         return Companion.Command(*handler, args ? args : "");
+    }
+
+    static bool HandleDungeon(ChatHandler* handler, char const* args)
+    {
+        return DungeonClear.Command(*handler, args ? args : "");
     }
 
     static bool HandleRecruit(ChatHandler* handler, char const* args)
