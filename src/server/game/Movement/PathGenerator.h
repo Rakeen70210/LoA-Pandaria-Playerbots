@@ -82,6 +82,23 @@ class TC_GAME_API PathGenerator
 
         Movement::PointsArray const& GetPath() const { return _pathPoints; }
 
+        // A normal path can still cross an off-mesh link (e.g. a jump).
+        // Callers that require grounded movement can require a ground-only corridor.
+        bool HasGroundOnlyCorridor() const
+        {
+            if (!_navMesh || !_polyLength)
+                return false;
+            for (uint32 i = 0; i < _polyLength; ++i)
+            {
+                dtMeshTile const* tile = nullptr;
+                dtPoly const* poly = nullptr;
+                if (dtStatusFailed(_navMesh->getTileAndPolyByRef(_pathPolyRefs[i], &tile, &poly)) ||
+                    poly->getType() != DT_POLYTYPE_GROUND)
+                    return false;
+            }
+            return true;
+        }
+
         float GetLinearPathLength() const;
 
         void SetPathType(PathType type) { _type = type; } // For hacks todo

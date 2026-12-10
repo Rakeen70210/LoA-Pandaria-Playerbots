@@ -1,6 +1,8 @@
 #ifndef LOA_LEGENDS_COMPANION_RUNTIME_H
 #define LOA_LEGENDS_COMPANION_RUNTIME_H
 
+#include "../Guide/Runtime.h"
+
 #include "AccountMgr.h"
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -60,6 +62,7 @@ public:
     void Configure(bool enabled)
     {
         Enabled = enabled && sConfigMgr->GetBoolDefault("LegendsBots.Companion", false);
+        GuideEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.Guide", false);
         bool const memory = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
         std::lock_guard<std::mutex> lock(EventsMutex);
         RecordMemory = memory && HaveMemory;
@@ -94,6 +97,9 @@ public:
         if (!Enabled || !sPlayerbotAIConfig->enabled || !HaveStorage || !owner ||
             owner->GetSession()->IsBot() || GET_PLAYERBOT_AI(owner))
             return Reply(chat, "Legends companions are unavailable.");
+
+        if (verb == "guide" || verb.substr(0, 6) == "guide ")
+            return GuideCommand(chat, *owner, verb.size() > 6 ? verb.substr(6) : std::string_view{});
 
         if (verb != "bind" && verb != "status" && verb != "summon" && verb != "dismiss" &&
             verb != "release" && verb != "release confirm" && verb != "memory" &&
@@ -165,6 +171,7 @@ public:
                 it = it->second <= now ? Cooldowns.erase(it) : std::next(it);
             for (auto it = Pending.begin(); it != Pending.end(); )
                 it = it->second.expires <= now ? Pending.erase(it) : std::next(it);
+            UpdateGuides(now);
             NextSweep = now + 1s;
         }
         // Active is modified only on the world thread; the lock publishes a
@@ -245,7 +252,7 @@ private:
 
     static bool IsNormalParty(Group const* group)
     {
-        return !group->isRaidGroup() && !group->isBGGroup() && !group->isBFGroup() && !group->isLFGGroup();
+        return group && !group->isRaidGroup() && !group->isBGGroup() && !group->isBFGroup() && !group->isLFGGroup();
     }
 
     static std::optional<Binding> Find(Player& owner)
@@ -267,11 +274,13 @@ private:
 
     bool Bind(ChatHandler& chat, Player& owner)
     {
-        // Enrollment is an operator action. Verify account classification even
-        // for pool rows and let the unique indexes settle concurrent claims.
+        // Visit the full pool in random order. Filtering faction and service-account
+        // eligibility below makes the first eligible bot a random draw, without a
+        // pre-filter limit that could hide eligible bots on a large mixed roster.
+        // Unique indexes settle concurrent claims; a lost claim tries the next bot.
         auto pool = CharacterDatabase.Query("SELECT c.guid,c.account,c.race FROM legends_companion_pool p "
             "JOIN characters c ON c.guid=p.bot_guid LEFT JOIN legends_companion_binding b ON b.bot_guid=p.bot_guid "
-            "WHERE b.bot_guid IS NULL AND c.account<>0 AND c.deleteDate IS NULL AND c.online=0 ORDER BY c.guid LIMIT 64");
+            "WHERE b.bot_guid IS NULL AND c.account<>0 AND c.deleteDate IS NULL AND c.online=0 ORDER BY RAND()");
         if (pool)
         {
             do
@@ -334,8 +343,92 @@ private:
         return Reply(chat, "Companion summon requested.");
     }
 
+    bool GuideCommand(ChatHandler& chat, Player& owner, std::string_view verb)
+    {
+        using Decision = Guide::Progress::Decision;
+        auto const guid = owner.GetGUID();
+        auto it = Guides.find(guid);
+        if (verb == "stop")
+            return Reply(chat, EndGuide(guid) ? "Guide stopped." : "No guide is active.");
+        if (!GuideEnabled)
+            return Reply(chat, "Legends Guide is unavailable.");
+        if (verb == "status")
+            return Reply(chat, it == Guides.end() ? "No guide is active." :
+                it->second.Last == Decision::WaitForCombat ? "Guide waiting for combat to end." :
+                it->second.Last == Decision::WaitForOwner ? "Guide waiting for you to catch up." :
+                "Guiding to the Lion's Pride Inn.");
+        if (verb != "lion's pride inn" && verb != "lions pride inn")
+            return Reply(chat, "Usage: .legends companion guide lions pride inn|status|stop");
+        if (it != Guides.end() || Guides.size() >= 4)
+            return Reply(chat, "Guide is already active or at capacity.");
+        auto binding = Active.find(guid);
+        Player* bot = binding == Active.end() ? nullptr : Managed(owner, binding->second.bot);
+        if (!bot || !IsNormalParty(owner.GetGroup()) || owner.IsInCombat() || bot->IsInCombat() ||
+            !Guide::Grounded(owner) || !Guide::Grounded(*bot) || owner.GetMap() != bot->GetMap() ||
+            owner.GetDistance(bot) > 15.0f)
+            return Reply(chat, "Start out of combat near your summoned companion while leading a normal party on foot.");
+        Creature* destination = Guide::FindDestination(owner);
+        if (!destination)
+            return Reply(chat, "The guide pilot only covers the Lion's Pride Inn from nearby in Goldshire.");
+        auto now = Clock::now();
+        Guide::Session session(owner, *bot, *destination, binding->second.generation, now);
+        if (!session.Authorized(owner, *bot))
+            return Reply(chat, "This party cannot start Guide here.");
+        auto* ai = GET_PLAYERBOT_AI(bot);
+        if (!ai || ai->GetMaster() != &owner)
+            return Reply(chat, "The companion is no longer under your control.");
+        session.RestoreFollow = ai->HasStrategy("follow", BOT_STATE_NON_COMBAT);
+        Guides.emplace(guid, std::move(session));
+        if (Guides.at(guid).RestoreFollow)
+            ai->ChangeStrategy("-follow", BOT_STATE_NON_COMBAT);
+        return Reply(chat, "Guide started. Follow your companion to the Lion's Pride Inn.");
+    }
+
+    bool EndGuide(ObjectGuid guid)
+    {
+        auto it = Guides.find(guid);
+        if (it == Guides.end())
+            return false;
+        if (Player* owner = ObjectAccessor::FindConnectedPlayer(guid))
+            if (Player* bot = Managed(*owner, it->second.Bot))
+            {
+                it->second.StopMovement(*bot);
+                if (auto* ai = GET_PLAYERBOT_AI(bot); ai && ai->GetMaster() == owner && it->second.RestoreFollow &&
+                    !ai->HasStrategy("follow", BOT_STATE_NON_COMBAT))
+                    ai->ChangeStrategy("+follow", BOT_STATE_NON_COMBAT);
+            }
+        Guides.erase(it);
+        return true;
+    }
+
+    void UpdateGuides(Clock::time_point now)
+    {
+        using Decision = Guide::Progress::Decision;
+        for (auto it = Guides.begin(); it != Guides.end(); )
+        {
+            auto const guid = it->first;
+            auto& session = (it++)->second;
+            Player* owner = ObjectAccessor::FindConnectedPlayer(guid);
+            auto const binding = Active.find(guid);
+            Player* bot = owner && GuideEnabled && sPlayerbotAIConfig->enabled && binding != Active.end() &&
+                binding->second.bot == session.Bot && binding->second.generation == session.Generation &&
+                IsNormalParty(owner->GetGroup()) ? Managed(*owner, session.Bot) : nullptr;
+            auto* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+            auto const decision = ai && ai->GetMaster() == owner && !ai->HasStrategy("follow", BOT_STATE_NON_COMBAT) ?
+                session.Update(*owner, *bot, now) : Decision::Stop;
+            if (decision == Decision::Arrived || decision == Decision::Stop)
+            {
+                char const* message = decision == Decision::Arrived ? "Guide arrived at the Lion's Pride Inn." : session.StopReason;
+                EndGuide(guid);
+                if (owner && owner->IsInWorld())
+                    ChatHandler(owner->GetSession()).SendSysMessage(message);
+            }
+        }
+    }
+
     void RemoveActive(ObjectGuid owner)
     {
+        EndGuide(owner);
         std::lock_guard<std::mutex> lock(EventsMutex);
         Active.erase(owner);
     }
@@ -434,6 +527,8 @@ private:
     }
 
     bool Enabled = false;
+    bool GuideEnabled = false;
+    std::map<ObjectGuid, Guide::Session> Guides;
     bool HaveStorage = false;
     bool HaveMemory = false;
     bool RecordMemory = false; // written by world thread with EventsMutex held
