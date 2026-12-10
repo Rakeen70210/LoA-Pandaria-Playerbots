@@ -1,0 +1,50 @@
+-- Minimap launcher button. Drag to move around the minimap; position is saved.
+local button = CreateFrame("Button", "LoABotPanelMinimapButton", Minimap)
+button:SetSize(31, 31)
+button:SetFrameStrata("MEDIUM")
+button:SetFrameLevel(8)
+button:RegisterForClicks("LeftButtonUp")
+button:RegisterForDrag("LeftButton")
+button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+local icon = button:CreateTexture(nil, "BACKGROUND")
+icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+icon:SetSize(20, 20)
+icon:SetPoint("CENTER", 0, 1)
+local border = button:CreateTexture(nil, "OVERLAY")
+border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+border:SetSize(53, 53)
+border:SetPoint("TOPLEFT")
+
+local function Place()
+    local angle = math.rad((LoABotPanelDB and LoABotPanelDB.minimapAngle) or 200)
+    button:ClearAllPoints()
+    button:SetPoint("CENTER", Minimap, "CENTER", 80 * math.cos(angle), 80 * math.sin(angle))
+end
+
+local function Drag()
+    local mx, my = Minimap:GetCenter()
+    local scale = Minimap:GetEffectiveScale()
+    local x, y = GetCursorPosition()
+    LoABotPanelDB.minimapAngle = math.deg(math.atan2(y / scale - my, x / scale - mx))
+    Place()
+end
+
+button:SetScript("OnDragStart", function(self) self:SetScript("OnUpdate", Drag) end)
+button:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+button:SetScript("OnClick", function() LoABotPanel_Toggle() end)
+button:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText("LoA Bot Panel")
+    GameTooltip:AddLine("Click: open / close", 1, 1, 1)
+    GameTooltip:AddLine("Drag: move button", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+end)
+button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+button:RegisterEvent("PLAYER_LOGIN")
+button:SetScript("OnEvent", function()
+    LoABotPanelDB = LoABotPanelDB or {}
+    Place()
+end)
+Place()

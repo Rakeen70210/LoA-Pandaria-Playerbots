@@ -1,0 +1,9 @@
+## Interface: 50400
+## Title: LoA Bot Panel
+## Notes: Graphical controls for LoA Pandaria Playerbots, companions and Dungeon Clear
+## Version: 1.2.0
+## SavedVariables: LoABotPanelDB
+
+Commands.lua
+Panel.lua
+Minimap.lua

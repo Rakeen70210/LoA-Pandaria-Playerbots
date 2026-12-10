@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="LOABOTPANEL_TOGGLE" header="LOABOTPANEL">
+        LoABotPanel_Toggle()
+    </Binding>
+</Bindings>
