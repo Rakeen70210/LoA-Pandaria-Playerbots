@@ -1,6 +1,6 @@
 # Dungeon Clear: roadmap for every 5-player dungeon
 
-Status: proposal (Dec 10). Extends section 6 of `doc/WoW-Legends-Bot-Port-Plan.md`.
+Status: plan with your decisions of Dec 10 (see "Decisions"). Extends section 6 of `doc/WoW-Legends-Bot-Port-Plan.md`.
 
 ## Where we are
 
@@ -28,8 +28,8 @@ Status: proposal (Dec 10). Extends section 6 of `doc/WoW-Legends-Bot-Port-Plan.m
 
 - **In scope:** every 5-player dungeon in the dungeon finder, **127 entries**. Normal: 27 Classic, 16 Burning Crusade, 16 Wrath, 7 Cataclysm, 6 Mists. Heroic: 16 Burning Crusade, 16 Wrath, 14 Cataclysm, 9 Mists.
 - **Out of scope:** raids, scenarios, holiday bosses and Proving Grounds.
-- **Order:** earliest to latest by dungeon-finder minimum level, and Normal before Heroic. Heroic waits until each expansion's Normal set is done, because it needs gear we do not have fixtures for yet.
-- **Hard dungeons wait:** within an expansion, linear dungeons ship first. Dungeons built around scripted events or vehicles go to that expansion's "special mechanics" pass, so one hard dungeon does not block the rest.
+- **Order:** earliest to latest by dungeon-finder minimum level. All Normal dungeons come first, Classic through Mists. Heroics follow once every expansion's Normal set is done, again from Burning Crusade to Mists.
+- **Hard dungeons wait:** within an expansion, linear dungeons ship first. Dungeons built around scripted events or vehicles go to that expansion's "special mechanics" pass, so one hard dungeon does not block the rest. Every dungeon is in scope, vehicle dungeons included.
 
 ### Dungeon shapes
 
@@ -41,7 +41,7 @@ The shape decides how much engine work a dungeon needs:
   - a required kill order;
   - a choice of wing on a shared map (Maraudon, Dire Maul, Stratholme, Blackrock Depths, Blackrock Spire).
 - **C, scripted event:** an escort, defending against waves, or a timed event. Examples: Violet Hold, Opening of the Dark Portal, Culling of Stratholme, Halls of Reflection, Zul'Farrak's stairs, Blackrock Depths' Ring of Law.
-- **D, vehicles:** The Oculus (fought on drakes) and Trial of the Champion (jousting). The bot strategies `wotlk-occ` and `wotlk-toc` already mount the vehicles and fight from them. Dungeon Clear would only have to lead the group between those fights, so these are hard but not blocked.
+- **D, vehicles:** The Oculus (fought on drakes) and Trial of the Champion (jousting). The bot strategies `wotlk-occ` and `wotlk-toc` already mount the vehicles and fight from them. Dungeon Clear needs a `Vehicle` segment that has the group board, fly or joust, and dismount, while those strategies fight. They are supported, in Wrath's special-mechanics pass.
 
 The tables tag each dungeon from its known design. This is a guess until the dungeon is surveyed on staging. The current tally:
 
@@ -65,31 +65,39 @@ The tables tag each dungeon from its known design. This is a guess until the dun
    - otherwise, walk into body pull and back up.
 
    Crowd control gets the same treatment: Polymorph, Hex, Repentance, Freezing Trap, Sap, or none. Without crowd control, the planner sizes pulls to one mob. Tests cover each class's tank kit.
-4. **When no bot is a tank.** Today `start` refuses with "needs a bot tank that you control". It should work out the best fix and offer it:
+4. **Routes in a database table.** Move routes out of `Route.h` into a ModuleContent table in the world database, with Utgarde Keep as the first seed rows. The plan for those tables:
+   - **Tables:** `legends_dungeon_route`, `legends_dungeon_segment`, `legends_dungeon_point`, `legends_dungeon_unit`.
+   - **Loading:** read at startup and on `.reload config`.
+   - **Validation:** each route is checked on load, against the self-check in step 7. A route that fails is disabled with a log line, without stopping the server.
+   - **Running sessions:** a reload does not affect sessions already running; they keep the route they started with.
+   - **Later:** once every dungeon passes, the tested rows are compiled into the server, and the table stays as an override only if still useful.
+5. **Recruited and leaderless parties.** Today every bot must be one you control. Also accept managed random bots in your party that treat you as their master, the same rule chat orders already use. Low-level characters can then run dungeons with bots from `.legends recruit`. The session's leader also becomes an abstraction rather than "a real player", which the bot-only runs below need.
+6. **When no bot is a tank.** Today `start` refuses with "needs a bot tank that you control". It should work out the best fix and offer it:
    - **A bot could tank in another spec.** That means a warrior, paladin, druid, monk or death knight. The reply names the bot. `.legends dungeon start respec <name>` then asks for confirmation and makes the switch:
      - it uses the bot's second spec if the bot has dual spec, otherwise the existing `talents spec <tank spec>` command;
      - it refuses for bots below level 10, in combat, or without the tank's required gear (a shield for a Protection warrior or paladin);
      - it offers to switch the bot back when the run ends.
    - **No bot can tank.** The reply suggests `.legends recruit` before entering, since it only fills roles outdoors, or leading the run yourself.
    - **Unverified tanks.** Paladin, druid, monk and death knight tanks are not yet verified for leading; only a warrior has been. Each class needs one staging run before it is allowed.
-5. **Route tools.** One staging script turns a GM walk into a draft route:
+7. **Route tools.** One staging script turns a GM walk into a draft route:
    - records navmesh legs between the anchors we give it;
    - lists creature spawns from the database within the corridor (the draft allowlist, which we prune by hand);
    - fills in boss entries and their instance-script state IDs from the instance script and the boss list in `DungeonEncounter.dbc`;
-   - prints a route block to paste into `Route.h`.
+   - writes the route as SQL rows for the route tables.
 
    A route self-check then confirms:
    - every anchor is on the navmesh;
    - consecutive anchors have a ground path between them;
    - every boss state ID exists;
    - no allowlisted mob is also a boss.
-6. **New segment kinds**, each with unit tests and a staging replay before any dungeon uses it:
+8. **New segment kinds**, each with unit tests and a staging replay before any dungeon uses it:
    - `Interact`: use a game object or gossip, then wait for the door or object state to change.
    - `WaitFor`: hold until an instance state or an NPC flag changes, with a timeout that pauses the run.
    - `Wing`: on shared maps, choose the wing from where the leader entered or from the dungeon-finder entry.
+   - `Vehicle` (shape D): board, travel or joust, and dismount, with the existing `wotlk-occ` and `wotlk-toc` strategies doing the fighting. Built in Wrath's special-mechanics pass.
    - `Escort` and `Defend` (shape C), later: follow or hold near an NPC and fight whatever attacks it. Build only once the A and B dungeons of an expansion are done.
-7. **Turn routes on and off live.** Add `LegendsBots.DungeonClear.Routes`, a list of map:difficulty pairs. A route can then be disabled with a config reload instead of a rebuild. On an unsupported map, `start` says which dungeons are supported.
-8. **A reusable acceptance kit:**
+9. **Turn routes on and off live.** Add `LegendsBots.DungeonClear.Routes`, a list of map:difficulty pairs. A route can then be disabled with a config reload instead of a rebuild, as can each route row's own enabled flag. On an unsupported map, `start` says which dungeons are supported.
+10. **A reusable acceptance kit:**
    - **Fixtures:** a factory that makes staging-only parties for any level bracket and faction (generalizing `/var/tmp/loa-uk-five-create.py`).
    - **Test runner:** the `/var/tmp/loa-dc-run.py` runner takes the map, difficulty and level as parameters.
    - **Skill:** the `accept-loa-dungeon-clear-staging` skill is updated to match.
@@ -117,10 +125,11 @@ Dungeons without a bot strategy (most Classic dungeons, half of Burning Crusade,
 |---|---|---|---|---|
 | 1 | Classic | 15–65 | 27 | A first: Ragefire Chasm, Stockade, Shadowfang Keep, Scarlet Halls, Scarlet Monastery, Razorfen Kraul. Then the B dungeons in level order. The shape C dungeons (Zul'Farrak, Blackrock Depths) come last. |
 | 2 | Burning Crusade | 58–75 | 16 | 12 A dungeons. Special mechanics: Blood Furnace, Arcatraz, Magisters' Terrace; then Durnholde and Dark Portal (shape C). |
-| 3 | Wrath | 68–80 | 15 + UK | Linear: Nexus, Old Kingdom, Drak'Tharon Keep, Halls of Lightning, Forge of Souls. Then Azjol-Nerub, Gundrak, Utgarde Pinnacle, Pit of Saron; then Violet Hold, Halls of Stone, Culling, Halls of Reflection (shape C). Oculus and Trial of the Champion (shape D) are deferred. |
+| 3 | Wrath | 68–80 | 15 + UK | Linear: Nexus, Old Kingdom, Drak'Tharon Keep, Halls of Lightning, Forge of Souls. Then Azjol-Nerub, Gundrak, Utgarde Pinnacle, Pit of Saron; then Violet Hold, Halls of Stone, Culling, Halls of Reflection (shape C); then Oculus and Trial of the Champion (shape D, `Vehicle` segment). |
 | 4 | Cataclysm | 80–85 | 7 | Linear: Blackrock Caverns, Stonecore, Grim Batol, Lost City. Then Throne of the Tides, Vortex Pinnacle, Halls of Origination. |
 | 5 | Mists | 85–90 | 6 | Linear: Jade Serpent, Shado-Pan, Niuzao. Then Stormstout, Mogu'shan Palace, Setting Sun. Every Mists dungeon already has a bot strategy. |
-| 6 | Heroic | 70 / 80 / 85 / 90 | 55 | One expansion at a time, after that expansion's Normal set. Needs a gear factory for each tier. Includes the Heroic-only Cataclysm dungeons: Zul'Gurub, Zul'Aman, End Time, Well of Eternity, Hour of Twilight. |
+| 6 | Heroic | 70 / 80 / 85 / 90 | 55 | After every Normal set is done: Burning Crusade, Wrath, Cataclysm, then Mists Heroics. Needs a gear factory for each tier. Includes the Heroic-only Cataclysm dungeons: Zul'Gurub, Zul'Aman, End Time, Well of Eternity, Hour of Twilight. |
+| 7 | Bot-only runs | all | all | Parties of bots alone, with no real player. See the next section. Starts once Phase 1 has shipped a few routes, and then follows the same route list. |
 
 ### Effort (rough guess, not measured)
 
@@ -137,12 +146,39 @@ Dungeons without a bot strategy (most Classic dungeons, half of Burning Crusade,
 - **Normal set:** about 30 A, 31 B and 9 C dungeons, very roughly 120–150 sessions in total.
 - **Revisit:** once Phase 1 shows the real pace, update these numbers.
 
-## Decisions needed from you
+## Bot-only runs (no real player)
 
-1. **Heroic timing:** Normal for every expansion first, then Heroic (as proposed)? Or Heroic right after each expansion's Normal set?
-2. **Vehicle dungeons:** the bots already handle the drakes and jousting. Should Oculus and Trial of the Champion go last, or follow the normal level order?
-3. **Route format:** keep routes compiled into `Route.h`? That needs a rebuild per dungeon, but the code is reviewed and tested. Or move them to a ModuleContent database table, which can be reloaded without a rebuild but is easier to get wrong at runtime?
-4. **Who plays:** for leveling dungeons, should Dungeon Clear expect your own character plus bots? Or should it also run when you play a low-level character whose bots came from `.legends recruit`?
+Bots should be able to run a dungeon entirely on their own. What exists today:
+
+- Random bots already join the dungeon finder (`AiPlayerbot.RandomBotJoinLfg = 1` live). They only queue for dungeons real players are queued for, to fill those groups. They never form a group of bots alone.
+- Once inside, nothing leads them. Dungeon Clear can lead, but only for a real leader.
+- Playerbots logs every random bot out when no real player is online (`RandomPlayerbotMgr.cpp` ~line 240). So "bots on their own" means while someone is on the realm, unless we change that separately.
+
+Steps:
+
+1. **Leaderless sessions.** Phase 0 step 5 makes the session leader an abstraction. A bot-only session belongs to the server, not a player:
+   - its status goes to the server log and to `.legends dungeon runs` for GMs;
+   - every safety rule still applies (route, pull rules, pause on stuck or wipe).
+2. **Operator command first:** `.legends dungeon bots <dungeon> [heroic]`, GM-only.
+   - **Forming the party:** it uses the recruit policy to form a party from free random bots: one tank, one healer, three DPS, all at the dungeon's level. It may respec a capable bot to tank, as in Phase 0 step 6.
+   - **Getting there:** the party teleports to the entrance (walking across the world comes later, if ever). The bot tank becomes leader, and Dungeon Clear runs.
+   - **After the run:** the party returns, the group disbands, and the bots go back to normal life.
+   - **A GM can watch:** with `.legends dungeon watch <run>`.
+3. **Failure handling:**
+   - **Wipes:** two wipes, or a stuck pause lasting more than 5 minutes, abandons the run. The bots leave the instance and the group disbands.
+   - **Loot:** bots keep group loot under the normal rules.
+   - **Heroic lockouts:** Heroic runs respect the daily lockout.
+4. **Automatic runs, last:** a scheduler (`LegendsBots.DungeonClear.BotRuns`, default off) starts runs on its own.
+   - **Limits:** a cap on concurrent instances (start at 1–2) and on map-update CPU, a cooldown per bot, and only routes that passed acceptance.
+   - **Two-step start:** it runs on staging for a soak test before it goes live.
+5. **Acceptance:** the same three clean runs per dungeon, plus five bot-only runs per dungeon with no human present. Then a soak test: hours of scheduled runs on staging with no stuck instances, no orphaned groups, and no leaked bots.
+
+## Decisions (Dec 10)
+
+1. **Heroic timing:** Heroic after every expansion's Normal set is done.
+2. **Vehicle dungeons:** supported (Oculus, Trial of the Champion), via a `Vehicle` segment kind.
+3. **Route format:** a database table for now. Compile into the server once everything is tested.
+4. **Who plays:** your own character, a low-level character with bots from `.legends recruit`, or bots completely on their own (bot-only runs).
 
 ## Dungeon list (from the 5.4.8 client's `LfgDungeons.dbc` and `DungeonEncounter.dbc`)
 
