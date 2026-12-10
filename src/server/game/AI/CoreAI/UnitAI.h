@@ -22,6 +22,7 @@
 #include "Unit.h"
 #include "Containers.h"
 #include <list>
+#include <vector>
 
 #define CAST_AI(a, b)   (dynamic_cast<a*>(b))
 #define ENSURE_AI(a,b)  (EnsureAI<a>(b))
@@ -226,20 +227,14 @@ class TC_GAME_API UnitAI
         // order, if <targetType> is SelectTargetMethod::Random) are skipped.
         template <class PREDICATE> Unit* SelectTarget(SelectAggroTarget targetType, uint32 position, PREDICATE const& predicate)
         {
-            auto threatlist = me->GetThreatManager().GetUnsortedThreatList();
             if (position >= me->GetThreatManager().GetThreatListSize())
                 return NULL;
 
             std::list<Unit*> targetList;
-            for (ThreatReference const* ref : threatlist)
-                if (predicate(ref->GetVictim()))
-                    targetList.push_back(ref->GetVictim());
+            FillOrderedTargetList(targetList, predicate, targetType);
 
             if (position >= targetList.size())
                 return NULL;
-
-            if (targetType == SELECT_TARGET_NEAREST || targetType == SELECT_TARGET_FARTHEST)
-                targetList.sort(Trinity::ObjectDistanceOrderPred(me));
 
             switch (targetType)
             {
@@ -287,19 +282,13 @@ class TC_GAME_API UnitAI
         // order, if <targetType> is SelectTargetMethod::Random) are skipped.
         template <class PREDICATE> void SelectTargetList(std::list<Unit*>& targetList, PREDICATE const& predicate, uint32 maxTargets, SelectAggroTarget targetType)
         {
-            auto threatlist = me->GetThreatManager().GetUnsortedThreatList();
             if (me->GetThreatManager().IsThreatListEmpty())
                 return;
 
-            for (ThreatReference const* ref : threatlist)
-                if (predicate(ref->GetVictim()))
-                    targetList.push_back(ref->GetVictim());
+            FillOrderedTargetList(targetList, predicate, targetType);
 
             if (targetList.size() < maxTargets)
                 return;
-
-            if (targetType == SELECT_TARGET_NEAREST || targetType == SELECT_TARGET_FARTHEST)
-                targetList.sort(Trinity::ObjectDistanceOrderPred(me));
 
             if (targetType == SELECT_TARGET_FARTHEST || targetType == SELECT_TARGET_BOTTOMAGGRO)
                 targetList.reverse();
@@ -308,6 +297,43 @@ class TC_GAME_API UnitAI
                 Trinity::Containers::RandomResizeList(targetList, maxTargets);
             else
                 targetList.resize(maxTargets);
+        }
+
+        // Appends the threat list entries satisfying <predicate> to <targetList>, ordered for <targetType>:
+        // - SELECT_TARGET_NEAREST / SELECT_TARGET_FARTHEST: by distance, nearest first.
+        // - Every other type: by threat, highest first. The current victim always comes first, because it keeps
+        //   aggro until someone passes 110%/130% of its threat and so is not always the highest entry.
+        // The unsorted threat list is in arbitrary order, so SELECT_TARGET_TOPAGGRO and SELECT_TARGET_BOTTOMAGGRO
+        // must not be built from it.
+        template <class PREDICATE> void FillOrderedTargetList(std::list<Unit*>& targetList, PREDICATE const& predicate, SelectAggroTarget targetType) const
+        {
+            ThreatManager const& mgr = me->GetThreatManager();
+            bool byDistance = targetType == SELECT_TARGET_NEAREST || targetType == SELECT_TARGET_FARTHEST;
+
+            // Copy the victims first: the sorted list iterators are invalidated by any change to the threat list.
+            std::vector<Unit*> victims;
+            victims.reserve(mgr.GetThreatListSize());
+            if (byDistance)
+            {
+                for (ThreatReference const* ref : mgr.GetUnsortedThreatList())
+                    victims.push_back(ref->GetVictim());
+            }
+            else
+            {
+                Unit* currentVictim = mgr.GetLastVictim();
+                if (currentVictim)
+                    victims.push_back(currentVictim);
+                for (ThreatReference const* ref : mgr.GetSortedThreatList())
+                    if (ref->GetVictim() != currentVictim)
+                        victims.push_back(ref->GetVictim());
+            }
+
+            for (Unit* victim : victims)
+                if (predicate(victim))
+                    targetList.push_back(victim);
+
+            if (byDistance)
+                targetList.sort(Trinity::ObjectDistanceOrderPred(me));
         }
 
         // Called when the unit enters combat
