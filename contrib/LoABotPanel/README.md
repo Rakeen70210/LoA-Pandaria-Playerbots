@@ -21,7 +21,7 @@ Copy the inner `LoABotPanel` folder to `Interface/AddOns/LoABotPanel` in the WoW
   - **Memory** recalls shared milestones.
   - **Guide to Inn** has the summoned companion walk you to the Lion's Pride Inn in Goldshire.
   - Releasing the companion or erasing its memories is only in the Command Browser, and the server asks you to confirm.
-- **Dungeon** row sends `.legends dungeon start|status|pause|resume|stop`. Your bot tank clears Utgarde Keep (Normal) from the entrance through Prince Keleseth's room, and the other bots fight. Start inside the dungeon, leading a normal party with one bot tank and a healer, with all bots under your control. A follow or stay order to a bot pauses the clear.
+- **Dungeon** row sends `.legends dungeon start|status|pause|resume|stop`. Your bot tank clears Utgarde Keep (Normal) from where the party stands to Ingvar the Plunderer, and the other bots fight. Start inside the dungeon, leading a normal party with one bot tank and a healer, with all bots under your control. A follow or stay order to a bot pauses the clear.
 - **Make Tank** (Dungeon row) whispers your targeted bot, or the bot named in the Name box, to switch to its class's tank spec with `talents spec prot pve`, `guardian pve`, `brewmaster pve` or `blood pve`. The bot must be in your group or targeted, be level 10 or higher, and be out of combat. Warriors and paladins need a shield to tank well. To switch back, whisper the bot its old spec, for example `talents spec fury pve`. Other classes get an explanation and nothing is sent.
 - The Command Browser also lists:
   - Sage lookups: `.legends sage item|quest|npc <id, name or link>`.

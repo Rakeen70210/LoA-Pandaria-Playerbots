@@ -112,7 +112,7 @@ Assembly ShippedRoutes()
     std::vector<SegmentRow> segments;
     for (auto const& r : Rows(sql, "legends_dungeon_segment"))
         segments.push_back({U(r[0]), U(r[1]), r[2], r[3], F(r[4]), U(r[5]), {F(r[6]), F(r[7]), F(r[8])},
-            {F(r[9]), F(r[10]), F(r[11])}, F(r[12]), U(r[13])});
+            {F(r[9]), F(r[10]), F(r[11])}, F(r[12]), U(r[13]), F(r[14])});
     std::vector<PointRow> points;
     for (auto const& r : Rows(sql, "legends_dungeon_point"))
         points.push_back({U(r[0]), U(r[1]), U(r[2]), {F(r[3]), F(r[4]), F(r[5])}});
@@ -132,11 +132,12 @@ bool Mentions(std::vector<std::string> const& problems, std::string const& text)
 
 void TestRouteRows()
 {
-    // The shipped rows: one clean route, Utgarde Keep (Normal), exactly as accepted on staging.
+    // The shipped rows: one clean route, the whole of Utgarde Keep (Normal), as accepted on staging.
     Assembly const shipped = ShippedRoutes();
     assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 1);
     Route const& uk = shipped.routes.front();
-    assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 5);
+    assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
+    assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
     assert(uk.segments[0].anchors.size() == 3 && uk.segments[1].anchors.size() == 10 && uk.segments[2].anchors.size() == 24);
     assert(uk.segments[0].anchors[0].x == 157.878f && uk.segments[0].anchors[0].y == -84.7025f && uk.segments[0].corridor == 32.0f);
     assert((uk.segments[0].entries == std::vector<uint32_t>{23961, 24078, 24079, 24080, 24137}));
@@ -145,6 +146,19 @@ void TestRouteRows()
     assert(keleseth.kind == SegmentKind::Boss && keleseth.boss == 23953 && keleseth.encounterData == 2 &&
         keleseth.tankSpot.x == 222.0f && keleseth.partySpot.y == 208.9f && keleseth.pullRange == 29.0f);
     assert(uk.segments[4].name == "Prince Keleseth's room" && uk.segments[4].anchors.size() == 3);
+    Segment const& twins = uk.segments[10];
+    assert(twins.kind == SegmentKind::Boss && twins.boss == 24200 && twins.encounterData == 5);
+    Segment const& ingvar = uk.segments[16];
+    assert(ingvar.kind == SegmentKind::Boss && ingvar.boss == 23954 && ingvar.encounterData == 7);
+    for (Segment const& segment : uk.segments)
+        assert(segment.minPull == 0.0f);
+    assert(Defeated(keleseth.name) == "Prince Keleseth is defeated.");
+    assert(Defeated(twins.name) == "Skarvald the Constructor and Dalronn the Controller are defeated.");
+
+    // A route that stops before its last boss only finishes; one ending with a boss completes the dungeon.
+    Route partial = uk;
+    partial.segments.resize(5);
+    assert(!CompletesDungeon(partial) && !CompletesDungeon(Route{}));
 
     // Each kind of broken row refuses its whole route with a reason; good routes still load.
     RouteRow const good{7, 33, 1, "Good", 15, true};
@@ -169,6 +183,14 @@ void TestRouteRows()
 
     a = one(bad, twoRoutes, twoLines, {{9, 0, 100, "guard"}});
     assert(a.routes.size() == 1 && Mentions(a.problems, "unknown role 'guard'"));
+
+    std::vector<SegmentRow> closePull = twoRoutes;
+    closePull[1].minPull = 5.0f;
+    a = one(bad, closePull, twoLines, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "the closest pull distance must be 0 (default) or 8-19 yards"));
+    closePull[1].minPull = 13.0f;
+    a = one(bad, closePull, twoLines, {});
+    assert(a.routes.size() == 2 && a.routes[1].segments[0].minPull == 13.0f);
 
     std::vector<SegmentRow> withBoss = twoRoutes;
     withBoss.push_back({9, 1, "Boss", "boss", 0.0f, 100, {5, 0, 0}, {15, 0, 0}, 29.0f, 1});

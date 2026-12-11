@@ -38,6 +38,7 @@ struct Segment
     Point partySpot;
     float pullRange = 29.0f;
     uint32_t encounterData = 0;  // InstanceScript::GetData(id) reads DONE once the boss is killed
+    float minPull = 0.0f;        // path: closest the tank may stand to a pack before the pull; 0 = planner default
 };
 
 struct Route
@@ -73,6 +74,7 @@ struct SegmentRow
     Point party;
     float pullRange = 0.0f;
     uint32_t encounterData = 0;
+    float minPull = 0.0f;
 };
 
 struct PointRow
@@ -90,6 +92,18 @@ struct UnitRow
     uint32_t entry = 0;
     std::string role;  // "pull" or "avoid"
 };
+
+// A route that ends with a boss runs the whole dungeon: finishing it means its last boss is done.
+inline bool CompletesDungeon(Route const& route)
+{
+    return !route.segments.empty() && route.segments.back().kind == SegmentKind::Boss;
+}
+
+// "Prince Keleseth is defeated.", "Skarvald the Constructor and Dalronn the Controller are defeated."
+inline std::string Defeated(std::string const& boss)
+{
+    return boss + (boss.find(" and ") != std::string::npos ? " are" : " is") + " defeated.";
+}
 
 inline std::string Describe(uint32_t id, std::string const& name)
 {
@@ -138,6 +152,8 @@ inline std::vector<std::string> Check(Route const& route)
                 fail(where, "corridor must be 5-60 yards");
             if (segment.boss)
                 fail(where, "a path segment has no boss");
+            if (segment.minPull != 0.0f && (segment.minPull < 8.0f || segment.minPull > 19.0f))
+                fail(where, "the closest pull distance must be 0 (default) or 8-19 yards");
         }
         else
         {
@@ -233,6 +249,7 @@ inline Assembly Assemble(std::vector<RouteRow> const& routeRows, std::vector<Seg
             segment.partySpot = segmentRow->party;
             segment.pullRange = segmentRow->pullRange;
             segment.encounterData = segmentRow->encounterData;
+            segment.minPull = segmentRow->minPull;
             uint32_t expectedPoint = 0;
             for (auto const& [pointNumber, at] : points[id][number])
             {

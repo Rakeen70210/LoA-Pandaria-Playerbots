@@ -142,7 +142,7 @@ local function BuildLegends()
     local dungeonTip = "Utgarde Keep (Normal) only. Lead a normal party inside with one bot tank and a healer, " ..
         "all bots under your control. Needs the server's Dungeon Clear switch."
     LegendsRow(-328, "Dungeon", {
-        {"Start", 66, ".legends dungeon start", "Your bot tank clears from the entrance through Prince Keleseth's room. " .. dungeonTip},
+        {"Start", 66, ".legends dungeon start", "Your bot tank clears the dungeon, from where the party stands to Ingvar the Plunderer. " .. dungeonTip},
         {"Status", 76, ".legends dungeon status", "Current section, pulls, and what it is waiting for."},
         {"Pause", 76, ".legends dungeon pause", "Pause the clear; your bots follow you. A follow or stay order also pauses it."},
         {"Resume", 70, ".legends dungeon resume"},

@@ -40,6 +40,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,18 +75,68 @@ inline std::string PullDescription(Player& tank)
         " and walks in to pull" : tank.GetName() + " pulls with " + known.front().name;
 }
 
-// A walkable ground path on the navmesh, or nothing.
-inline std::optional<std::vector<Point>> Walk(Unit& unit, Point const& from, Point const& to, float maxLength)
+// A walkable ground path on the navmesh, or nothing (with the reason in `why`, if given).
+inline std::optional<std::vector<Point>> Walk(Unit& unit, Point const& from, Point const& to, float maxLength,
+    std::string* why = nullptr)
 {
     PathGenerator path(&unit);
     path.CalculatePath(from.x, from.y, from.z, to.x, to.y, to.z);
-    if (path.GetPathType() != PATHFIND_NORMAL || path.GetPath().size() < 2 || !path.HasGroundOnlyCorridor() ||
-        (path.GetActualEndPosition() - path.GetEndPosition()).squaredLength() > 4.0f || path.getPathLength() > maxLength)
+    std::string problem;
+    if (path.GetPathType() != PATHFIND_NORMAL || path.GetPath().size() < 2)
+        problem = "no navmesh path (type " + std::to_string(uint32(path.GetPathType())) + ")";
+    else if (!path.HasGroundOnlyCorridor())
+        problem = "the path leaves the ground (water or another non-ground area)";
+    else if ((path.GetActualEndPosition() - path.GetEndPosition()).squaredLength() > 4.0f)
+    {
+        G3D::Vector3 const end = path.GetActualEndPosition();
+        std::ostringstream out;
+        out.setf(std::ios::fixed);
+        out.precision(1);
+        out << "the path stops short, at (" << end.x << ", " << end.y << ", " << end.z << ")";
+        problem = out.str();
+    }
+    else if (path.getPathLength() > maxLength)
+        problem = "the path is " + std::to_string(int(path.getPathLength())) + " yards, over " + std::to_string(int(maxLength));
+    if (!problem.empty())
+    {
+        if (why)
+            *why = problem;
         return std::nullopt;
+    }
     std::vector<Point> points;
     for (auto const& p : path.GetPath())
         points.push_back({p.x, p.y, p.z});
     return points;
+}
+
+// Navmesh tiles load with their grids, so a route's legs can only be walked once the grids under its anchors are
+// loaded; nobody may have been near the entrance yet when a run starts deeper in.
+inline void LoadRouteGrids(Map& map, Route const& route)
+{
+    auto const load = [&map](Point const& p)
+    {
+        if (!map.IsGridLoaded(p.x, p.y))
+            map.LoadGrid(p.x, p.y);
+    };
+    for (Segment const& segment : route.segments)
+    {
+        for (Point const& anchor : segment.anchors)
+            load(anchor);
+        if (segment.kind == SegmentKind::Boss)
+        {
+            load(segment.tankSpot);
+            load(segment.partySpot);
+        }
+    }
+}
+
+inline std::string Text(Point const& p)
+{
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out.precision(1);
+    out << "(" << p.x << ", " << p.y << ", " << p.z << ")";
+    return out.str();
 }
 
 class Runtime
@@ -134,13 +185,13 @@ public:
                 routes.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetUInt32(), f[3].GetString(), f[4].GetUInt32(), f[5].GetUInt32() != 0});
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, "
-            "`tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data` FROM `legends_dungeon_segment`"))
+            "`tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull` FROM `legends_dungeon_segment`"))
             do
             {
                 Field* f = result->Fetch();
                 segments.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetString(), f[3].GetString(), f[4].GetFloat(),
                     f[5].GetUInt32(), {f[6].GetFloat(), f[7].GetFloat(), f[8].GetFloat()},
-                    {f[9].GetFloat(), f[10].GetFloat(), f[11].GetFloat()}, f[12].GetFloat(), f[13].GetUInt32()});
+                    {f[9].GetFloat(), f[10].GetFloat(), f[11].GetFloat()}, f[12].GetFloat(), f[13].GetUInt32(), f[14].GetFloat()});
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `point`, `x`, `y`, `z` FROM `legends_dungeon_point`"))
             do
@@ -188,6 +239,25 @@ public:
         }
         std::string const verb = words.empty() ? std::string() : words.front();
         auto it = Sessions.find(leader->GetGUID());
+        if (verb == "check" || verb == "path")
+        {
+            if (chat.GetSession()->GetSecurity() < SEC_GAMEMASTER)
+                return Reply(chat, "Route survey commands are for game masters.");
+            if (verb == "check")
+                return words.size() == 1 ? CheckHere(chat, *leader) : Reply(chat, "Usage: .legends dungeon check");
+            Point to;
+            try
+            {
+                if (words.size() != 4)
+                    throw std::invalid_argument("count");
+                to = {std::stof(words[1]), std::stof(words[2]), std::stof(words[3])};
+            }
+            catch (std::exception const&)
+            {
+                return Reply(chat, "Usage: .legends dungeon path <x> <y> <z>");
+            }
+            return PathHere(chat, *leader, to);
+        }
         if (verb == "start" && words.size() > 1)
         {
             if (it != Sessions.end())
@@ -200,7 +270,13 @@ public:
             return it != Sessions.end() ? Reply(chat, "Dungeon Clear is already running. Use status, pause, resume or stop.") :
                 Start(chat, *leader);
         if (verb == "status")
-            return Reply(chat, it == Sessions.end() ? std::string("Dungeon Clear is not running.") : Status(it->second));
+        {
+            if (it != Sessions.end())
+                return Reply(chat, Status(it->second));
+            auto last = LastRun.find(leader->GetGUID());
+            return Reply(chat, last == LastRun.end() ? std::string("Dungeon Clear is not running.") :
+                "Dungeon Clear is not running. Last run: " + last->second);
+        }
         if (verb == "stop")
         {
             if (it == Sessions.end())
@@ -220,7 +296,8 @@ public:
             return it == Sessions.end() ? Reply(chat, "Dungeon Clear is not running.") : Resume(chat, it->second, *leader);
         if (verb == "routes")
             return Reply(chat, "Dungeon Clear routes: " + Supported() + ".");
-        return Reply(chat, "Usage: .legends dungeon start|status|pause|resume|stop|routes, or start respec <bot> [confirm]");
+        return Reply(chat, "Usage: .legends dungeon start|status|pause|resume|stop|routes, or start respec <bot> [confirm]" +
+            std::string(chat.GetSession()->GetSecurity() >= SEC_GAMEMASTER ? "; GM: check, path <x> <y> <z>" : ""));
     }
 
     void Update()
@@ -433,6 +510,7 @@ private:
             return Reply(chat, "Dungeon Clear needs a healer in the party.");
 
         // Fill in walkable points between route anchors; refuse if the geometry check fails.
+        LoadRouteGrids(*map, *route);
         for (Segment const& segment : route->segments)
         {
             std::vector<Point> path;
@@ -451,6 +529,7 @@ private:
         if (!OnRoute(session, At(*tank)))
             return Reply(chat, "Bring the party onto the supported route first (the dungeon entrance works).");
 
+        LastRun.erase(session.leader);
         auto inserted = Sessions.emplace(session.leader, std::move(session));
         Session& active = inserted.first->second;
         Control(active);
@@ -1000,6 +1079,8 @@ private:
     {
         Rules rules;
         rules.corridor = segment.corridor;
+        if (segment.minPull > 0.0f)
+            rules.minThrow = segment.minPull;
         return rules;
     }
 
@@ -1036,11 +1117,17 @@ private:
             }
         std::stable_sort(spots.begin(), spots.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
         std::vector<Candidate> candidates;
+        Map* map = tank.GetMap();
         for (auto& entry : spots)
         {
             if (candidates.size() >= 12)
                 break;
             Candidate& candidate = entry.second;
+            // Spots without sight of the target (on a ramp below it, say) never pull: drop them before they use up
+            // the walks, so spots further along the route still get their turn.
+            if (!map->isInLineOfSight(candidate.spot.x, candidate.spot.y, candidate.spot.z + 2.0f, mob.pos.x, mob.pos.y,
+                    mob.pos.z + 2.0f, tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
+                continue;
             float const straight = Distance(from, candidate.spot);
             std::optional<std::vector<Point>> walk = straight < 1.0f ? std::optional<std::vector<Point>>(std::vector<Point>{from, from}) :
                 Walk(tank, from, candidate.spot, straight * 2.0f + 15.0f);
@@ -1061,8 +1148,12 @@ private:
         session.plan.reset();
         if (++session.segment >= session.route->segments.size())
         {
-            End(session, std::string("finished ") + session.route->name + ". Pulls: " + std::to_string(session.pulls) +
-                ". Your bots follow you again.");
+            // A route that ends with a boss runs the whole dungeon: its last boss is done.
+            bool const complete = CompletesDungeon(*session.route);
+            std::string const result = (complete ? std::string("dungeon complete, ") : std::string("finished ")) +
+                session.route->name + ". Pulls: " + std::to_string(session.pulls) + ".";
+            LastRun[session.leader] = result;
+            End(session, result + " Your bots follow you again.");
             return;
         }
         Tell(session, std::string("moving on to ") + session.Current().name + ".");
@@ -1166,15 +1257,19 @@ private:
         // After a fight the tank goes back to the last spot the planner cleared and the party
         // regroups there: where a fight ends can be inside another pack's or a boss's reach.
         Point const camp = session.safe ? *session.safe : At(tank);
+        // At a boss the tank holds the tank spot and the party waits at the party spot, out of the boss's reach.
+        Segment const& segment = session.Current();
+        Point const partyCamp = segment.kind == SegmentKind::Boss && session.safe &&
+            Distance(*session.safe, segment.tankSpot) < 1.0f ? segment.partySpot : camp;
         Member* tankMember = session.Tank();
         bool scattered = Distance(At(tank), camp) > 4.0f;
         for (Member const& member : session.members)
             if (Player* player = member.bot && !member.tank ? Bot(&member) : nullptr)
-                scattered |= player->IsAlive() && (member.destination || Distance(At(*player), camp) > 15.0f);
+                scattered |= player->IsAlive() && (member.destination || Distance(At(*player), partyCamp) > 15.0f);
         if (scattered && tankMember)
         {
             bool failed = false;
-            bool const party = Gather(session, camp, failed);
+            bool const party = Gather(session, partyCamp, failed);
             Move const move = MoveTo(tank, *tankMember, camp, 3.0f);
             if ((!party || move != Move::Arrived) && !failed && move != Move::Failed)
             {
@@ -1225,7 +1320,7 @@ private:
                     Pause(session, std::string(segment.name) + " is gone but the encounter is not recorded as done.");
                     return;
                 }
-                Tell(session, std::string(segment.name) + " is defeated.");
+                Tell(session, Defeated(segment.name));
                 NextSegment(session);
                 return;
             }
@@ -1652,6 +1747,85 @@ private:
         return problems;
     }
 
+    // GM survey aid: the route's geometry check, from where the GM stands, for the loaded route of this map and
+    // difficulty (even one switched off by LegendsBots.DungeonClear.Routes).
+    bool CheckHere(ChatHandler& chat, Player& gm)
+    {
+        Map* map = gm.GetMap();
+        std::shared_ptr<Route const> route;
+        for (auto const& loaded : Loaded)
+            if (loaded->map == map->GetId() && loaded->difficulty == uint32(map->GetDifficulty()))
+                route = loaded;
+        if (!route)
+            return Reply(chat, "No route is loaded for this map and difficulty.");
+        Reply(chat, "Route check: " + route->name + (Filter.Allows(route->map, route->difficulty) ? "" : " (switched off)") + ".");
+        LoadRouteGrids(*map, *route);
+        size_t problems = 0;
+        std::optional<Point> previous;  // where the last segment left the party
+        for (size_t i = 0; i < route->segments.size(); ++i)
+        {
+            Segment const& segment = route->segments[i];
+            std::string const where = "segment " + std::to_string(i) + " (" + segment.name + ")";
+            std::vector<std::pair<Point, Point>> legs;
+            if (segment.kind == SegmentKind::Boss)
+            {
+                if (previous)
+                {
+                    legs.push_back({*previous, segment.partySpot});
+                    legs.push_back({*previous, segment.tankSpot});
+                }
+                if (!FindBoss(*map, segment.boss))
+                    Reply(chat, where + ": the boss is not in this instance (dead, or another phase).");
+            }
+            else
+            {
+                if (previous && !segment.anchors.empty() && Distance(*previous, segment.anchors.front()) > 1.0f)
+                    legs.push_back({*previous, segment.anchors.front()});
+                for (size_t j = 0; j + 1 < segment.anchors.size(); ++j)
+                    legs.push_back({segment.anchors[j], segment.anchors[j + 1]});
+            }
+            float length = 0.0f;
+            size_t failed = 0;
+            for (auto const& leg : legs)
+            {
+                std::string why;
+                if (auto walk = Walk(gm, leg.first, leg.second, 400.0f, &why))
+                    length += Length(*walk);
+                else
+                {
+                    ++failed;
+                    Reply(chat, where + ": " + Text(leg.first) + " to " + Text(leg.second) + ": " + why + ".");
+                }
+            }
+            problems += failed;
+            if (!failed)
+                Reply(chat, where + ": " + std::to_string(legs.size()) + " legs, " + std::to_string(int(length)) + " yards, ok.");
+            if (segment.kind == SegmentKind::Boss)
+                previous = segment.partySpot;
+            else if (!segment.anchors.empty())
+                previous = segment.anchors.back();
+        }
+        return Reply(chat, problems ? "Route check: " + std::to_string(problems) + " legs failed." : std::string("Route check: all legs walk."));
+    }
+
+    // GM survey aid: the ground path Dungeon Clear would walk from the GM to a point, with its points.
+    bool PathHere(ChatHandler& chat, Player& gm, Point const& to)
+    {
+        std::string why;
+        auto walk = Walk(gm, At(gm), to, 1000.0f, &why);
+        if (!walk)
+            return Reply(chat, "No ground path from " + Text(At(gm)) + " to " + Text(to) + ": " + why + ".");
+        Reply(chat, "Ground path, " + std::to_string(int(Length(*walk))) + " yards, " + std::to_string(walk->size()) + " points:");
+        for (size_t i = 0; i < walk->size(); i += 8)
+        {
+            std::string points;
+            for (size_t j = i; j < std::min(walk->size(), i + 8); ++j)
+                points += (j == i ? "" : " ") + Text((*walk)[j]);
+            Reply(chat, points);
+        }
+        return true;
+    }
+
     std::shared_ptr<Route const> Find(uint32 map, uint32 difficulty) const
     {
         if (!Filter.Allows(map, difficulty))
@@ -1680,6 +1854,7 @@ private:
 
     bool Enabled = false;
     std::map<ObjectGuid, Respecced> Respecs;  // by leader: the bot switched to tank for the next run
+    std::map<ObjectGuid, std::string> LastRun;  // by leader: how the last finished run ended
     std::vector<std::shared_ptr<Route const>> Loaded;
     RouteFilter Filter;
     Clock::time_point NextTick;

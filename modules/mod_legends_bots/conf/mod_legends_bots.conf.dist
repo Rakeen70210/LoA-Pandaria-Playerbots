@@ -51,6 +51,6 @@ LegendsBots.DungeonClear = 0
 LegendsBots.DungeonRoutes = 0
 
 # Routes Dungeon Clear may run (reloadable): map:difficulty pairs separated by commas
-# or spaces, or * for every loaded route. 574:1 is Utgarde Keep (Normal), entrance to
-# Prince Keleseth's room.
+# or spaces, or * for every loaded route. 574:1 is Utgarde Keep (Normal), the whole
+# dungeon from the entrance to Ingvar the Plunderer.
 LegendsBots.DungeonClear.Routes = 574:1
