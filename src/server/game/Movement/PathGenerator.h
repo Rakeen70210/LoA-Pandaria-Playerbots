@@ -74,6 +74,9 @@ class TC_GAME_API PathGenerator
         void SetUseStraightPath(bool useStraightPath) { _useStraightPath = useStraightPath; }
         void SetPathLengthLimit(float distance) { _pointPathLimit = std::min<uint32>(uint32(distance/SMOOTH_PATH_STEP_SIZE), MAX_POINT_PATH_LENGTH); }
         void SetUseRaycast(bool useRaycast) { _useRaycast = useRaycast; }
+        // Plan as a playerbot walks, whatever the source is: ground and water (water costs more), never magma or
+        // slime. Lets a game master's survey probe show the path a bot would take.
+        void UseBotFilter();
 
         // result getters
         G3D::Vector3 const& GetStartPosition() const { return _startPosition; }

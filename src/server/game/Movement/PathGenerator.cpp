@@ -702,11 +702,7 @@ void PathGenerator::CreateFilter()
         // exclude lava/slime; real players are unchanged.
         Player const* player = _source->ToPlayer();
         if (player && player->GetSession() && player->GetSession()->IsBot())
-        {
-            includeFlags |= (NAV_GROUND | NAV_WATER);
-            excludeFlags |= (NAV_MAGMA | NAV_SLIME);
             isBot = true;
-        }
         else
         {
             // perfect support not possible, just stay 'safe'
@@ -714,15 +710,24 @@ void PathGenerator::CreateFilter()
         }
     }
 
-    _filter.setIncludeFlags(includeFlags);
-    _filter.setExcludeFlags(excludeFlags);
-
-    // AC parity: bots bias routes away from deep water (swim only when necessary). With AC-convention mmaps
-    // poly.area == poly.flags == NavTerrain, so NAV_WATER is also the water area index.
     if (isBot)
-        _filter.setAreaCost(NAV_WATER, 20.0f);
+        UseBotFilter();
+    else
+    {
+        _filter.setIncludeFlags(includeFlags);
+        _filter.setExcludeFlags(excludeFlags);
+    }
 
     UpdateFilter();
+}
+
+void PathGenerator::UseBotFilter()
+{
+    _filter.setIncludeFlags(NAV_GROUND | NAV_WATER);
+    _filter.setExcludeFlags(NAV_MAGMA | NAV_SLIME);
+    // AC parity: bots bias routes away from deep water (swim only when necessary). With AC-convention mmaps
+    // poly.area == poly.flags == NavTerrain, so NAV_WATER is also the water area index.
+    _filter.setAreaCost(NAV_WATER, 20.0f);
 }
 
 void PathGenerator::UpdateFilter()
