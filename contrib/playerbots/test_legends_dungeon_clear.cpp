@@ -10,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 
 using namespace LegendsBots::DungeonClear;
@@ -48,15 +49,21 @@ std::function<std::vector<Candidate>(Mob const&)> Straight(std::vector<Point> co
 bool Clear(Point const&, Mob const&) { return true; }
 }
 
-// The value tuples of every `INSERT INTO `table` ... VALUES (...), (...);` in a SQL file.
+// The rows of every `INSERT INTO `table` (`column`, ...) VALUES (...), (...);` in a SQL file, by column name.
 // Enough SQL for the route rows: numbers and single-quoted strings with backslash escapes.
-std::vector<std::vector<std::string>> Rows(std::string const& sql, std::string const& table)
+using Row = std::map<std::string, std::string>;
+std::vector<Row> Rows(std::string const& sql, std::string const& table)
 {
-    std::vector<std::vector<std::string>> rows;
+    std::vector<Row> rows;
     std::string const head = "INSERT INTO `" + table + "`";
     for (size_t at = sql.find(head); at != std::string::npos; at = sql.find(head, at + 1))
     {
-        size_t i = sql.find("VALUES", at) + 6;
+        std::vector<std::string> columns;
+        size_t const open = sql.find('(', at), values = sql.find("VALUES", at);
+        assert(open < values && "route inserts name their columns");
+        for (size_t c = sql.find('`', open); c < values; c = sql.find('`', sql.find('`', c + 1) + 1))
+            columns.push_back(sql.substr(c + 1, sql.find('`', c + 1) - c - 1));
+        size_t i = values + 6;
         while (i < sql.size() && sql[i] != ';')
         {
             if (sql[i] != '(')
@@ -91,7 +98,11 @@ std::vector<std::vector<std::string>> Rows(std::string const& sql, std::string c
                 else if (c != ' ' && c != '\n')
                     field += c;
             }
-            rows.push_back(row);
+            assert(row.size() == columns.size());
+            Row named;
+            for (size_t k = 0; k < row.size(); ++k)
+                named[columns[k]] = row[k];
+            rows.push_back(named);
             ++i;
         }
     }
@@ -100,6 +111,12 @@ std::vector<std::vector<std::string>> Rows(std::string const& sql, std::string c
 
 uint32_t U(std::string const& s) { return uint32_t(std::stoul(s)); }
 float F(std::string const& s) { return std::stof(s); }
+// A column the insert leaves out has the table default.
+std::string Get(Row const& row, std::string const& column, std::string const& fallback = "0")
+{
+    auto it = row.find(column);
+    return it == row.end() ? fallback : it->second;
+}
 
 Assembly ShippedRoutes()
 {
@@ -107,18 +124,22 @@ Assembly ShippedRoutes()
     assert(file && "run from the repository root");
     std::string const sql{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     std::vector<RouteRow> routes;
-    for (auto const& r : Rows(sql, "legends_dungeon_route"))
-        routes.push_back({U(r[0]), U(r[1]), U(r[2]), r[3], U(r[4]), U(r[5]) != 0});
+    for (Row const& r : Rows(sql, "legends_dungeon_route"))
+        routes.push_back({U(Get(r, "id")), U(Get(r, "map")), U(Get(r, "difficulty")), Get(r, "name"), U(Get(r, "min_level")),
+            U(Get(r, "enabled", "1")) != 0, Get(r, "wing", "")});
     std::vector<SegmentRow> segments;
-    for (auto const& r : Rows(sql, "legends_dungeon_segment"))
-        segments.push_back({U(r[0]), U(r[1]), r[2], r[3], F(r[4]), U(r[5]), {F(r[6]), F(r[7]), F(r[8])},
-            {F(r[9]), F(r[10]), F(r[11])}, F(r[12]), U(r[13]), F(r[14])});
+    for (Row const& r : Rows(sql, "legends_dungeon_segment"))
+        segments.push_back({U(Get(r, "route")), U(Get(r, "segment")), Get(r, "name"), Get(r, "kind"), F(Get(r, "corridor")),
+            U(Get(r, "boss")), {F(Get(r, "tank_x")), F(Get(r, "tank_y")), F(Get(r, "tank_z"))},
+            {F(Get(r, "party_x")), F(Get(r, "party_y")), F(Get(r, "party_z"))}, F(Get(r, "pull_range")),
+            U(Get(r, "encounter_data")), F(Get(r, "min_pull")), U(Get(r, "object")), U(Get(r, "door")),
+            U(Get(r, "wait_value", "3")), U(Get(r, "timeout"))});
     std::vector<PointRow> points;
-    for (auto const& r : Rows(sql, "legends_dungeon_point"))
-        points.push_back({U(r[0]), U(r[1]), U(r[2]), {F(r[3]), F(r[4]), F(r[5])}});
+    for (Row const& r : Rows(sql, "legends_dungeon_point"))
+        points.push_back({U(Get(r, "route")), U(Get(r, "segment")), U(Get(r, "point")), {F(Get(r, "x")), F(Get(r, "y")), F(Get(r, "z"))}});
     std::vector<UnitRow> units;
-    for (auto const& r : Rows(sql, "legends_dungeon_unit"))
-        units.push_back({U(r[0]), U(r[1]), U(r[2]), r[3]});
+    for (Row const& r : Rows(sql, "legends_dungeon_unit"))
+        units.push_back({U(Get(r, "route")), U(Get(r, "segment")), U(Get(r, "entry")), Get(r, "role")});
     return Assemble(routes, segments, points, units);
 }
 
@@ -128,6 +149,146 @@ bool Mentions(std::vector<std::string> const& problems, std::string const& text)
         if (problem.find(text) != std::string::npos)
             return true;
     return false;
+}
+
+// Interact and wait segments: what each needs, and what they report while waiting.
+template <typename One>
+void TestInteractAndWait(One const& one, RouteRow const& bad, std::vector<SegmentRow> const& twoRoutes, std::vector<PointRow> const& twoLines)
+{
+    SegmentRow lever{9, 1, "the lever", "interact", 0.0f, 0, {5, 0, 0}, {15, 0, 0}, 0.0f, 0, 0.0f, 186609, 0, 3, 0};
+    SegmentRow gate{9, 2, "the gate", "wait", 0.0f, 0, {}, {}, 0.0f, 0, 0.0f, 0, 186694, 3, 20};
+    std::vector<SegmentRow> rows = twoRoutes;
+    rows.push_back(lever);
+    rows.push_back(gate);
+    Assembly a = one(bad, rows, twoLines, {});
+    assert(a.problems.empty() && a.routes.size() == 2);
+    Route const& route = a.routes[1];
+    assert(route.segments[1].kind == SegmentKind::Interact && route.segments[1].object == 186609 && HasSpots(route.segments[1]));
+    assert(route.segments[2].kind == SegmentKind::Wait && route.segments[2].door == 186694 && !HasSpots(route.segments[2]));
+    assert(TimeoutSeconds(route.segments[1]) == 60 && TimeoutSeconds(route.segments[2]) == 20);
+    assert(!CompletesDungeon(route));
+
+    // A route whose last boss is followed only by interact and wait segments (an exit door) still completes the dungeon.
+    std::vector<SegmentRow> withExit = twoRoutes;
+    withExit.push_back({9, 1, "Boss", "boss", 0.0f, 100, {5, 0, 0}, {15, 0, 0}, 29.0f, 1});
+    withExit.push_back({9, 2, "the exit", "wait", 0.0f, 0, {}, {}, 0.0f, 0, 0.0f, 0, 186694, 3, 0});
+    a = one(bad, withExit, twoLines, {});
+    assert(a.problems.empty() && CompletesDungeon(a.routes[1]));
+
+    auto const refused = [&](SegmentRow segment, std::string const& why)
+    {
+        std::vector<SegmentRow> broken = twoRoutes;
+        segment.segment = 1;
+        broken.push_back(segment);
+        Assembly b = one(bad, broken, twoLines, {});
+        return b.routes.size() == 1 && Mentions(b.problems, why);
+    };
+    SegmentRow noObject = lever;
+    noObject.object = 0;
+    assert(refused(noObject, "an interact segment needs an object to use"));
+    SegmentRow noSpots = lever;
+    noSpots.tank = {};
+    noSpots.party = {};
+    assert(refused(noSpots, "an interact segment needs a tank spot and a party spot"));
+    SegmentRow halfSpots = gate;
+    halfSpots.tank = {5, 0, 0};
+    assert(refused(halfSpots, "give both a tank spot and a party spot, or neither"));
+    SegmentRow farParty = lever;
+    farParty.party = {80, 0, 0};
+    assert(refused(farParty, "the party spot is over 40 yards from the tank spot"));
+    SegmentRow nothing = gate;
+    nothing.door = 0;
+    assert(refused(nothing, "a wait segment needs something to wait for"));
+    SegmentRow waitUses = gate;
+    waitUses.object = 5;
+    assert(refused(waitUses, "a wait segment uses no object"));
+    SegmentRow slow = gate;
+    slow.timeout = 3;
+    assert(refused(slow, "the timeout must be 0 (60 seconds) or 5-600 seconds"));
+    SegmentRow pathDoor{9, 1, "hall2", "path", 20.0f, 0, {}, {}, 0.0f, 0, 0.0f, 0, 186694, 3, 0};
+    std::vector<SegmentRow> broken = twoRoutes;
+    broken.push_back(pathDoor);
+    std::vector<PointRow> morePoints = twoLines;
+    morePoints.push_back({9, 1, 0, {30, 0, 0}});
+    morePoints.push_back({9, 1, 1, {60, 0, 0}});
+    a = one(bad, broken, morePoints, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "only interact and wait segments use an object, a door or a timeout"));
+    std::vector<PointRow> leverPoints = twoLines;
+    leverPoints.push_back({9, 1, 0, {30, 0, 0}});
+    rows = twoRoutes;
+    rows.push_back(lever);
+    a = one(bad, rows, leverPoints, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "an interact or wait segment has no points or pulled units"));
+
+    // What they wait for.
+    Segment wait;
+    wait.kind = SegmentKind::Wait;
+    wait.door = 186694;
+    wait.encounterData = 7;
+    Observed seen;
+    seen.doorName = "Giant Portcullis";
+    assert(Pending(wait, seen) == "Giant Portcullis to open and instance data 7 to read 3 (now 0)");
+    seen.doorOpen = true;
+    seen.data = 3;
+    assert(Pending(wait, seen).empty());
+    wait = Segment{};
+    wait.kind = SegmentKind::Wait;
+    wait.boss = 26668;
+    seen = Observed{};
+    seen.unitName = "Svala Sorrowgrave";
+    assert(Pending(wait, seen) == "Svala Sorrowgrave to become attackable");
+    seen.unitReady = true;
+    assert(Pending(wait, seen).empty());
+    Segment use;
+    use.kind = SegmentKind::Interact;
+    use.object = 186609;
+    seen = Observed{};
+    seen.objectName = "Glowing Anvil";
+    assert(Pending(use, seen) == "Glowing Anvil to change");
+    seen.objectChanged = true;
+    assert(Pending(use, seen).empty());
+    use.door = 186694;  // with a door of its own, the door decides, not the object
+    seen.objectChanged = false;
+    seen.doorOpen = true;
+    assert(Pending(use, seen).empty());
+}
+
+// The wings of a shared map: named routes on one map and difficulty; the nearest wing runs.
+void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRow> const& line)
+{
+    RouteRow east = good, west = good;
+    east.id = 20;
+    east.name = "Maze (East)";
+    east.wing = "east";
+    west.id = 21;
+    west.name = "Maze (West)";
+    west.wing = "west";
+    SegmentRow eastPath = path, westPath = path;
+    eastPath.route = 20;
+    westPath.route = 21;
+    std::vector<PointRow> points;
+    for (PointRow p : line)
+    {
+        p.route = 20;
+        points.push_back(p);
+        p.route = 21;
+        p.at.x = -p.at.x;
+        points.push_back(p);
+    }
+    Assembly a = Assemble({east, west}, {eastPath, westPath}, points, {});
+    assert(a.problems.empty() && a.routes.size() == 2);
+    std::vector<Route const*> wings{&a.routes[0], &a.routes[1]};
+    assert(ChooseWing(wings, {45, 2, 0}) == 0 && ChooseWing(wings, {-40, 0, 0}) == 1);
+
+    // A second route on a map needs wing names on both, each wing once.
+    RouteRow unnamed = west;
+    unnamed.wing.clear();
+    a = Assemble({east, unnamed}, {eastPath, westPath}, points, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "routes sharing a map need wing names"));
+    RouteRow twice = west;
+    twice.wing = "east";
+    a = Assemble({east, twice}, {eastPath, westPath}, points, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "already has route 20 for wing 'east'"));
 }
 
 void TestRouteRows()
@@ -161,7 +322,7 @@ void TestRouteRows()
     assert(!CompletesDungeon(partial) && !CompletesDungeon(Route{}));
 
     // Each kind of broken row refuses its whole route with a reason; good routes still load.
-    RouteRow const good{7, 33, 1, "Good", 15, true};
+    RouteRow const good{7, 33, 1, "Good", 15, true, ""};
     SegmentRow const path{7, 0, "hall", "path", 20.0f, 0, {}, {}, 0.0f, 0};
     std::vector<PointRow> const line{{7, 0, 0, {0, 0, 0}}, {7, 0, 1, {50, 0, 0}}};
     auto const one = [&](RouteRow route, std::vector<SegmentRow> segments, std::vector<PointRow> points, std::vector<UnitRow> units)
@@ -173,7 +334,7 @@ void TestRouteRows()
     std::vector<PointRow> twoLines = line;
     twoLines.push_back({9, 0, 0, {0, 0, 0}});
     twoLines.push_back({9, 0, 1, {30, 0, 0}});
-    RouteRow bad{9, 34, 1, "Bad", 20, true};
+    RouteRow bad{9, 34, 1, "Bad", 20, true, ""};
 
     Assembly a = one(bad, twoRoutes, twoLines, {});
     assert(a.routes.size() == 2 && a.problems.empty());
@@ -250,6 +411,9 @@ void TestRouteRows()
 
     a = one(bad, {path}, line, {});
     assert(a.routes.size() == 1 && Mentions(a.problems, "route 9 (Bad): has no segments"));
+
+    TestInteractAndWait(one, bad, twoRoutes, twoLines);
+    TestWings(good, path, line);
 
     // LegendsBots.DungeonClear.Routes
     RouteFilter filter = ParseRouteFilter("574:1, 36:1 bogus 1:x");
@@ -342,12 +506,15 @@ int main()
     Candidate inside{0, {38.0f, 0.0f, 0.0f}, Sample({{10, 0, 0}, {38, 0, 0}})};
     std::vector<Mob> margin{{40, {60.0f, 0.0f, 0.0f}, true, false}, {41, {10.0f, 15.0f, 0.0f}, false, false}};
     assert(Isolated(inside, margin, 0, {0}, wide));
+    assert(IsolationProblem(inside, margin, 0, {0}, wide).empty());
     inside.walk = Sample({{10, 0, 0}, {10, 5, 0}, {38, 0, 0}});
     assert(!Isolated(inside, margin, 0, {0}, wide));
+    assert(IsolationProblem(inside, margin, 0, {0}, wide).rfind("walk passes unit 1 at ", 0) == 0);
     // Out of pull range.
     inside.walk = Sample({{10, 0, 0}, {30, 0, 0}});
     inside.spot = {30, 0, 0};
     assert(!Isolated(inside, margin, 0, {0}, wide));
+    assert(IsolationProblem(inside, margin, 0, {0}, wide) == "range 30 yd");
     // Outside the corridor: not a target at all.
     std::vector<Mob> far{{50, {40.0f, 40.0f, 0.0f}, true, false}};
     assert(Targets(far, corridor, wide).empty());
@@ -380,6 +547,17 @@ int main()
     assert(Rested({tankAlive, healerAlive, dps}, 120s) == Rest::Waiting);
     assert(Rested({tankAlive, healerAlive, dps}, 181s) == Rest::Stalled);
     assert(Rested({tankAlive, dead}, 0s) == Rest::Waiting);
+    // Before a boss: 90% health and healer mana, 60% for the others; after 90 seconds 80/70/40.
+    Vitals tankFull{true, true, false, false, 95, -1}, healerFull{true, false, true, false, 95, 95}, dpsFull{true, false, false, false, 95, 65};
+    assert(Rested({tankFull, healerFull, dpsFull}, 0s, true) == Rest::Ready);
+    Vitals healerMost = healerFull;
+    healerMost.mana = 75;
+    assert(Rested({tankFull, healerMost, dpsFull}, 0s) == Rest::Ready);
+    assert(Rested({tankFull, healerMost, dpsFull}, 30s, true) == Rest::Waiting);
+    assert(Rested({tankFull, healerMost, dpsFull}, 95s, true) == Rest::Ready);
+    healerMost.mana = 65;
+    assert(Rested({tankFull, healerMost, dpsFull}, 95s, true) == Rest::Waiting);
+    assert(Rested({tankFull, healerMost, dpsFull}, 181s, true) == Rest::Stalled);
 
     // Body pulls: the tank walks on from the spot to the target, so a unit beside that
     // stretch (but clear of the spot itself) rules the spot out.
@@ -392,6 +570,7 @@ int main()
         assert(Isolated(spot, field, 0, {0}, body));
         body.bodyPull = true;
         assert(!Isolated(spot, field, 0, {0}, body));
+        assert(IsolationProblem(spot, field, 0, {0}, body).rfind("walk-in passes unit 1 at ", 0) == 0);
         field[1].pos = {5, 30, 0};
         assert(Isolated(spot, field, 0, {0}, body));
         // Pack members next to the target do not count.

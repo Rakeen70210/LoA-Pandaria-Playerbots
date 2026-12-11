@@ -4,16 +4,32 @@
 -- tested routes here. The server checks every route when it loads them (startup and
 -- .reload config) and refuses a broken route with a log line.
 --
--- legends_dungeon_route    one route per map and difficulty; enabled = 0 hides it.
+-- legends_dungeon_route    one route per map and difficulty; enabled = 0 hides it. On a
+--                          shared map each wing is its own route with a `wing` name; a
+--                          run takes the wing nearest to where the party stands.
 -- legends_dungeon_segment  the route in order (segment 0, 1, 2...). kind 'path': a
 --                          navmesh walk through `corridor` yards of pulls along its
 --                          points. kind 'boss': `boss` is pulled from the tank spot
 --                          (tank_*) within `pull_range`, the party waits at party_*,
---                          and instance data `encounter_data` reads DONE once it dies.
+--                          and instance data `encounter_data` reads DONE once it dies
+--                          (0 where the instance script keeps no such data: the boss's
+--                          death is enough).
 --                          `min_pull` (path): the closest the tank may stand to a pack
 --                          before pulling it, where the route only reaches it close up;
 --                          0 keeps the planner's 19 yards. A route whose last segment is
---                          a boss runs the whole dungeon ("dungeon complete").
+--                          a boss runs the whole dungeon ("dungeon complete"); interact
+--                          and wait segments may follow that boss (an exit door).
+--                          kind 'interact': the tank uses game object `object` (a door,
+--                          button or goober without a lock, spawned within 10 yards of
+--                          tank_*) while the party waits at party_*, then waits until
+--                          `door` is open and instance data `encounter_data` reads
+--                          `wait_value` (where given), else until the object leaves its
+--                          spawned state. kind 'wait': holds (at tank_*/party_* where
+--                          given, else where the last segment ended) until door `door`
+--                          is open, instance data `encounter_data` reads `wait_value`
+--                          (3 = DONE) and creature `boss` can be attacked (or is dead),
+--                          whichever are given. Both pause after `timeout` seconds
+--                          (0 = 60).
 -- legends_dungeon_point    the points of a path segment, in order (point 0, 1, 2...).
 -- legends_dungeon_unit     creature entries a segment pulls (role 'pull') or must
 --                          never pull and keeps well clear of (role 'avoid').
@@ -29,6 +45,7 @@ CREATE TABLE `legends_dungeon_route` (
     `name` VARCHAR(120) NOT NULL,
     `min_level` INT UNSIGNED NOT NULL,
     `enabled` INT UNSIGNED NOT NULL DEFAULT 1,
+    `wing` VARCHAR(60) NOT NULL DEFAULT '',
     `comment` VARCHAR(255) NOT NULL DEFAULT '',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -49,6 +66,10 @@ CREATE TABLE `legends_dungeon_segment` (
     `pull_range` FLOAT NOT NULL DEFAULT 0,
     `encounter_data` INT UNSIGNED NOT NULL DEFAULT 0,
     `min_pull` FLOAT NOT NULL DEFAULT 0,
+    `object` INT UNSIGNED NOT NULL DEFAULT 0,
+    `door` INT UNSIGNED NOT NULL DEFAULT 0,
+    `wait_value` INT UNSIGNED NOT NULL DEFAULT 3,
+    `timeout` INT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (`route`, `segment`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

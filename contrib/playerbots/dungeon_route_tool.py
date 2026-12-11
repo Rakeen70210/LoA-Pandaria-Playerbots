@@ -9,24 +9,38 @@ tables, using a staging GM character in a disposable instance and the staging wo
          to prune by hand) and writes the route as SQL rows.
   check  runs `.legends dungeon check` (every leg of the loaded route walks) after visiting
          the route's anchors so the navmesh tiles are loaded.
+  sql    writes the SQL rows straight from the spec's own pull and avoid lists (no GM; for
+         accepted routes with `fixed` lists, and for staging-only variants).
+  lint   offline self-check against the staging world database and the instance script source:
+         every boss, object and door is spawned on the map, no pulled unit is a boss, and every
+         `encounter_data` is a case of the instance script's GetData.
+  bosses lists the map's encounters from the client's DungeonEncounter.dbc with the matching
+         creature entries and the instance script's GetData cases, to fill in boss segments.
 
-The GM character must be on a staging account with a temporary GM grant; remove the grant
-afterwards. The tool refuses the live world port and database socket.
+The GM character (draft, check) must be on a staging account with a temporary GM grant; remove
+the grant afterwards. The tool refuses the live world port and database socket.
 
 Spec (JSON):
-  {"route": 1, "map": 574, "difficulty": 1, "name": "...", "min_level": 68,
+  {"route": 1, "map": 574, "difficulty": 1, "name": "...", "min_level": 68, "wing": "",
    "segments": [
      {"name": "...", "kind": "path", "corridor": 26, "anchors": [[x, y, z], ...],
       "avoid": [entry...], "exclude": [entry...], "pull": [entry...], "fixed": false, "min_pull": 0},
      (fixed: true keeps exactly the spec's pull and avoid lists, for segments already accepted)
      {"name": "...", "kind": "boss", "boss": entry, "tank": [x, y, z], "party": [x, y, z],
-      "pull_range": 29, "encounter_data": id}]}
+      "pull_range": 29, "encounter_data": id},
+     {"name": "...", "kind": "interact", "object": gameobject entry, "tank": [x, y, z], "party": [x, y, z],
+      "door": 0, "encounter_data": 0, "wait_value": 3, "timeout": 0},
+     {"name": "...", "kind": "wait", "door": gameobject entry, "encounter_data": id, "wait_value": 3,
+      "boss": creature entry (must become attackable), "tank"/"party": optional, "timeout": 0}]}
 """
 import argparse
+import glob
 import json
+import os
 import math
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -41,6 +55,7 @@ POINT = re.compile(r'\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)')
 UNPULLABLE_FLAGS = 0x2 | 0x100 | 0x2000000
 FRIENDLY_FACTIONS = {31, 35, 114, 188}
 CORRIDOR_HEIGHT = 5.0  # the planner's corridorHeight
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
 def sql(args, query):
@@ -101,7 +116,8 @@ def walk_segments(gm, spec):
     previous = None
     for index, segment in enumerate(spec['segments']):
         if segment['kind'] != 'path':
-            previous = segment['party']
+            if 'party' in segment:
+                previous = segment['party']
             walks.append(None)
             continue
         anchors = [tuple(a) for a in segment['anchors']]
@@ -189,45 +205,163 @@ def draft(args, spec):
                 avoid.add(entry)
             print('--   %6d %-28s x%-2d nearest %4.1f yd  %s' % (entry, name, len(hits), min(h[1][0] for h in hits), what))
         units[index] = (sorted(pull - avoid), sorted(avoid))
+    write_sql(args, spec, units, 'draft route %d from %s; prune the allowlists by hand, then check on staging' %
+              (spec['route'], args.spec))
+
+
+def quote(text):
+    return "'%s'" % text.replace('\\', '\\\\').replace("'", "\\'")
+
+
+def write_sql(args, spec, units, title):
+    """The route as rows for the legends_dungeon_* tables; `units`: {segment index: (pull, avoid)}."""
     route = spec['route']
-    out = ['-- draft route %d from %s; prune the allowlists by hand, then check on staging' % (route, args.spec),
+    out = ['-- ' + title,
            'DELETE FROM `legends_dungeon_unit` WHERE `route` = %d;' % route,
            'DELETE FROM `legends_dungeon_point` WHERE `route` = %d;' % route,
            'DELETE FROM `legends_dungeon_segment` WHERE `route` = %d;' % route,
-           'DELETE FROM `legends_dungeon_route` WHERE `id` = %d;' % route,
-           'INSERT INTO `legends_dungeon_route` (`id`, `map`, `difficulty`, `name`, `min_level`, `enabled`) VALUES',
-           "(%d, %d, %d, '%s', %d, 1);" % (route, spec['map'], spec['difficulty'], spec['name'].replace("'", "\\'"),
-                                          spec['min_level'])]
+           'DELETE FROM `legends_dungeon_route` WHERE `id` = %d;' % route]
+    columns = ['id', 'map', 'difficulty', 'name', 'min_level', 'enabled'] + (['wing'] if spec.get('wing') else [])
+    values = [str(route), str(spec['map']), str(spec['difficulty']), quote(spec['name']), str(spec['min_level']),
+              str(spec.get('enabled', 1))] + ([quote(spec['wing'])] if spec.get('wing') else [])
+    out += ['INSERT INTO `legends_dungeon_route` (%s) VALUES' % ', '.join('`%s`' % c for c in columns),
+            '(%s);' % ', '.join(values)]
+    waits = any(s['kind'] in ('interact', 'wait') for s in spec['segments'])
+    seg_columns = ['route', 'segment', 'name', 'kind', 'corridor', 'boss', 'tank_x', 'tank_y', 'tank_z', 'party_x',
+                   'party_y', 'party_z', 'pull_range', 'encounter_data', 'min_pull'] + \
+        (['object', 'door', 'wait_value', 'timeout'] if waits else [])
     seg_rows, point_rows, unit_rows = [], [], []
-    for index, segment in enumerate(segments):
-        name = segment['name'].replace("'", "\\'")
-        if segment['kind'] == 'boss':
-            t, p = segment['tank'], segment['party']
-            seg_rows.append("(%d, %d, '%s', 'boss', 0, %d, %g, %g, %g, %g, %g, %g, %g, %d, 0)" % (
-                route, index, name, segment['boss'], *t, *p, segment.get('pull_range', 29), segment['encounter_data']))
+    for index, segment in enumerate(spec['segments']):
+        kind = segment['kind']
+        t, p = segment.get('tank', [0, 0, 0]), segment.get('party', [0, 0, 0])
+        row = [route, index, quote(segment['name']), quote(kind),
+               '%g' % (segment.get('corridor', 26) if kind == 'path' else 0), segment.get('boss', 0),
+               *('%g' % v for v in t), *('%g' % v for v in p),
+               '%g' % (segment.get('pull_range', 29) if kind == 'boss' else 0), segment.get('encounter_data', 0),
+               '%g' % segment.get('min_pull', 0)]
+        if waits:
+            row += [segment.get('object', 0), segment.get('door', 0), segment.get('wait_value', 3), segment.get('timeout', 0)]
+        seg_rows.append('(%s)' % ', '.join(str(v) for v in row))
+        if kind != 'path':
             continue
-        seg_rows.append("(%d, %d, '%s', 'path', %g, 0, 0, 0, 0, 0, 0, 0, 0, 0, %g)" % (
-            route, index, name, segment.get('corridor', 26), segment.get('min_pull', 0)))
         for k, a in enumerate(segment['anchors']):
             point_rows.append('(%d, %d, %d, %g, %g, %g)' % (route, index, k, *a))
         pull, avoid = units[index]
         unit_rows += ["(%d, %d, %d, 'pull')" % (route, index, e) for e in pull]
         unit_rows += ["(%d, %d, %d, 'avoid')" % (route, index, e) for e in avoid]
-    out += ['INSERT INTO `legends_dungeon_segment` (`route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, '
-            '`tank_y`, `tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`) VALUES',
-            ',\n'.join(seg_rows) + ';',
-            'INSERT INTO `legends_dungeon_point` (`route`, `segment`, `point`, `x`, `y`, `z`) VALUES',
-            ',\n'.join(point_rows) + ';']
+    out += ['INSERT INTO `legends_dungeon_segment` (%s) VALUES' % ', '.join('`%s`' % c for c in seg_columns),
+            ',\n'.join(seg_rows) + ';']
+    if point_rows:
+        out += ['INSERT INTO `legends_dungeon_point` (`route`, `segment`, `point`, `x`, `y`, `z`) VALUES',
+                ',\n'.join(point_rows) + ';']
     if unit_rows:
         out += ['INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES', ',\n'.join(unit_rows) + ';']
     pathlib.Path(args.out).write_text('\n'.join(out) + '\n')
     print('-- wrote', args.out)
 
 
+def spec_sql(args, spec):
+    """SQL from the spec's own lists, no GM: every path segment must list what it pulls (`fixed`)."""
+    units = {}
+    for index, segment in enumerate(spec['segments']):
+        if segment['kind'] != 'path':
+            continue
+        if not segment.get('fixed'):
+            raise SystemExit('segment %d (%s) has no fixed pull list; draft it first' % (index, segment['name']))
+        units[index] = (sorted(set(segment.get('pull', [])) - set(segment.get('avoid', []))), sorted(segment.get('avoid', [])))
+    write_sql(args, spec, units, 'route %d from %s' % (spec['route'], args.spec))
+
+
+def instance_script(args, map_id):
+    """(GetData case names, {DATA_/BOSS_ name: value}, uses boss states) for the map's instance script, from the source."""
+    rows = sql(args, 'SELECT script FROM instance_template WHERE map = %d' % map_id)
+    if not rows or not rows[0][0]:
+        return None
+    name = rows[0][0]
+    files = [f for f in glob.glob(str(REPO / 'src/server/scripts/**/*.cpp'), recursive=True)
+             if '"%s"' % name in open(f, errors='replace').read()]
+    if not files:
+        return None
+    folder = os.path.dirname(files[0])
+    text = open(files[0], errors='replace').read()
+    values = {}
+    for f in glob.glob(folder + '/*.h') + glob.glob(folder + '/*.cpp'):
+        for key, value in re.findall(r'\b((?:DATA|BOSS|TYPE)_[A-Z0-9_]+)\s*=\s*(\d+)', open(f, errors='replace').read()):
+            values.setdefault(key, int(value))
+    cases = []
+    body = re.search(r'GetData\s*\(\s*uint32[^)]*\)\s*(?:const\s*)?(?:override\s*)?\{', text)
+    if body:
+        depth, i = 1, body.end()
+        while depth and i < len(text):
+            depth += {'{': 1, '}': -1}.get(text[i], 0)
+            i += 1
+        cases = re.findall(r'case\s+([A-Z0-9_]+)\s*:', text[body.end():i])
+    return {'file': os.path.relpath(files[0], REPO), 'cases': cases, 'values': values,
+            'boss_states': 'SetBossState' in text or 'SetBossNumber' in text}
+
+
+def bosses(args, spec):
+    dbc = pathlib.Path(args.dbc).read_bytes()
+    _, count, fields, size, _ = struct.unpack('<4s4I', dbc[:20])
+    strings = dbc[20 + count * size:]
+    encounters = []
+    for i in range(count):
+        record = struct.unpack('<%di' % fields, dbc[20 + i * size:20 + (i + 1) * size])
+        if record[1] == spec['map'] and record[2] in (0, spec['difficulty']):
+            name = strings[record[5]:strings.index(b'\0', record[5])].decode()
+            encounters.append((record[4], name, record[6]))
+    script = instance_script(args, spec['map'])
+    print('-- %s, map %d difficulty %d: %d encounters' % (spec['name'], spec['map'], spec['difficulty'], len(encounters)))
+    if script:
+        print('-- instance script %s: GetData cases %s%s' % (script['file'], ', '.join(
+            '%s=%s' % (c, script['values'].get(c, '?')) for c in script['cases']) or 'none',
+            '; uses boss states (GetBossState), so encounter_data 0: the boss\'s death counts' if script['boss_states'] else ''))
+    for index, name, display in sorted(encounters):
+        rows = sql(args, (
+            "SELECT DISTINCT t.entry, t.name FROM creature c JOIN creature_template t ON t.entry = c.id "
+            "LEFT JOIN creature_template_model m ON m.CreatureID = t.entry WHERE c.map = %d AND (t.name = %s%s)" %
+            (spec['map'], quote(name), ' OR m.CreatureDisplayID = %d' % display if display else '')))
+        words = [w.upper() for w in re.findall(r'[A-Za-z]{4,}', name)]
+        if not rows:  # the client's name differs (a pair of bosses, a spelling): elites named by any word of it
+            rows = sql(args, (
+                "SELECT DISTINCT t.entry, t.name FROM creature c JOIN creature_template t ON t.entry = c.id WHERE c.map = %d "
+                "AND t.rank >= 1 AND (%s)" % (spec['map'], ' OR '.join("t.name LIKE '%%%s%%'" % w.lower() for w in words) or '0')))
+        data = [c for c in (script['cases'] if script else []) if any(w in c for w in words)]
+        print('--   %d %-28s creatures %s  data %s' % (index, name, ', '.join('%s %s' % tuple(r) for r in rows) or 'none',
+                                                         ', '.join('%s=%s' % (d, script['values'].get(d, '?')) for d in data)
+                                                         or 'none'))
+
+
+def lint(args, spec):
+    problems = []
+    script = instance_script(args, spec['map'])
+    data_values = {script['values'].get(c) for c in script['cases']} if script else set()
+    boss_entries = {s['boss'] for s in spec['segments'] if s['kind'] == 'boss'}
+    spawned = {int(r[0]) for r in sql(args, 'SELECT DISTINCT id FROM creature WHERE map = %d' % spec['map'])}
+    objects = {int(r[0]) for r in sql(args, 'SELECT DISTINCT id FROM gameobject WHERE map = %d' % spec['map'])}
+    for index, segment in enumerate(spec['segments']):
+        where = 'segment %d (%s)' % (index, segment['name'])
+        for entry in segment.get('pull', []):
+            if entry in boss_entries:
+                problems.append('%s: pulls boss %d as trash' % (where, entry))
+        if segment.get('boss') and segment['boss'] not in spawned:
+            problems.append('%s: creature %d has no spawn on the map' % (where, segment['boss']))
+        for key in ('object', 'door'):
+            if segment.get(key) and segment[key] not in objects:
+                problems.append('%s: game object %d has no spawn on the map' % (where, segment[key]))
+        data = segment.get('encounter_data', 0)
+        if data and script and data not in data_values:
+            problems.append('%s: encounter_data %d is not a GetData case of %s' % (where, data, script['file']))
+    for problem in problems:
+        print(problem)
+    print('lint: %s' % ('%d problems' % len(problems) if problems else 'ok'))
+    return 1 if problems else 0
+
+
 def check(args, spec):
     segments = spec['segments']
     stops = [tuple(s['anchors'][0]) for s in segments if s['kind'] == 'path'] + \
-            [tuple(s['tank']) for s in segments if s['kind'] == 'boss']
+            [tuple(s['tank']) for s in segments if s['kind'] != 'path' and 'tank' in s]
     gm = Gm(args)
     try:
         enter(gm, spec, stops[0])
@@ -244,22 +378,37 @@ def check(args, spec):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('mode', choices=['draft', 'check'])
+    parser.add_argument('mode', choices=['draft', 'check', 'sql', 'lint', 'bosses'])
     parser.add_argument('spec')
     parser.add_argument('--out', default='route-draft.sql')
-    parser.add_argument('--auth', required=True, help='staging auth host:port')
-    parser.add_argument('--world', required=True, help='staging world host:port')
-    parser.add_argument('--account', required=True)
-    parser.add_argument('--password-file', required=True)
-    parser.add_argument('--character', required=True)
-    parser.add_argument('--socket', required=True, help='staging MySQL socket')
+    parser.add_argument('--auth', help='staging auth host:port (draft, check)')
+    parser.add_argument('--world', help='staging world host:port (draft, check)')
+    parser.add_argument('--account')
+    parser.add_argument('--password-file')
+    parser.add_argument('--character')
+    parser.add_argument('--socket', help='staging MySQL socket (draft, lint, bosses)')
     parser.add_argument('--world-db', default='world')
+    parser.add_argument('--dbc', default='/mnt/e/Games/MOP-5.4.8.18414-enUS-Repack/dbc/DungeonEncounter.dbc')
     args = parser.parse_args()
     if args.socket in LIVE_SOCKETS:
         raise SystemExit('refusing the live database socket')
+    needs = {'draft': ['auth', 'world', 'account', 'password_file', 'character', 'socket'],
+             'check': ['auth', 'world', 'account', 'password_file', 'character'],
+             'lint': ['socket'], 'bosses': ['socket'], 'sql': []}[args.mode]
+    missing = [n for n in needs if not getattr(args, n)]
+    if missing:
+        parser.error('%s needs --%s' % (args.mode, ', --'.join(m.replace('_', '-') for m in missing)))
     spec = json.loads(pathlib.Path(args.spec).read_text())
     if args.mode == 'draft':
         draft(args, spec)
+        return 0
+    if args.mode == 'sql':
+        spec_sql(args, spec)
+        return 0
+    if args.mode == 'lint':
+        return lint(args, spec)
+    if args.mode == 'bosses':
+        bosses(args, spec)
         return 0
     return check(args, spec)
 

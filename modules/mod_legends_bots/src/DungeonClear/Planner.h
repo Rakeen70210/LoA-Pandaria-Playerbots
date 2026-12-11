@@ -16,6 +16,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -250,6 +251,37 @@ inline bool CanTankClass(uint8_t playerClass)
     return !Openers(playerClass).empty();
 }
 
+// Why Isolated() turns a spot down, for the adapter's debug log; empty if it does not.
+inline std::string IsolationProblem(Candidate const& candidate, std::vector<Mob> const& mobs, size_t target,
+    std::vector<size_t> const& pack, Rules const& rules)
+{
+    auto const yards = [](float value) { return std::to_string(int(value + 0.5f)) + " yd"; };
+    float const range = Distance2d(candidate.spot, mobs[target].pos);
+    if (candidate.walk.empty())
+        return "no walk";
+    if (range < rules.minThrow || range > rules.maxThrow)
+        return "range " + yards(range);
+    if (std::fabs(candidate.spot.z - mobs[target].pos.z) > rules.otherFloor)
+        return "other floor";
+    std::vector<Point> const onward = rules.bodyPull ? Sample({candidate.spot, mobs[target].pos}) : std::vector<Point>{};
+    for (size_t j = 0; j < mobs.size(); ++j)
+    {
+        bool const inPack = std::find(pack.begin(), pack.end(), j) != pack.end();
+        float const need = inPack ? rules.minThrow : mobs[j].avoid ? rules.avoidIsolation : rules.isolation;
+        float const start = Distance2d(candidate.walk.front(), mobs[j].pos);
+        float const limit = std::min(need, start - 0.5f);
+        for (Point const& q : candidate.walk)
+            if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < limit)
+                return std::string("walk passes ") + (inPack ? "pack unit " : "unit ") + std::to_string(j) + " at " +
+                    yards(Distance2d(q, mobs[j].pos));
+        if (!inPack)
+            for (Point const& q : onward)
+                if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < need)
+                    return "walk-in passes unit " + std::to_string(j) + " at " + yards(Distance2d(q, mobs[j].pos));
+    }
+    return {};
+}
+
 // The first pack along the route that can be pulled cleanly, or nothing. Targets that
 // produced no usable spot are reported so the adapter can skip them after a while.
 inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Point> const& route, Rules const& rules,
@@ -311,9 +343,10 @@ inline AfterFight Judge(std::vector<Vitals> const& party)
 
 enum class Rest { Ready, Waiting, Stalled };
 
-// Wait for health and the healer's mana before the next pull. After 90 seconds a lower bar
-// is accepted; after three minutes without reaching it the adapter pauses.
-inline Rest Rested(std::vector<Vitals> const& party, std::chrono::seconds waited)
+// Wait for health and the healer's mana before the next pull. A boss gets a higher bar, since
+// a boss fight runs longer than a trash pull. After 90 seconds a lower bar is accepted; after
+// three minutes without reaching it the adapter pauses.
+inline Rest Rested(std::vector<Vitals> const& party, std::chrono::seconds waited, bool boss = false)
 {
     auto const meets = [&party](float health, float healerMana, float otherMana)
     {
@@ -323,7 +356,9 @@ inline Rest Rested(std::vector<Vitals> const& party, std::chrono::seconds waited
                 return false;
         return true;
     };
-    if (meets(70.0f, 70.0f, 40.0f) || (waited >= std::chrono::seconds(90) && meets(55.0f, 40.0f, 20.0f)))
+    bool const ready = boss ? meets(90.0f, 90.0f, 60.0f) || (waited >= std::chrono::seconds(90) && meets(80.0f, 70.0f, 40.0f)) :
+        meets(70.0f, 70.0f, 40.0f) || (waited >= std::chrono::seconds(90) && meets(55.0f, 40.0f, 20.0f));
+    if (ready)
         return Rest::Ready;
     return waited >= std::chrono::seconds(180) ? Rest::Stalled : Rest::Waiting;
 }
