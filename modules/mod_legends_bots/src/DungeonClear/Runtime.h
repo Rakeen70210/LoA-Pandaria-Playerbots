@@ -362,6 +362,24 @@ private:
         return group && !group->isRaidGroup() && !group->isBGGroup() && !group->isBFGroup() && !group->isLFGGroup();
     }
 
+    // The chat-order control rule: a bot the leader added (owned), or a managed random bot that
+    // joined the leader's party (a .legends recruit or a manual invite) and took the leader as master.
+    // Either way the bot's own playerbot security must let the leader give it every command.
+    static PlayerbotAI* Controlled(Player& leader, Player* bot)
+    {
+        PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+        if (!ai || !bot->GetSession() || !bot->GetSession()->IsBot() || ai->GetMaster() != &leader)
+            return nullptr;
+        PlayerbotMgr* owner = GET_PLAYERBOT_MGR(&leader);
+        bool const owned = owner && owner->GetPlayerBot(bot->GetGUID()) == bot;
+        bool const recruit = sRandomPlayerbotMgr->GetPlayerBot(bot->GetGUID()) == bot && sRandomPlayerbotMgr->IsRandomBot(bot);
+        if (!owned && !recruit)
+            return nullptr;
+        PlayerbotSecurity* security = ai->GetSecurity();
+        return security && security->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, true, &leader) &&
+            security->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, &leader) ? ai : nullptr;
+    }
+
     bool Start(ChatHandler& chat, Player& leader)
     {
         if (Sessions.size() >= 4)
@@ -396,7 +414,7 @@ private:
             member.name = player->GetName();
             PlayerbotAI* ai = GET_PLAYERBOT_AI(player);
             member.bot = player->GetSession() && player->GetSession()->IsBot() && ai;
-            if (member.bot && ai->GetMaster() != &leader)
+            if (member.bot && !Controlled(leader, player))
                 return Reply(chat, player->GetName() + " is a bot you do not control.");
             member.healer = PlayerBotSpec::IsHeal(player, true);
             healer |= member.healer;
@@ -556,8 +574,7 @@ private:
             }
             if (member.bot)
             {
-                PlayerbotAI* ai = GET_PLAYERBOT_AI(player);
-                if (!ai || ai->GetMaster() != leader)
+                if (!Controlled(*leader, player))
                 {
                     reason = "Dungeon Clear stopped: you no longer control " + member.name + ".";
                     return false;
@@ -737,8 +754,8 @@ private:
                     std::equal(name.begin(), name.end(), member->GetName().begin(),
                         [](char a, char b) { return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); }))
                     bot = member;
-        PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
-        if (!bot || !ai || !bot->GetSession() || !bot->GetSession()->IsBot() || ai->GetMaster() != &leader)
+        PlayerbotAI* ai = Controlled(leader, bot);
+        if (!ai)
             return Reply(chat, name + " is not a bot you control in your party.");
         if (PlayerBotSpec::IsTank(bot, true))
             return Reply(chat, bot->GetName() + " already tanks (" + SpecName(*bot) + "). Use .legends dungeon start.");
