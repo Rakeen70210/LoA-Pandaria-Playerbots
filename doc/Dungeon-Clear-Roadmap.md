@@ -73,6 +73,10 @@ Progress (Dec 11, evening): step 8's first kinds and most of steps 7 and 10 are 
 - **Regression runs.** Utgarde Keep (Normal), Tier 6 party: dungeon complete with no deaths in three runs (31, 32 and 32 pulls; the second with the test segments, the third with the final code); one run in between lost two bots to the add described above. Ragefire Chasm (Normal), level-16 party in quest gear, from the shipped rows: dungeon complete with no deaths in the last two runs (12 pulls and 7 unplanned fights each, the second with the final code), after one that paused in the hound tunnel. With the first clear (p0r20) that is three clean runs, but not three in a row.
 - **Phase 0 status.** Done on staging: steps 1, 3 (openers; crowd control not yet), 4, 5, 6, 9; step 2's standard and measurement; steps 7, 8 and 10 except the parts listed as open above; one Classic A dungeon (Ragefire Chasm). Open: Utgarde Keep at the in-bracket standard (Ingvar wipes a quest-geared party), three Ragefire Chasm clears in a row, and any in-client check. Nothing from Phase 0 is live yet.
 
+Progress (Dec 11, night): Phase 0 is live, and the 18 maps in the navmesh gap have tiles.
+- **Navmesh.** Each of the 18 maps had a navmesh header but no tiles. They are built from a single world model with no terrain files, and the original extraction wrote no tiles for them. Running `mmaps_generator` once per map on just that map's vmap data produced 90 tiles (3 to 10 per map) and new headers. On staging, a GM checked three spots per map, between 30 and 160 yards in from the entrance, with the bots' navmesh rules (`.legends dungeon path`). A ground path was found on 50 of the 54 legs, including the first leg in every map. Four legs found no full path; each ends 14 to 50 yards above or below where it starts: Blackfathom Deeps (a Murkshallow Snapclaw), Dire Maul (a Whip Lasher on the lower Warpwood level), the Underbog (a Fen Ray on the upper level) and the Arcatraz (Dalliah). It is not yet checked whether those are mesh gaps or spots off the mesh. This is geometry evidence only: no party has run these maps.
+- **Live.** The build of `9163659d` (byte for byte the staging-tested binary) is live with `LegendsBots.DungeonRoutes = 1`. The route tables were installed at startup and both routes load. The allowlist default runs Utgarde Keep (Normal) only; Ragefire Chasm stays off. The new navmesh files went in at the same restart. No in-client check yet.
+
 1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
 2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
 3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:
@@ -217,7 +221,7 @@ Steps:
 | 3 | Deadmines | 15–21 | 36 | 6 | cata-dm | B | Cata revamp |
 | 4 | Shadowfang Keep | 16–26 | 33 | 5 | cata-sfk | A | Cata revamp |
 | 5 | Blackfathom Deeps | 20–30 | 48 | 7 | none | B | Aku'mai gate opens after lighting the braziers |
-| 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A | no navmesh tiles yet |
+| 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A | navmesh tiles since Dec 11 (staging GM paths only) |
 | 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional; Thermaplugg buttons |
 | 8 | Scarlet Halls | 26–36 | 1001 | 3 | mop-sh | A | MoP revamp of Scarlet Monastery |
 | 9 | Scarlet Monastery | 28–38 | 1004 | 3 | mop-sm | A | MoP revamp |
