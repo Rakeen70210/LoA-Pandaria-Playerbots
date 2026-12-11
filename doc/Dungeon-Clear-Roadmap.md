@@ -28,7 +28,7 @@ Status: plan with your decisions of Dec 10 (see "Decisions"). Extends section 6 
 
 - **In scope:** every 5-player dungeon in the dungeon finder, **127 entries**. Normal: 27 Classic, 16 Burning Crusade, 16 Wrath, 7 Cataclysm, 6 Mists. Heroic: 16 Burning Crusade, 16 Wrath, 14 Cataclysm, 9 Mists.
 - **Out of scope:** raids, scenarios, holiday bosses and Proving Grounds.
-- **Order:** earliest to latest by dungeon-finder minimum level. All Normal dungeons come first, Classic through Mists. Heroics follow once every expansion's Normal set is done, again from Burning Crusade to Mists.
+- **Order:** earliest to latest by dungeon-finder minimum level. Each expansion's Heroics come right after that expansion's Normal set: Classic, then Burning Crusade Normal and Heroic, Wrath Normal and Heroic, Cataclysm Normal and Heroic, and Mists Normal and Heroic.
 - **Hard dungeons wait:** within an expansion, linear dungeons ship first. Dungeons built around scripted events or vehicles go to that expansion's "special mechanics" pass, so one hard dungeon does not block the rest. Every dungeon is in scope, vehicle dungeons included.
 
 ### Dungeon shapes
@@ -121,15 +121,18 @@ Dungeons without a bot strategy (most Classic dungeons, half of Burning Crusade,
 
 ## Phases after Phase 0
 
-| Phase | Content | Levels | Normal entries | Notes |
+| Phase | Content | Levels | Entries | Notes |
 |---|---|---|---|---|
-| 1 | Classic | 15–65 | 27 | A first: Ragefire Chasm, Stockade, Shadowfang Keep, Scarlet Halls, Scarlet Monastery, Razorfen Kraul. Then the B dungeons in level order. The shape C dungeons (Zul'Farrak, Blackrock Depths) come last. |
-| 2 | Burning Crusade | 58–75 | 16 | 12 A dungeons. Special mechanics: Blood Furnace, Arcatraz, Magisters' Terrace; then Durnholde and Dark Portal (shape C). |
-| 3 | Wrath | 68–80 | 15 + UK | Linear: Nexus, Old Kingdom, Drak'Tharon Keep, Halls of Lightning, Forge of Souls. Then Azjol-Nerub, Gundrak, Utgarde Pinnacle, Pit of Saron; then Violet Hold, Halls of Stone, Culling, Halls of Reflection (shape C); then Oculus and Trial of the Champion (shape D, `Vehicle` segment). |
-| 4 | Cataclysm | 80–85 | 7 | Linear: Blackrock Caverns, Stonecore, Grim Batol, Lost City. Then Throne of the Tides, Vortex Pinnacle, Halls of Origination. |
-| 5 | Mists | 85–90 | 6 | Linear: Jade Serpent, Shado-Pan, Niuzao. Then Stormstout, Mogu'shan Palace, Setting Sun. Every Mists dungeon already has a bot strategy. |
-| 6 | Heroic | 70 / 80 / 85 / 90 | 55 | After every Normal set is done: Burning Crusade, Wrath, Cataclysm, then Mists Heroics. Needs a gear factory for each tier. Includes the Heroic-only Cataclysm dungeons: Zul'Gurub, Zul'Aman, End Time, Well of Eternity, Hour of Twilight. |
-| 7 | Bot-only runs | all | all | Parties of bots alone, with no real player. See the next section. Starts once Phase 1 has shipped a few routes, and then follows the same route list. |
+| 1 | Classic | 15–65 | 27 | A first: Ragefire Chasm, Stockade, Shadowfang Keep, Scarlet Halls, Scarlet Monastery, Razorfen Kraul. Then the B dungeons in level order. The shape C dungeons (Zul'Farrak, Blackrock Depths) come last. Classic has no Heroics. |
+| 2 | Burning Crusade Normal | 58–75 | 16 | 12 A dungeons. Special mechanics: Blood Furnace, Arcatraz, Magisters' Terrace; then Durnholde and Dark Portal (shape C). |
+| 3 | Burning Crusade Heroic | 70 | 16 | Same routes with Heroic unit lists and tank spots. Needs the level-70 Heroic gear factory first. |
+| 4 | Wrath Normal | 68–80 | 15 + UK | Linear: Nexus, Old Kingdom, Drak'Tharon Keep, Halls of Lightning, Forge of Souls. Then Azjol-Nerub, Gundrak, Utgarde Pinnacle, Pit of Saron; then Violet Hold, Halls of Stone, Culling, Halls of Reflection (shape C); then Oculus and Trial of the Champion (shape D, `Vehicle` segment). |
+| 5 | Wrath Heroic | 80 | 16 | Includes Utgarde Keep Heroic (the level 80 / item level 180 bar). Needs the level-80 gear factory. |
+| 6 | Cataclysm Normal | 80–85 | 7 | Linear: Blackrock Caverns, Stonecore, Grim Batol, Lost City. Then Throne of the Tides, Vortex Pinnacle, Halls of Origination. |
+| 7 | Cataclysm Heroic | 85 | 14 | The 7 above, plus Heroic Deadmines and Shadowfang Keep, and the Heroic-only Zul'Gurub, Zul'Aman, End Time, Well of Eternity and Hour of Twilight. Needs the level-85 gear factory. |
+| 8 | Mists Normal | 85–90 | 6 | Linear: Jade Serpent, Shado-Pan, Niuzao. Then Stormstout, Mogu'shan Palace, Setting Sun. Every Mists dungeon already has a bot strategy. |
+| 9 | Mists Heroic | 90 | 9 | The 6 above, plus Heroic Scholomance, Scarlet Halls and Scarlet Monastery. Needs the level-90 gear factory. |
+| 10 | Bot-only runs | all | all | Parties of bots alone, with no real player. See the next section. Starts once Phase 1 has shipped a few routes, and then follows the same route list. |
 
 ### Effort (rough guess, not measured)
 
@@ -175,7 +178,7 @@ Steps:
 
 ## Decisions (Dec 10)
 
-1. **Heroic timing:** Heroic after every expansion's Normal set is done.
+1. **Heroic timing:** each expansion's Heroics right after its Normal set.
 2. **Vehicle dungeons:** supported (Oculus, Trial of the Champion), via a `Vehicle` segment kind.
 3. **Route format:** a database table for now. Compile into the server once everything is tested.
 4. **Who plays:** your own character, a low-level character with bots from `.legends recruit`, or bots completely on their own (bot-only runs).
