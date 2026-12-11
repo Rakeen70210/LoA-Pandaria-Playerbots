@@ -1717,6 +1717,7 @@ private:
         {
             session.waiting = session.plannedFight ? "planned pull" : "unplanned fight";
             Support(session, tank, now);
+            Rescue(session, tank, now);
             if (now >= session.nextNotice)
             {
                 session.nextNotice = now + 3s;
@@ -1728,6 +1729,43 @@ private:
             if (!member.tank)
                 member.destination.reset();
         Enter(session, State::Recover);
+    }
+
+    // A unit hitting someone in the party while the tank has nothing to fight (an add that went straight for the
+    // healer, say) never gets the tank's attention from the bots' own combat logic: the tank opens on it.
+    void Rescue(Session& session, Player& tank, Clock::time_point now)
+    {
+        if (!tank.IsAlive() || tank.GetVictim() || now < session.nextCast || tank.IsNonMeleeSpellCasted(false))
+            return;
+        Unit* loose = nullptr;
+        std::string victim;
+        for (Member const& member : session.members)
+            if (Player* player = member.tank ? nullptr : ObjectAccessor::FindConnectedPlayer(member.guid))
+                for (Unit* attacker : player->getAttackers())
+                    if (attacker->IsAlive() && attacker->GetTypeId() == TYPEID_UNIT && tank.IsValidAttackTarget(attacker) &&
+                        (!loose || tank.GetDistance(attacker) < tank.GetDistance(loose)))
+                    {
+                        loose = attacker;
+                        victim = member.name;
+                    }
+        PlayerbotAI* ai = GET_PLAYERBOT_AI(&tank);
+        if (!loose || !ai)
+            return;
+        session.nextCast = now + 1500ms;
+        for (Opener const& opener : KnownOpeners(tank))
+            if (tank.GetSpellHistory()->IsReady(opener.spell) && ai->CastSpell(opener.spell, loose))
+            {
+                TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s cast %s on %s, which was hitting %s", session.leader.ToString().c_str(),
+                    tank.GetName().c_str(), opener.name, loose->GetName().c_str(), victim.c_str());
+                return;
+            }
+        // No opener ready (or in reach): attack it, so the tank's own combat logic takes over.
+        if (tank.Attack(loose, true))
+        {
+            tank.GetMotionMaster()->MoveChase(loose);
+            TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s attacks %s, which was hitting %s", session.leader.ToString().c_str(),
+                tank.GetName().c_str(), loose->GetName().c_str(), victim.c_str());
+        }
     }
 
     // Healer and ranged bots that are out of reach or sight of the tank close to 15 yards of it.
