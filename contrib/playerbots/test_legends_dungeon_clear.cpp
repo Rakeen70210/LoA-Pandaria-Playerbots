@@ -1,10 +1,16 @@
 // Policy test for Legends Dungeon Clear (modules/mod_legends_bots/src/DungeonClear/Planner.h).
-// Build: g++ -std=c++17 -Wall -Wextra -Werror contrib/playerbots/test_legends_dungeon_clear.cpp -o /tmp/t && /tmp/t
+// Also checks route assembly (Route.h) against the shipped route rows,
+// modules/mod_legends_bots/data/sql/world/DungeonRoutes/install.sql.
+// Build from the repository root:
+//   g++ -std=c++17 -Wall -Wextra -Werror contrib/playerbots/test_legends_dungeon_clear.cpp -o /tmp/t && /tmp/t
 #include "../../modules/mod_legends_bots/src/DungeonClear/Planner.h"
 #include "../../modules/mod_legends_bots/src/DungeonClear/Route.h"
 
 #include <cassert>
 #include <cmath>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 using namespace LegendsBots::DungeonClear;
 using namespace std::chrono_literals;
@@ -42,8 +48,197 @@ std::function<std::vector<Candidate>(Mob const&)> Straight(std::vector<Point> co
 bool Clear(Point const&, Mob const&) { return true; }
 }
 
+// The value tuples of every `INSERT INTO `table` ... VALUES (...), (...);` in a SQL file.
+// Enough SQL for the route rows: numbers and single-quoted strings with backslash escapes.
+std::vector<std::vector<std::string>> Rows(std::string const& sql, std::string const& table)
+{
+    std::vector<std::vector<std::string>> rows;
+    std::string const head = "INSERT INTO `" + table + "`";
+    for (size_t at = sql.find(head); at != std::string::npos; at = sql.find(head, at + 1))
+    {
+        size_t i = sql.find("VALUES", at) + 6;
+        while (i < sql.size() && sql[i] != ';')
+        {
+            if (sql[i] != '(')
+            {
+                ++i;
+                continue;
+            }
+            std::vector<std::string> row;
+            std::string field;
+            bool quoted = false;
+            for (++i; i < sql.size(); ++i)
+            {
+                char const c = sql[i];
+                if (quoted)
+                {
+                    if (c == '\\')
+                        field += sql[++i];
+                    else if (c == '\'')
+                        quoted = false;
+                    else
+                        field += c;
+                }
+                else if (c == '\'')
+                    quoted = true;
+                else if (c == ',' || c == ')')
+                {
+                    row.push_back(field);
+                    field.clear();
+                    if (c == ')')
+                        break;
+                }
+                else if (c != ' ' && c != '\n')
+                    field += c;
+            }
+            rows.push_back(row);
+            ++i;
+        }
+    }
+    return rows;
+}
+
+uint32_t U(std::string const& s) { return uint32_t(std::stoul(s)); }
+float F(std::string const& s) { return std::stof(s); }
+
+Assembly ShippedRoutes()
+{
+    std::ifstream file("modules/mod_legends_bots/data/sql/world/DungeonRoutes/install.sql");
+    assert(file && "run from the repository root");
+    std::string const sql{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    std::vector<RouteRow> routes;
+    for (auto const& r : Rows(sql, "legends_dungeon_route"))
+        routes.push_back({U(r[0]), U(r[1]), U(r[2]), r[3], U(r[4]), U(r[5]) != 0});
+    std::vector<SegmentRow> segments;
+    for (auto const& r : Rows(sql, "legends_dungeon_segment"))
+        segments.push_back({U(r[0]), U(r[1]), r[2], r[3], F(r[4]), U(r[5]), {F(r[6]), F(r[7]), F(r[8])},
+            {F(r[9]), F(r[10]), F(r[11])}, F(r[12]), U(r[13])});
+    std::vector<PointRow> points;
+    for (auto const& r : Rows(sql, "legends_dungeon_point"))
+        points.push_back({U(r[0]), U(r[1]), U(r[2]), {F(r[3]), F(r[4]), F(r[5])}});
+    std::vector<UnitRow> units;
+    for (auto const& r : Rows(sql, "legends_dungeon_unit"))
+        units.push_back({U(r[0]), U(r[1]), U(r[2]), r[3]});
+    return Assemble(routes, segments, points, units);
+}
+
+bool Mentions(std::vector<std::string> const& problems, std::string const& text)
+{
+    for (std::string const& problem : problems)
+        if (problem.find(text) != std::string::npos)
+            return true;
+    return false;
+}
+
+void TestRouteRows()
+{
+    // The shipped rows: one clean route, Utgarde Keep (Normal), exactly as accepted on staging.
+    Assembly const shipped = ShippedRoutes();
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 1);
+    Route const& uk = shipped.routes.front();
+    assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 5);
+    assert(uk.segments[0].anchors.size() == 3 && uk.segments[1].anchors.size() == 10 && uk.segments[2].anchors.size() == 24);
+    assert(uk.segments[0].anchors[0].x == 157.878f && uk.segments[0].anchors[0].y == -84.7025f && uk.segments[0].corridor == 32.0f);
+    assert((uk.segments[0].entries == std::vector<uint32_t>{23961, 24078, 24079, 24080, 24137}));
+    assert((uk.segments[2].avoid == std::vector<uint32_t>{23953}) && uk.segments[2].entries.size() == 8);
+    Segment const& keleseth = uk.segments[3];
+    assert(keleseth.kind == SegmentKind::Boss && keleseth.boss == 23953 && keleseth.encounterData == 2 &&
+        keleseth.tankSpot.x == 222.0f && keleseth.partySpot.y == 208.9f && keleseth.pullRange == 29.0f);
+    assert(uk.segments[4].name == "Prince Keleseth's room" && uk.segments[4].anchors.size() == 3);
+
+    // Each kind of broken row refuses its whole route with a reason; good routes still load.
+    RouteRow const good{7, 33, 1, "Good", 15, true};
+    SegmentRow const path{7, 0, "hall", "path", 20.0f, 0, {}, {}, 0.0f, 0};
+    std::vector<PointRow> const line{{7, 0, 0, {0, 0, 0}}, {7, 0, 1, {50, 0, 0}}};
+    auto const one = [&](RouteRow route, std::vector<SegmentRow> segments, std::vector<PointRow> points, std::vector<UnitRow> units)
+    {
+        Assembly a = Assemble({route, good}, segments, points, units);
+        return a;
+    };
+    std::vector<SegmentRow> const twoRoutes{path, {9, 0, "hall", "path", 20.0f, 0, {}, {}, 0.0f, 0}};
+    std::vector<PointRow> twoLines = line;
+    twoLines.push_back({9, 0, 0, {0, 0, 0}});
+    twoLines.push_back({9, 0, 1, {30, 0, 0}});
+    RouteRow bad{9, 34, 1, "Bad", 20, true};
+
+    Assembly a = one(bad, twoRoutes, twoLines, {});
+    assert(a.routes.size() == 2 && a.problems.empty());
+
+    a = one(bad, twoRoutes, twoLines, {{9, 0, 100, "pull"}, {9, 0, 100, "avoid"}});
+    assert(a.routes.size() == 1 && a.routes[0].id == 7 && Mentions(a.problems, "route 9 (Bad): segment 0 (hall): unit 100 is both pulled and avoided"));
+
+    a = one(bad, twoRoutes, twoLines, {{9, 0, 100, "guard"}});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "unknown role 'guard'"));
+
+    std::vector<SegmentRow> withBoss = twoRoutes;
+    withBoss.push_back({9, 1, "Boss", "boss", 0.0f, 100, {5, 0, 0}, {15, 0, 0}, 29.0f, 1});
+    a = one(bad, withBoss, twoLines, {{9, 0, 100, "pull"}});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "unit 100 is a boss of this route"));
+    a = one(bad, withBoss, twoLines, {{9, 0, 101, "pull"}, {9, 1, 100, "avoid"}});
+    assert(a.routes.size() == 2 && a.routes[1].id == 9 && a.routes[1].segments[1].kind == SegmentKind::Boss);
+
+    std::vector<SegmentRow> gap = twoRoutes;
+    gap.push_back({9, 2, "late", "path", 20.0f, 0, {}, {}, 0.0f, 0});
+    a = one(bad, gap, twoLines, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "without gaps"));
+
+    std::vector<SegmentRow> wrongKind = twoRoutes;
+    wrongKind[1].kind = "door";
+    a = one(bad, wrongKind, twoLines, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "unknown kind 'door'"));
+
+    std::vector<PointRow> shortLine = line;
+    shortLine.push_back({9, 0, 0, {0, 0, 0}});
+    a = one(bad, twoRoutes, shortLine, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "a path needs at least two points"));
+
+    std::vector<PointRow> farLine = line;
+    farLine.push_back({9, 0, 0, {0, 0, 0}});
+    farLine.push_back({9, 0, 1, {500, 0, 0}});
+    a = one(bad, twoRoutes, farLine, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "over 400 yards apart"));
+
+    std::vector<SegmentRow> wide = twoRoutes;
+    wide[1].corridor = 90.0f;
+    a = one(bad, wide, twoLines, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "corridor must be 5-60 yards"));
+
+    std::vector<SegmentRow> spotless = twoRoutes;
+    spotless.push_back({9, 1, "Boss", "boss", 0.0f, 100, {}, {}, 29.0f, 1});
+    a = one(bad, spotless, twoLines, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "needs a tank spot and a party spot"));
+
+    RouteRow sameMap = bad;
+    sameMap.map = 33;
+    a = one(sameMap, twoRoutes, twoLines, {});
+    assert(a.routes.size() == 1 && a.routes[0].id == 7 && Mentions(a.problems, "already has route 7"));
+
+    RouteRow off = bad;
+    off.enabled = false;
+    a = one(off, twoRoutes, twoLines, {});
+    assert(a.routes.size() == 1 && a.disabled == std::vector<uint32_t>{9} && a.problems.empty());
+
+    RouteRow young = bad;
+    young.minLevel = 0;
+    a = one(young, twoRoutes, twoLines, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "minimum level must be 1-90"));
+
+    a = one(bad, twoRoutes, twoLines, {{12, 0, 5, "pull"}});
+    assert(a.routes.size() == 2 && Mentions(a.problems, "legends_dungeon_unit rows refer to missing route 12"));
+
+    a = one(bad, {path}, line, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "route 9 (Bad): has no segments"));
+
+    // LegendsBots.DungeonClear.Routes
+    RouteFilter filter = ParseRouteFilter("574:1, 36:1 bogus 1:x");
+    assert(!filter.all && filter.Allows(574, 1) && filter.Allows(36, 1) && !filter.Allows(574, 2) && filter.problems.size() == 2);
+    assert(ParseRouteFilter("*").Allows(1, 2) && ParseRouteFilter("").pairs.empty() && !ParseRouteFilter("").Allows(574, 1));
+}
+
 int main()
 {
+    TestRouteRows();
+
     // Geometry helpers.
     std::vector<Point> const line{{0, 0, 0}, {10, 0, 0}};
     std::vector<Point> const samples = Sample(line, 1.0f);
@@ -53,9 +248,8 @@ int main()
     assert(Nearest(samples, {6.2f, 3.0f, 0.0f}) == 6);
 
     // Utgarde Keep (Normal) entrance section, from the staging world data.
-    Route const* uk = FindRoute(574, 1);
-    assert(uk && uk->segments.size() == 5 && !FindRoute(574, 2));
-    Segment const& entrance = uk->segments.front();
+    Assembly const shipped = ShippedRoutes();
+    Segment const& entrance = shipped.routes.front().segments.front();
     std::vector<Point> const route = Sample(entrance.anchors);
     Point const tank{157.878f, -84.7025f, 12.5537f};
     Rules rules;
@@ -164,5 +358,34 @@ int main()
     assert(Rested({tankAlive, healerAlive, dps}, 120s) == Rest::Waiting);
     assert(Rested({tankAlive, healerAlive, dps}, 181s) == Rest::Stalled);
     assert(Rested({tankAlive, dead}, 0s) == Rest::Waiting);
+
+    // Body pulls: the tank walks on from the spot to the target, so a unit beside that
+    // stretch (but clear of the spot itself) rules the spot out.
+    {
+        Rules body;
+        std::vector<Mob> field{{1, {0, 0, 0}, true, false}, {2, {5, 20, 0}, false, false}};
+        Candidate spot;
+        spot.spot = {24, 0, 0};
+        spot.walk = Sample({{40, 0, 0}, {24, 0, 0}});
+        assert(Isolated(spot, field, 0, {0}, body));
+        body.bodyPull = true;
+        assert(!Isolated(spot, field, 0, {0}, body));
+        field[1].pos = {5, 30, 0};
+        assert(Isolated(spot, field, 0, {0}, body));
+        // Pack members next to the target do not count.
+        field.push_back({3, {3, 3, 0}, true, false});
+        assert(Isolated(spot, field, 0, {0, 2}, body));
+    }
+
+    // Openers by class and level (SpellLevels.dbc), best first; other classes cannot tank.
+    assert(Openers(1).size() == 2 && Openers(1)[0].spell == 57755 && Openers(1)[1].level == 12);
+    assert(Openers(2).back().spell == 20271 && Openers(2).back().level == 5);
+    assert(Openers(11).back().spell == 8921 && Openers(10).front().spell == 115546);
+    assert(Openers(6).front().spell == 56222);
+    assert(CanTankClass(1) && CanTankClass(2) && CanTankClass(6) && CanTankClass(10) && CanTankClass(11));
+    assert(!CanTankClass(3) && !CanTankClass(4) && !CanTankClass(5) && !CanTankClass(7) && !CanTankClass(8) && !CanTankClass(9));
+    for (uint8_t c : {1, 2, 6, 10, 11})
+        for (size_t i = 0; i < Openers(c).size(); ++i)
+            assert(Openers(c)[i].level >= 1 && Openers(c)[i].level <= 90 && Openers(c)[i].name);
     return 0;
 }

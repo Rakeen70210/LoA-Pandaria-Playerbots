@@ -54,6 +54,8 @@ The tables tag each dungeon from its known design. This is a guess until the dun
 
 ## Phase 0: make each new dungeon cheap (before any second dungeon)
 
+Progress (Dec 10): steps 3 (openers and body pulls; crowd control not yet), 4 (route tables), 6 (respec offer) and 9 (route list) are done and accepted on staging for Utgarde Keep with a warrior tank. Step 5 needs no code for recruited bots (they take the leader as master, so `start` accepts them); a staging run with recruited random bots is still open, and the leaderless session is left for the bot-only phase. Steps 1, 2, 7, 8 and 10 are next.
+
 1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
 2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
 3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:

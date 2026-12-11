@@ -118,6 +118,7 @@ struct Rules
     float corridor = 26.0f;        // pull targets lie this close to the route...
     float corridorHeight = 5.0f;   // ...on the route's floor
     float partyBack = 14.0f;       // the party waits this far back along the tank's walk
+    bool bodyPull = false;         // no ranged pull: the tank walks on from the spot to the target
 };
 
 struct Mob
@@ -194,6 +195,9 @@ inline bool Isolated(Candidate const& candidate, std::vector<Mob> const& mobs, s
     if (candidate.walk.empty() || range < rules.minThrow || range > rules.maxThrow ||
         std::fabs(candidate.spot.z - mobs[target].pos.z) > rules.otherFloor)
         return false;
+    // A body pull carries on from the spot to the target, so nothing outside the pack may
+    // be near that last stretch either.
+    std::vector<Point> const onward = rules.bodyPull ? Sample({candidate.spot, mobs[target].pos}) : std::vector<Point>{};
     for (size_t j = 0; j < mobs.size(); ++j)
     {
         bool const inPack = std::find(pack.begin(), pack.end(), j) != pack.end();
@@ -203,8 +207,47 @@ inline bool Isolated(Candidate const& candidate, std::vector<Mob> const& mobs, s
         for (Point const& q : candidate.walk)
             if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < limit)
                 return false;
+        if (!inPack)
+            for (Point const& q : onward)
+                if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < need)
+                    return false;
     }
     return true;
+}
+
+// Ranged pull openers in order of preference; the tank uses the first it knows and has ready.
+// Learn levels from the 5.4.8 client's SpellLevels.dbc. A tank that knows none of them
+// (a warrior below 12, a monk below 14) walks in instead: Rules::bodyPull.
+struct Opener
+{
+    uint32_t spell;
+    uint8_t level;
+    char const* name;
+};
+
+inline std::vector<Opener> const& Openers(uint8_t playerClass)
+{
+    // Class ids as in SharedDefines.h: warrior 1, paladin 2, death knight 6, monk 10, druid 11.
+    static std::vector<Opener> const none;
+    static std::vector<Opener> const warrior{{57755, 22, "Heroic Throw"}, {355, 12, "Taunt"}};
+    static std::vector<Opener> const paladin{{31935, 10, "Avenger's Shield"}, {62124, 15, "Reckoning"}, {20271, 5, "Judgment"}};
+    static std::vector<Opener> const deathKnight{{56222, 58, "Dark Command"}, {49576, 55, "Death Grip"}, {45477, 55, "Icy Touch"}};
+    static std::vector<Opener> const monk{{115546, 14, "Provoke"}};
+    static std::vector<Opener> const druid{{770, 28, "Faerie Fire"}, {6795, 8, "Growl"}, {8921, 3, "Moonfire"}};
+    switch (playerClass)
+    {
+        case 1: return warrior;
+        case 2: return paladin;
+        case 6: return deathKnight;
+        case 10: return monk;
+        case 11: return druid;
+        default: return none;
+    }
+}
+
+inline bool CanTankClass(uint8_t playerClass)
+{
+    return !Openers(playerClass).empty();
 }
 
 // The first pack along the route that can be pulled cleanly, or nothing. Targets that

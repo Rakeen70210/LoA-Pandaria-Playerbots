@@ -38,9 +38,19 @@ LegendsBots.CompanionMemory = 0
 LegendsBots.Guide = 0
 
 # Tank-led Dungeon Clear pilot (reloadable; disabling stops running sessions).
-# The party leader runs `.legends dungeon start|status|pause|resume|stop`. A bot tank
-# the leader controls walks the route, pulls one isolated pack at a time from range
-# and lets the bots fight with their own strategies. Supported route only:
-# Utgarde Keep (Normal), entrance to Prince Keleseth's room. Requires
-# LegendsBots.Enable and AiPlayerbot.Enabled.
+# The party leader runs `.legends dungeon start|status|pause|resume|stop|routes`. A
+# bot tank the leader controls walks the route, pulls one isolated pack at a time
+# from range and lets the bots fight with their own strategies. Requires
+# LegendsBots.Enable, AiPlayerbot.Enabled and the route tables below.
 LegendsBots.DungeonClear = 0
+
+# World DB route tables legends_dungeon_* (restart required). The module owns them:
+# switching this on installs the routes accepted on staging, switching it off drops
+# the tables. Routes are re-read and checked on .reload config; a broken route is
+# refused with a log line, and running sessions keep the route they started with.
+LegendsBots.DungeonRoutes = 0
+
+# Routes Dungeon Clear may run (reloadable): map:difficulty pairs separated by commas
+# or spaces, or * for every loaded route. 574:1 is Utgarde Keep (Normal), entrance to
+# Prince Keleseth's room.
+LegendsBots.DungeonClear.Routes = 574:1

@@ -12,23 +12,31 @@
 #include "Chat.h"
 #include "Config.h"
 #include "Creature.h"
+#include "DatabaseEnv.h"
+#include "DBCStores.h"
 #include "Group.h"
 #include "InstanceScript.h"
+#include "Item.h"
 #include "Log.h"
 #include "Map.h"
 #include "MoveSpline.h"
+#include "ModuleContent.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "PathGenerator.h"
 #include "Player.h"
+#include "PlayerbotAIConfig.h"
 #include "PlayerbotSpec.h"
 #include "Playerbots.h"
 #include "SpellHistory.h"
 #include "WorldSession.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -46,26 +54,24 @@ inline Point At(WorldObject const& object)
     return {object.GetPositionX(), object.GetPositionY(), object.GetPositionZ()};
 }
 
-// Ranged pulls: the first known and ready spell is used.
-inline std::vector<uint32> PullSpells(uint8 playerClass)
+static_assert(CLASS_WARRIOR == 1 && CLASS_PALADIN == 2 && CLASS_DEATH_KNIGHT == 6 && CLASS_MONK == 10 && CLASS_DRUID == 11,
+    "Planner.h Openers() uses these class ids");
+
+// The ranged openers this tank knows at its level, best first; empty means a body pull.
+inline std::vector<Opener> KnownOpeners(Player& tank)
 {
-    switch (playerClass)
-    {
-        case CLASS_WARRIOR:      return {57755, 355};    // Heroic Throw, Taunt
-        case CLASS_PALADIN:      return {62124, 31935};  // Reckoning, Avenger's Shield
-        case CLASS_DEATH_KNIGHT: return {56222};         // Dark Command
-        case CLASS_DRUID:        return {6795, 770};     // Growl, Faerie Fire
-        case CLASS_MONK:         return {115546};        // Provoke
-        default:                 return {};
-    }
+    std::vector<Opener> known;
+    for (Opener const& opener : Openers(tank.GetClass()))
+        if (tank.HasSpell(opener.spell))
+            known.push_back(opener);
+    return known;
 }
 
-inline bool KnowsPull(Player& tank)
+inline std::string PullDescription(Player& tank)
 {
-    for (uint32 spell : PullSpells(tank.GetClass()))
-        if (tank.HasSpell(spell))
-            return true;
-    return false;
+    std::vector<Opener> const known = KnownOpeners(tank);
+    return known.empty() ? tank.GetName() + " has no ranged pull at level " + std::to_string(tank.GetLevel()) +
+        " and walks in to pull" : tank.GetName() + " pulls with " + known.front().name;
 }
 
 // A walkable ground path on the navmesh, or nothing.
@@ -94,14 +100,102 @@ public:
             while (!Sessions.empty())
                 End(Sessions.begin()->second, "Dungeon Clear was disabled.");
         TC_LOG_INFO("server.loading", "mod_legends_bots: Dungeon Clear %s", Enabled ? "enabled" : "disabled");
+        LoadRoutes();
     }
 
-    bool Command(ChatHandler& chat, std::string_view verb)
+    // Reads and checks the route tables; running sessions keep the route they started with.
+    void LoadRoutes()
+    {
+        Loaded.clear();
+        Filter = ParseRouteFilter(sConfigMgr->GetStringDefault("LegendsBots.DungeonClear.Routes", "574:1"));
+        for (std::string const& problem : Filter.problems)
+            TC_LOG_ERROR("server.loading", "mod_legends_bots: LegendsBots.DungeonClear.Routes: %s", problem.c_str());
+        if (!Enabled)
+            return;
+        bool installed = false;
+        for (ModuleContentStatus const& status : ModuleContent::GetStatus())
+            if (status.Feature->Module == "mod_legends_bots" && status.Feature->Name == "DungeonRoutes")
+                installed = status.Enabled && status.Applied;
+        if (!installed)
+        {
+            TC_LOG_ERROR("server.loading", "mod_legends_bots: Dungeon Clear has no routes: the route tables are not installed "
+                "(LegendsBots.DungeonRoutes = 1 and a restart install them).");
+            return;
+        }
+
+        std::vector<RouteRow> routes;
+        std::vector<SegmentRow> segments;
+        std::vector<PointRow> points;
+        std::vector<UnitRow> units;
+        if (QueryResult result = WorldDatabase.Query("SELECT `id`, `map`, `difficulty`, `name`, `min_level`, `enabled` FROM `legends_dungeon_route`"))
+            do
+            {
+                Field* f = result->Fetch();
+                routes.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetUInt32(), f[3].GetString(), f[4].GetUInt32(), f[5].GetUInt32() != 0});
+            } while (result->NextRow());
+        if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, "
+            "`tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data` FROM `legends_dungeon_segment`"))
+            do
+            {
+                Field* f = result->Fetch();
+                segments.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetString(), f[3].GetString(), f[4].GetFloat(),
+                    f[5].GetUInt32(), {f[6].GetFloat(), f[7].GetFloat(), f[8].GetFloat()},
+                    {f[9].GetFloat(), f[10].GetFloat(), f[11].GetFloat()}, f[12].GetFloat(), f[13].GetUInt32()});
+            } while (result->NextRow());
+        if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `point`, `x`, `y`, `z` FROM `legends_dungeon_point`"))
+            do
+            {
+                Field* f = result->Fetch();
+                points.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetUInt32(), {f[3].GetFloat(), f[4].GetFloat(), f[5].GetFloat()}});
+            } while (result->NextRow());
+        if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `entry`, `role` FROM `legends_dungeon_unit`"))
+            do
+            {
+                Field* f = result->Fetch();
+                units.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetUInt32(), f[3].GetString()});
+            } while (result->NextRow());
+
+        Assembly assembly = Assemble(routes, segments, points, units);
+        for (std::string const& problem : assembly.problems)
+            TC_LOG_ERROR("server.loading", "mod_legends_bots: Dungeon Clear refused %s", problem.c_str());
+        for (Route& route : assembly.routes)
+        {
+            std::vector<std::string> problems = GameChecks(route);
+            for (std::string const& problem : problems)
+                TC_LOG_ERROR("server.loading", "mod_legends_bots: Dungeon Clear refused %s: %s", Describe(route.id, route.name).c_str(), problem.c_str());
+            if (problems.empty())
+                Loaded.push_back(std::make_shared<Route const>(std::move(route)));
+        }
+        std::string allowed;
+        for (auto const& route : Loaded)
+            if (Filter.Allows(route->map, route->difficulty))
+                allowed += (allowed.empty() ? "" : "; ") + route->name;
+        TC_LOG_INFO("server.loading", "mod_legends_bots: Dungeon Clear routes: %u loaded, %u switched off, %u refused; running: %s",
+            uint32(Loaded.size()), uint32(assembly.disabled.size()), uint32(routes.size() - Loaded.size() - assembly.disabled.size()),
+            allowed.empty() ? "none" : allowed.c_str());
+    }
+
+    bool Command(ChatHandler& chat, std::string_view args)
     {
         Player* leader = chat.GetSession()->GetPlayer();
         if (!Enabled || !sPlayerbotAIConfig->enabled || !leader || leader->GetSession()->IsBot() || GET_PLAYERBOT_AI(leader))
             return Reply(chat, "Legends Dungeon Clear is unavailable.");
+        std::vector<std::string> words;
+        {
+            std::istringstream in{std::string(args)};
+            for (std::string word; in >> word; )
+                words.push_back(word);
+        }
+        std::string const verb = words.empty() ? std::string() : words.front();
         auto it = Sessions.find(leader->GetGUID());
+        if (verb == "start" && words.size() > 1)
+        {
+            if (it != Sessions.end())
+                return Reply(chat, "Dungeon Clear is already running. Use status, pause, resume or stop.");
+            if (words[1] != "respec" || words.size() < 3 || words.size() > 4 || (words.size() == 4 && words[3] != "confirm"))
+                return Reply(chat, "Usage: .legends dungeon start, or .legends dungeon start respec <bot> [confirm]");
+            return Respec(chat, *leader, words[2], words.size() == 4);
+        }
         if (verb == "start")
             return it != Sessions.end() ? Reply(chat, "Dungeon Clear is already running. Use status, pause, resume or stop.") :
                 Start(chat, *leader);
@@ -124,7 +218,9 @@ public:
         }
         if (verb == "resume")
             return it == Sessions.end() ? Reply(chat, "Dungeon Clear is not running.") : Resume(chat, it->second, *leader);
-        return Reply(chat, "Usage: .legends dungeon start|status|pause|resume|stop");
+        if (verb == "routes")
+            return Reply(chat, "Dungeon Clear routes: " + Supported() + ".");
+        return Reply(chat, "Usage: .legends dungeon start|status|pause|resume|stop|routes, or start respec <bot> [confirm]");
     }
 
     void Update()
@@ -179,7 +275,7 @@ private:
         ObjectGuid group;
         uint32 mapId = 0;
         uint32 instanceId = 0;
-        Route const* route = nullptr;
+        std::shared_ptr<Route const> route;  // kept across route reloads
         size_t segment = 0;
         std::vector<std::vector<Point>> paths;
         std::vector<Member> members;
@@ -197,6 +293,7 @@ private:
         std::optional<Plan> plan;
         ObjectGuid pullTarget;
         uint32 pullKey = 0;
+        bool bodyPull = false;  // the tank knows no ranged opener (checked before each plan)
         uint8 approachFailures = 0;  // pull spots in a row the tank could not reach or pull from
         std::optional<Clock::time_point> firstCast;
         bool plannedFight = false;
@@ -273,14 +370,9 @@ private:
         if (!NormalParty(group) || !group->IsLeader(leader.GetGUID()))
             return Reply(chat, "Dungeon Clear needs you to lead a normal party (not a raid, battleground or dungeon finder group).");
         Map* map = leader.GetMap();
-        Route const* route = map ? FindRoute(map->GetId(), map->GetDifficulty()) : nullptr;
-        if (!route || !map->IsDungeon())
-        {
-            std::string supported;
-            for (Route const& entry : Routes())
-                supported += (supported.empty() ? "" : "; ") + std::string(entry.name);
-            return Reply(chat, "This dungeon or difficulty is not supported. Supported: " + supported + ".");
-        }
+        std::shared_ptr<Route const> route = map && map->IsDungeon() ? Find(map->GetId(), map->GetDifficulty()) : nullptr;
+        if (!route)
+            return Reply(chat, "This dungeon or difficulty is not supported. Supported: " + Supported() + ".");
 
         Session session;
         session.leader = leader.GetGUID();
@@ -318,9 +410,7 @@ private:
             session.members.push_back(member);
         }
         if (!tank)
-            return Reply(chat, "Dungeon Clear needs a bot tank that you control.");
-        if (!KnowsPull(*tank))
-            return Reply(chat, tank->GetName() + " has no ranged pull this pilot supports.");
+            return Reply(chat, NoTank(session));
         if (!healer)
             return Reply(chat, "Dungeon Clear needs a healer in the party.");
 
@@ -349,7 +439,7 @@ private:
         active.safe = At(*tank);
         Enter(active, State::Rest);
         Tell(active, std::string("started on ") + route->name + ". " + tank->GetName() + " leads, starting with " +
-            active.Current().name + ". Use .legends dungeon status, pause, resume or stop.");
+            active.Current().name + "; " + PullDescription(*tank) + ". Use .legends dungeon status, pause, resume or stop.");
         return true;
     }
 
@@ -564,7 +654,124 @@ private:
         Release(session);
         Tell(session, message);
         ObjectGuid const leader = session.leader;  // erasing invalidates `session`
+        auto respec = Respecs.find(leader);
+        if (respec != Respecs.end())
+        {
+            if (session.Find(respec->second.bot))
+                Tell(session, respec->second.name + " is still in its tank specialization. To switch it back, whisper it: " +
+                    respec->second.back);
+            Respecs.erase(respec);
+        }
         Sessions.erase(leader);
+    }
+
+    // Tank specialization of a class, and the playerbot premade name that selects it.
+    static std::optional<std::pair<ChrSpecializationEntry const*, std::string>> TankSpec(uint8 playerClass)
+    {
+        for (uint32 id : {uint32(SPEC_WARRIOR_PROTECTION), uint32(SPEC_PALADIN_PROTECTION), uint32(SPEC_DEATH_KNIGHT_BLOOD),
+            uint32(SPEC_MONK_BREWMASTER), uint32(SPEC_DRUID_GUARDIAN)})
+            if (ChrSpecializationEntry const* entry = sChrSpecializationStore.LookupEntry(id))
+                if (entry->classId == playerClass && entry->TabPage < MAX_SPECIALIZATIONS - 1 &&
+                    !sPlayerbotAIConfig->premadeSpecName[playerClass][entry->TabPage].empty())
+                    return std::make_pair(entry, sPlayerbotAIConfig->premadeSpecName[playerClass][entry->TabPage]);
+        return std::nullopt;
+    }
+
+    static std::string SpecName(Player& player)
+    {
+        ChrSpecializationEntry const* entry = sChrSpecializationStore.LookupEntry(uint32(player.GetSpecialization()));
+        return entry && entry->Name ? std::string(entry->Name) : std::string("no specialization");
+    }
+
+    static bool HasShield(Player& player)
+    {
+        Item* item = player.GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+        return proto && proto->Class == ITEM_CLASS_ARMOR && proto->SubClass == ITEM_SUBCLASS_ARMOR_SHIELD;
+    }
+
+    // Why this bot cannot be switched to tanking now, or empty.
+    static std::string RespecProblem(Player& bot)
+    {
+        if (!CanTankClass(bot.GetClass()) || !TankSpec(bot.GetClass()))
+            return bot.GetName() + " cannot tank (only warriors, paladins, death knights, monks and druids can).";
+        if (bot.GetLevel() < 10)
+            return bot.GetName() + " is below level 10 and cannot choose a specialization.";
+        if (!bot.IsAlive() || bot.IsInCombat())
+            return bot.GetName() + " must be alive and out of combat.";
+        if ((bot.GetClass() == CLASS_WARRIOR || bot.GetClass() == CLASS_PALADIN) && !HasShield(bot))
+            return bot.GetName() + " has no shield equipped; a Protection " + (bot.GetClass() == CLASS_WARRIOR ? "warrior" : "paladin") +
+                " needs one to tank. Equip one first.";
+        return {};
+    }
+
+    // The start reply when the party has no bot tank: name a bot that could switch, or say what to do instead.
+    std::string NoTank(Session& session)
+    {
+        std::string blocked;
+        for (Member const& member : session.members)
+        {
+            Player* bot = member.bot ? ObjectAccessor::FindPlayer(member.guid) : nullptr;
+            if (!bot || !CanTankClass(bot->GetClass()))
+                continue;
+            std::string const problem = RespecProblem(*bot);
+            if (problem.empty())
+                return "Dungeon Clear needs a bot tank. " + bot->GetName() + " (" + SpecName(*bot) + ") can switch to " +
+                    TankSpec(bot->GetClass())->first->Name + ": use .legends dungeon start respec " + bot->GetName() + ".";
+            if (blocked.empty())
+                blocked = " " + problem;
+        }
+        return "Dungeon Clear needs a bot tank, and no bot in the party can switch to tanking now." + blocked +
+            " Recruit a tank with .legends recruit before entering (it works outdoors), or lead the run yourself.";
+    }
+
+    bool Respec(ChatHandler& chat, Player& leader, std::string const& name, bool confirm)
+    {
+        Group* group = leader.GetGroup();
+        if (!NormalParty(group) || !group->IsLeader(leader.GetGUID()))
+            return Reply(chat, "Dungeon Clear needs you to lead a normal party (not a raid, battleground or dungeon finder group).");
+        Player* bot = nullptr;
+        for (auto const& slot : group->GetMemberSlots())
+            if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+                if (member != &leader && member->GetName().size() == name.size() &&
+                    std::equal(name.begin(), name.end(), member->GetName().begin(),
+                        [](char a, char b) { return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); }))
+                    bot = member;
+        PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+        if (!bot || !ai || !bot->GetSession() || !bot->GetSession()->IsBot() || ai->GetMaster() != &leader)
+            return Reply(chat, name + " is not a bot you control in your party.");
+        if (PlayerBotSpec::IsTank(bot, true))
+            return Reply(chat, bot->GetName() + " already tanks (" + SpecName(*bot) + "). Use .legends dungeon start.");
+        std::string const problem = RespecProblem(*bot);
+        if (!problem.empty())
+            return Reply(chat, problem);
+        auto const tank = TankSpec(bot->GetClass());
+        // A second talent group that is already the tank spec is switched to instead of relearned.
+        std::optional<uint8> group2;
+        if (bot->GetSpecsCount() > 1)
+            for (uint8 spec = 0; spec < bot->GetSpecsCount(); ++spec)
+                if (spec != bot->GetActiveSpec() && bot->GetTalentSpecialization(spec) == tank->first->Id)
+                    group2 = spec;
+        std::string const how = group2 ? "talents switch " + std::to_string(*group2 + 1) : "talents spec " + tank->second;
+        std::string const previous = SpecName(*bot);
+        ChrSpecializationEntry const* current = sChrSpecializationStore.LookupEntry(uint32(bot->GetSpecialization()));
+        std::string back = group2 ? "talents switch " + std::to_string(bot->GetActiveSpec() + 1) :
+            current && current->TabPage < MAX_SPECIALIZATIONS - 1 && !sPlayerbotAIConfig->premadeSpecName[bot->GetClass()][current->TabPage].empty() ?
+            "talents spec " + sPlayerbotAIConfig->premadeSpecName[bot->GetClass()][current->TabPage] : "talents spec list";
+        if (!confirm)
+            return Reply(chat, group2 ?
+                bot->GetName() + " will switch to its second talent group (" + tank->first->Name + "). Its current " + previous +
+                    " talents stay in the other group. Run .legends dungeon start respec " + bot->GetName() + " confirm to go ahead." :
+                bot->GetName() + " will change from " + previous + " to " + tank->first->Name + ", replacing its current talents. "
+                    "Run .legends dungeon start respec " + bot->GetName() + " confirm to go ahead.");
+        ai->DoSpecificAction("talents", Event("talents", how.substr(8), &leader), true);
+        if (!PlayerBotSpec::IsTank(bot, true))
+            return Reply(chat, bot->GetName() + " did not switch to " + tank->first->Name + ". Check its reply, or whisper it: " + how);
+        Respecs[leader.GetGUID()] = {bot->GetGUID(), bot->GetName(), back};
+        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s switched from %s to %s (%s)", leader.GetGUID().ToString().c_str(),
+            bot->GetName().c_str(), previous.c_str(), tank->first->Name, how.c_str());
+        return Reply(chat, bot->GetName() + " now tanks as " + tank->first->Name + ". Use .legends dungeon start. Afterwards, to switch it back, "
+            "whisper it: " + back);
     }
 
     static void Enter(Session& session, State state)
@@ -989,6 +1196,7 @@ private:
     void DoPlan(Session& session, Player& tank, Map& map, Clock::time_point now)
     {
         Segment const& segment = session.Current();
+        session.bodyPull = KnownOpeners(tank).empty();
         if (segment.kind == SegmentKind::Boss)
         {
             Creature* boss = FindBoss(map, segment.boss);
@@ -1011,7 +1219,8 @@ private:
             return;
         session.nextPlan = now + 2s;
 
-        Rules const rules = RulesFor(segment);
+        Rules rules = RulesFor(segment);
+        rules.bodyPull = session.bodyPull;
         std::map<uint64, Creature*> handles;
         std::vector<Mob> const mobs = Collect(session, tank, handles);
         std::vector<Point> const& route = session.paths[session.segment];
@@ -1148,7 +1357,7 @@ private:
                     }
         if (!session.firstCast)
             session.firstCast = now;
-        if (now - *session.firstCast > 8s)
+        if (now - *session.firstCast > (session.bodyPull ? 15s : 8s))
         {
             session.rejected.insert({target->GetGUID().GetRawValue(), session.pullKey});
             if (++session.approachFailures >= 3)
@@ -1160,17 +1369,37 @@ private:
             Enter(session, State::Plan);
             return;
         }
+        if (session.bodyPull)
+        {
+            // No ranged opener: walk the cleared line on to the target and hit it.
+            Member* tankMember = session.Tank();
+            if (!tankMember)
+                return;
+            if (tank.IsWithinMeleeRange(target))
+            {
+                if (tank.GetVictim() != target)
+                {
+                    tank.Attack(target, true);
+                    TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s body pulls %s", session.leader.ToString().c_str(),
+                        tank.GetName().c_str(), target->GetName().c_str());
+                }
+                return;
+            }
+            MoveTo(tank, *tankMember, At(*target), 2.0f);
+            return;
+        }
         if (now < session.nextCast)
             return;
         session.nextCast = now + 1500ms;
         PlayerbotAI* ai = GET_PLAYERBOT_AI(&tank);
         if (!ai || tank.IsNonMeleeSpellCasted(false))
             return;
-        for (uint32 spell : PullSpells(tank.GetClass()))
-            if (tank.HasSpell(spell) && tank.GetSpellHistory()->IsReady(spell) && ai->CastSpell(spell, target))
+        for (Opener const& opener : KnownOpeners(tank))
+            if (tank.GetSpellHistory()->IsReady(opener.spell) && ai->CastSpell(opener.spell, target))
             {
-                TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s cast %u on %s at %.1f yards",
-                    session.leader.ToString().c_str(), tank.GetName().c_str(), spell, target->GetName().c_str(), tank.GetDistance(target));
+                TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s cast %s (%u) on %s at %.1f yards",
+                    session.leader.ToString().c_str(), tank.GetName().c_str(), opener.name, opener.spell,
+                    target->GetName().c_str(), tank.GetDistance(target));
                 break;
             }
     }
@@ -1383,7 +1612,59 @@ private:
             Pause(session, std::string(segment.name) + " never came within reach of the pull spot.");
     }
 
+    // Checks that need game data: the map and difficulty exist, and every creature entry does.
+    static std::vector<std::string> GameChecks(Route const& route)
+    {
+        std::vector<std::string> problems;
+        MapEntry const* entry = sMapStore.LookupEntry(route.map);
+        if (!entry || !entry->IsDungeon())
+            problems.push_back("map " + std::to_string(route.map) + " is not a dungeon");
+        else if (!sDBCManager.GetMapDifficultyData(route.map, Difficulty(route.difficulty)))
+            problems.push_back("map " + std::to_string(route.map) + " has no difficulty " + std::to_string(route.difficulty));
+        for (size_t i = 0; i < route.segments.size(); ++i)
+        {
+            Segment const& segment = route.segments[i];
+            std::vector<uint32> entries = segment.entries;
+            entries.insert(entries.end(), segment.avoid.begin(), segment.avoid.end());
+            if (segment.boss)
+                entries.push_back(segment.boss);
+            for (uint32 creature : entries)
+                if (!sObjectMgr->GetCreatureTemplate(creature))
+                    problems.push_back("segment " + std::to_string(i) + ": creature " + std::to_string(creature) + " does not exist");
+        }
+        return problems;
+    }
+
+    std::shared_ptr<Route const> Find(uint32 map, uint32 difficulty) const
+    {
+        if (!Filter.Allows(map, difficulty))
+            return nullptr;
+        for (auto const& route : Loaded)
+            if (route->map == map && route->difficulty == difficulty)
+                return route;
+        return nullptr;
+    }
+
+    std::string Supported() const
+    {
+        std::string supported;
+        for (auto const& route : Loaded)
+            if (Filter.Allows(route->map, route->difficulty))
+                supported += (supported.empty() ? "" : "; ") + route->name;
+        return supported.empty() ? "none" : supported;
+    }
+
+    struct Respecced
+    {
+        ObjectGuid bot;
+        std::string name;
+        std::string back;  // the whisper that switches it back
+    };
+
     bool Enabled = false;
+    std::map<ObjectGuid, Respecced> Respecs;  // by leader: the bot switched to tank for the next run
+    std::vector<std::shared_ptr<Route const>> Loaded;
+    RouteFilter Filter;
     Clock::time_point NextTick;
     std::map<ObjectGuid, Session> Sessions;
 };

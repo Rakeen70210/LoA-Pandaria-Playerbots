@@ -1,9 +1,20 @@
 #ifndef LEGENDS_BOTS_DUNGEON_CLEAR_ROUTE_H
 #define LEGENDS_BOTS_DUNGEON_CLEAR_ROUTE_H
 
+// Dungeon Clear routes. They are stored in the world database (legends_dungeon_route,
+// _segment, _point and _unit; see data/sql/world/DungeonRoutes) and assembled and checked
+// here without game headers, so a broken route is refused with a reason instead of
+// misbehaving in an instance. The adapter adds the checks that need game data.
+
 #include "Planner.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -16,8 +27,8 @@ enum class SegmentKind { Path, Boss };
 // boss from a fixed tank spot once its patrol brings it within reach.
 struct Segment
 {
-    char const* name;
-    SegmentKind kind;
+    std::string name;
+    SegmentKind kind = SegmentKind::Path;
     std::vector<Point> anchors;
     std::vector<uint32_t> entries;
     std::vector<uint32_t> avoid;
@@ -29,65 +40,292 @@ struct Segment
     uint32_t encounterData = 0;  // InstanceScript::GetData(id) reads DONE once the boss is killed
 };
 
-inline Segment PathSegment(char const* name, std::vector<Point> anchors, std::vector<uint32_t> entries,
-    std::vector<uint32_t> avoid, float corridor)
-{
-    Segment segment{name, SegmentKind::Path, std::move(anchors), std::move(entries), std::move(avoid), corridor, 0, {}, {}, 0.0f, 0};
-    return segment;
-}
-
-inline Segment BossSegment(char const* name, uint32_t boss, Point tankSpot, Point partySpot, float pullRange, uint32_t encounterData)
-{
-    Segment segment{name, SegmentKind::Boss, {}, {}, {}, 0.0f, boss, tankSpot, partySpot, pullRange, encounterData};
-    return segment;
-}
-
 struct Route
 {
-    uint32_t map;
-    uint32_t difficulty;
-    char const* name;
-    uint8_t minLevel;
+    uint32_t id = 0;
+    uint32_t map = 0;
+    uint32_t difficulty = 0;
+    std::string name;
+    uint8_t minLevel = 0;
     std::vector<Segment> segments;
 };
 
-// Supported map and difficulty combinations. Each entry was cleared by an ordinary
-// five-player party on staging before it was added; see doc/WoW-Legends-Bot-Port-Plan.md.
-inline std::vector<Route> const& Routes()
+// Rows as stored in the world database.
+struct RouteRow
 {
-    static std::vector<Route> const routes = {
-        {574, 1, "Utgarde Keep (Normal), entrance to Prince Keleseth", 68, {
-            PathSegment("the entrance and first smithing room",
-                {{157.878f, -84.7025f, 12.5537f}, {213.882f, -70.958f, 24.679f}, {268.509f, -54.450f, 24.679f}},
-                {24137, 23961, 24078, 24079, 24080}, {}, 32.0f),
-            PathSegment("the forge corridor",
-                {{268.51f, -54.45f, 24.68f}, {290.02f, -47.01f, 24.68f}, {298.67f, -42.67f, 24.68f}, {320.0f, -21.33f, 22.75f},
-                 {341.33f, 0.0f, 24.52f}, {346.17f, 1.05f, 24.68f}, {369.60f, 53.60f, 24.68f}, {370.13f, 54.93f, 24.68f},
-                 {371.20f, 61.60f, 24.90f}, {374.67f, 89.60f, 30.74f}},
-                {24078, 24079, 24080}, {}, 26.0f),
-            PathSegment("the proto-drake hall",
-                {{374.67f, 89.60f, 30.74f}, {372.80f, 96.27f, 30.74f}, {372.27f, 97.07f, 30.75f}, {340.51f, 101.35f, 30.76f},
-                 {353.07f, 121.87f, 30.72f}, {353.87f, 126.13f, 30.74f}, {354.97f, 154.04f, 30.75f}, {340.00f, 161.60f, 30.78f},
-                 {313.37f, 169.89f, 32.34f}, {306.13f, 183.20f, 30.78f}, {305.87f, 184.53f, 30.78f}, {308.53f, 192.00f, 30.81f},
-                 {320.00f, 213.33f, 30.80f}, {322.93f, 214.93f, 30.80f}, {329.87f, 221.07f, 30.78f}, {329.87f, 223.73f, 30.78f},
-                 {326.93f, 233.07f, 30.74f}, {320.00f, 234.67f, 30.75f}, {317.33f, 235.47f, 30.75f}, {312.00f, 236.80f, 30.75f},
-                 {310.40f, 237.07f, 30.74f}, {274.93f, 230.13f, 42.66f}, {267.20f, 227.47f, 42.87f}, {240.00f, 211.26f, 41.83f}},
-                {24083, 24082, 23956, 23960, 23961, 24085, 24084, 24849}, {23953}, 26.0f),
-            BossSegment("Prince Keleseth", 23953, {222.0f, 200.5f, 41.14f}, {236.0f, 208.9f, 41.68f}, 29.0f, 2),
-            PathSegment("Prince Keleseth's room",
-                {{240.00f, 211.26f, 41.83f}, {213.81f, 195.63f, 40.82f}, {208.0f, 211.5f, 42.3f}},
-                {23956, 23960, 23961}, {23953}, 30.0f),
-        }},
-    };
-    return routes;
+    uint32_t id = 0;
+    uint32_t map = 0;
+    uint32_t difficulty = 0;
+    std::string name;
+    uint32_t minLevel = 0;
+    bool enabled = true;
+};
+
+struct SegmentRow
+{
+    uint32_t route = 0;
+    uint32_t segment = 0;
+    std::string name;
+    std::string kind;  // "path" or "boss"
+    float corridor = 0.0f;
+    uint32_t boss = 0;
+    Point tank;
+    Point party;
+    float pullRange = 0.0f;
+    uint32_t encounterData = 0;
+};
+
+struct PointRow
+{
+    uint32_t route = 0;
+    uint32_t segment = 0;
+    uint32_t point = 0;
+    Point at;
+};
+
+struct UnitRow
+{
+    uint32_t route = 0;
+    uint32_t segment = 0;
+    uint32_t entry = 0;
+    std::string role;  // "pull" or "avoid"
+};
+
+inline std::string Describe(uint32_t id, std::string const& name)
+{
+    return "route " + std::to_string(id) + (name.empty() ? std::string() : " (" + name + ")");
 }
 
-inline Route const* FindRoute(uint32_t map, uint32_t difficulty)
+// Structure rules every route must meet before it may run.
+inline std::vector<std::string> Check(Route const& route)
 {
-    for (Route const& route : Routes())
-        if (route.map == map && route.difficulty == difficulty)
-            return &route;
-    return nullptr;
+    std::vector<std::string> problems;
+    auto const fail = [&](std::string const& where, std::string const& what)
+    {
+        problems.push_back(where.empty() ? what : where + ": " + what);
+    };
+    if (route.name.empty())
+        fail("", "has no name");
+    if (route.minLevel < 1 || route.minLevel > 90)
+        fail("", "minimum level must be 1-90");
+    if (route.segments.empty())
+        fail("", "has no segments");
+    std::set<uint32_t> bosses;
+    for (Segment const& segment : route.segments)
+        if (segment.kind == SegmentKind::Boss && segment.boss)
+            bosses.insert(segment.boss);
+    for (size_t i = 0; i < route.segments.size(); ++i)
+    {
+        Segment const& segment = route.segments[i];
+        std::string const where = "segment " + std::to_string(i) + " (" + segment.name + ")";
+        if (segment.name.empty())
+            fail(where, "has no name");
+        for (uint32_t entry : segment.entries)
+        {
+            if (std::find(segment.avoid.begin(), segment.avoid.end(), entry) != segment.avoid.end())
+                fail(where, "unit " + std::to_string(entry) + " is both pulled and avoided");
+            if (bosses.count(entry))
+                fail(where, "unit " + std::to_string(entry) + " is a boss of this route and may not be pulled as trash");
+        }
+        if (segment.kind == SegmentKind::Path)
+        {
+            if (segment.anchors.size() < 2)
+                fail(where, "a path needs at least two points");
+            for (size_t k = 1; k < segment.anchors.size(); ++k)
+                if (Distance(segment.anchors[k - 1], segment.anchors[k]) > 400.0f)
+                    fail(where, "points " + std::to_string(k - 1) + " and " + std::to_string(k) + " are over 400 yards apart");
+            if (segment.corridor < 5.0f || segment.corridor > 60.0f)
+                fail(where, "corridor must be 5-60 yards");
+            if (segment.boss)
+                fail(where, "a path segment has no boss");
+        }
+        else
+        {
+            if (!segment.boss)
+                fail(where, "a boss segment needs a boss entry");
+            if (!segment.anchors.empty() || !segment.entries.empty())
+                fail(where, "a boss segment has no points or pulled units");
+            if (segment.pullRange < 5.0f || segment.pullRange > 40.0f)
+                fail(where, "pull range must be 5-40 yards");
+            Point const zero;
+            if (Distance(segment.tankSpot, zero) < 0.01f || Distance(segment.partySpot, zero) < 0.01f)
+                fail(where, "a boss segment needs a tank spot and a party spot");
+            else if (Distance2d(segment.tankSpot, segment.partySpot) > 40.0f)
+                fail(where, "the party spot is over 40 yards from the tank spot");
+        }
+    }
+    return problems;
+}
+
+struct Assembly
+{
+    std::vector<Route> routes;          // enabled routes that passed every check
+    std::vector<uint32_t> disabled;     // routes switched off by their enabled flag
+    std::vector<std::string> problems;  // one line per refused route or stray row
+};
+
+// Builds routes from database rows. A route with any problem is left out whole.
+inline Assembly Assemble(std::vector<RouteRow> const& routeRows, std::vector<SegmentRow> const& segmentRows,
+    std::vector<PointRow> const& pointRows, std::vector<UnitRow> const& unitRows)
+{
+    Assembly out;
+    std::map<uint32_t, RouteRow const*> byId;
+    for (RouteRow const& row : routeRows)
+        if (!byId.emplace(row.id, &row).second)
+            out.problems.push_back(Describe(row.id, row.name) + ": duplicate route id");
+    std::map<uint32_t, std::vector<std::string>> trouble;
+    auto const known = [&](uint32_t route, char const* table)
+    {
+        if (byId.count(route))
+            return true;
+        out.problems.push_back(std::string(table) + " rows refer to missing route " + std::to_string(route));
+        return false;
+    };
+    std::map<uint32_t, std::map<uint32_t, SegmentRow const*>> segments;
+    for (SegmentRow const& row : segmentRows)
+        if (known(row.route, "legends_dungeon_segment") && !segments[row.route].emplace(row.segment, &row).second)
+            trouble[row.route].push_back("segment " + std::to_string(row.segment) + " is listed twice");
+    std::map<uint32_t, std::map<uint32_t, std::map<uint32_t, Point>>> points;
+    for (PointRow const& row : pointRows)
+        if (known(row.route, "legends_dungeon_point") && !points[row.route][row.segment].emplace(row.point, row.at).second)
+            trouble[row.route].push_back("segment " + std::to_string(row.segment) + " point " + std::to_string(row.point) + " is listed twice");
+    std::map<uint32_t, std::vector<UnitRow const*>> units;
+    for (UnitRow const& row : unitRows)
+        if (known(row.route, "legends_dungeon_unit"))
+            units[row.route].push_back(&row);
+
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> claimed;
+    for (auto const& [id, row] : byId)
+    {
+        if (!row->enabled)
+        {
+            out.disabled.push_back(id);
+            continue;
+        }
+        std::vector<std::string> problems = trouble[id];
+        Route route;
+        route.id = id;
+        route.map = row->map;
+        route.difficulty = row->difficulty;
+        route.name = row->name;
+        route.minLevel = uint8_t(std::min<uint32_t>(row->minLevel, 255));
+        if (row->minLevel > 255)
+            problems.push_back("minimum level must be 1-90");
+        uint32_t expected = 0;
+        for (auto const& [number, segmentRow] : segments[id])
+        {
+            if (number != expected++)
+            {
+                problems.push_back("segments must be numbered 0, 1, 2... without gaps");
+                break;
+            }
+            Segment segment;
+            segment.name = segmentRow->name;
+            if (segmentRow->kind == "path")
+                segment.kind = SegmentKind::Path;
+            else if (segmentRow->kind == "boss")
+                segment.kind = SegmentKind::Boss;
+            else
+                problems.push_back("segment " + std::to_string(number) + " has unknown kind '" + segmentRow->kind + "'");
+            segment.corridor = segmentRow->corridor;
+            segment.boss = segmentRow->boss;
+            segment.tankSpot = segmentRow->tank;
+            segment.partySpot = segmentRow->party;
+            segment.pullRange = segmentRow->pullRange;
+            segment.encounterData = segmentRow->encounterData;
+            uint32_t expectedPoint = 0;
+            for (auto const& [pointNumber, at] : points[id][number])
+            {
+                if (pointNumber != expectedPoint++)
+                {
+                    problems.push_back("segment " + std::to_string(number) + " points must be numbered 0, 1, 2... without gaps");
+                    break;
+                }
+                segment.anchors.push_back(at);
+            }
+            route.segments.push_back(std::move(segment));
+        }
+        for (auto const& [number, unused] : points[id])
+            if (number >= route.segments.size())
+                problems.push_back("points refer to missing segment " + std::to_string(number));
+        for (UnitRow const* unit : units[id])
+        {
+            if (unit->segment >= route.segments.size())
+            {
+                problems.push_back("units refer to missing segment " + std::to_string(unit->segment));
+                continue;
+            }
+            Segment& segment = route.segments[unit->segment];
+            if (unit->role == "pull")
+                segment.entries.push_back(unit->entry);
+            else if (unit->role == "avoid")
+                segment.avoid.push_back(unit->entry);
+            else
+                problems.push_back("unit " + std::to_string(unit->entry) + " has unknown role '" + unit->role + "'");
+        }
+        for (Segment& segment : route.segments)
+        {
+            std::sort(segment.entries.begin(), segment.entries.end());
+            std::sort(segment.avoid.begin(), segment.avoid.end());
+        }
+        if (problems.empty())
+        {
+            problems = Check(route);
+            auto const key = std::make_pair(route.map, route.difficulty);
+            if (claimed.count(key))
+                problems.push_back("map " + std::to_string(route.map) + " difficulty " + std::to_string(route.difficulty) +
+                    " already has route " + std::to_string(claimed[key]));
+        }
+        if (!problems.empty())
+        {
+            for (std::string const& problem : problems)
+                out.problems.push_back(Describe(id, row->name) + ": " + problem);
+            continue;
+        }
+        claimed[{route.map, route.difficulty}] = id;
+        out.routes.push_back(std::move(route));
+    }
+    return out;
+}
+
+// LegendsBots.DungeonClear.Routes: "*" for every loaded route, or map:difficulty pairs
+// separated by commas or spaces ("574:1, 36:1"). Unreadable entries are reported and ignored.
+struct RouteFilter
+{
+    bool all = false;
+    std::set<std::pair<uint32_t, uint32_t>> pairs;
+    std::vector<std::string> problems;
+
+    bool Allows(uint32_t map, uint32_t difficulty) const { return all || pairs.count({map, difficulty}); }
+};
+
+inline RouteFilter ParseRouteFilter(std::string const& text)
+{
+    RouteFilter filter;
+    std::string spaced = text;
+    std::replace(spaced.begin(), spaced.end(), ',', ' ');
+    std::istringstream in(spaced);
+    std::string token;
+    while (in >> token)
+    {
+        if (token == "*")
+        {
+            filter.all = true;
+            continue;
+        }
+        size_t const colon = token.find(':');
+        auto const digits = [](std::string const& s)
+        {
+            return !s.empty() && s.size() <= 5 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
+        };
+        if (colon == std::string::npos || !digits(token.substr(0, colon)) || !digits(token.substr(colon + 1)))
+        {
+            filter.problems.push_back("'" + token + "' is not map:difficulty");
+            continue;
+        }
+        filter.pairs.insert({uint32_t(std::stoul(token.substr(0, colon))), uint32_t(std::stoul(token.substr(colon + 1)))});
+    }
+    return filter;
 }
 }
 
