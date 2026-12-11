@@ -52,5 +52,5 @@ LegendsBots.DungeonRoutes = 0
 
 # Routes Dungeon Clear may run (reloadable): map:difficulty pairs separated by commas
 # or spaces, or * for every loaded route. 574:1 is Utgarde Keep (Normal), the whole
-# dungeon from the entrance to Ingvar the Plunderer.
+# dungeon; 389:1 is Ragefire Chasm (Normal), shipped but not yet tried in a client.
 LegendsBots.DungeonClear.Routes = 574:1

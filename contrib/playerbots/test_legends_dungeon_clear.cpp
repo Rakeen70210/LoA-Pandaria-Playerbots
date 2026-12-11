@@ -293,9 +293,10 @@ void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRo
 
 void TestRouteRows()
 {
-    // The shipped rows: one clean route, the whole of Utgarde Keep (Normal), as accepted on staging.
+    // The shipped rows: two clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
+    // (Normal), as accepted on staging.
     Assembly const shipped = ShippedRoutes();
-    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 1);
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 2);
     Route const& uk = shipped.routes.front();
     assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
     assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
@@ -313,6 +314,17 @@ void TestRouteRows()
     assert(ingvar.kind == SegmentKind::Boss && ingvar.boss == 23954 && ingvar.encounterData == 7);
     for (Segment const& segment : uk.segments)
         assert(segment.minPull == 0.0f);
+    Route const& rfc = shipped.routes[1];
+    assert(rfc.id == 2 && rfc.map == 389 && rfc.difficulty == 1 && rfc.minLevel == 15 && rfc.segments.size() == 9);
+    assert(rfc.name == "Ragefire Chasm (Normal)" && CompletesDungeon(rfc));
+    std::vector<uint32_t> bosses;
+    for (Segment const& segment : rfc.segments)
+        if (segment.kind == SegmentKind::Boss)
+        {
+            bosses.push_back(segment.boss);
+            assert(segment.encounterData == 0);  // this instance script keeps no boss data: the boss's death counts
+        }
+    assert((bosses == std::vector<uint32_t>{61408, 61412, 61463, 61528}));
     assert(Defeated(keleseth.name) == "Prince Keleseth is defeated.");
     assert(Defeated(twins.name) == "Skarvald the Constructor and Dalronn the Controller are defeated.");
 

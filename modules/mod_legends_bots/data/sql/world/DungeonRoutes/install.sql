@@ -266,3 +266,83 @@ INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
 (1, 15, 24071, 'pull'),
 (1, 15, 24083, 'pull'),
 (1, 15, 29735, 'pull');
+
+-- Ragefire Chasm (Normal), the whole dungeon: entrance to Lava Guard Gordoth. Shipped
+-- switched off: add 389:1 to LegendsBots.DungeonClear.Routes to run it.
+-- Source: contrib/playerbots/dungeon-routes/389-1-ragefire-chasm.json, drafted with
+-- contrib/playerbots/dungeon_route_tool.py. Staging runs p0r20 and p0r33: level-16 party
+-- in quest gear, dungeon complete, 12 pulls, 13 and 7 unplanned fights, no deaths.
+INSERT INTO `legends_dungeon_route` (`id`, `map`, `difficulty`, `name`, `min_level`, `enabled`) VALUES
+(2, 389, 1, 'Ragefire Chasm (Normal)', 15, 1);
+INSERT INTO `legends_dungeon_segment` (`route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, `tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`) VALUES
+(2, 0, 'the hound tunnel', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(2, 1, 'Adarogg', 'boss', 0, 61408, -258, -47.8, -61, -232, -42, -56, 29, 0, 0),
+(2, 2, 'the climb to the shaman', 'path', 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(2, 3, 'Dark Shaman Koranthal', 'boss', 0, 61412, -117, 50, -18.6, -118, 32, -18, 29, 0, 0),
+(2, 4, 'the lava cavern', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(2, 5, 'the north shore', 'path', 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(2, 6, 'Slagmaw', 'boss', 0, 61463, -235, 190, -24.4, -245, 202, -25, 29, 0, 0),
+(2, 7, 'the way to the lava guard', 'path', 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(2, 8, 'Lava Guard Gordoth', 'boss', 0, 61528, -334, 204, -20, -314, 216, -22, 29, 0, 0);
+INSERT INTO `legends_dungeon_point` (`route`, `segment`, `point`, `x`, `y`, `z`) VALUES
+(2, 0, 0, 0.8, -8.2, -15.5),
+(2, 0, 1, -8.1, -30.3, -20.2),
+(2, 0, 2, -40.4, -25.1, -21.6),
+(2, 0, 3, -88.1, -30.2, -23.1),
+(2, 0, 4, -136, -33.3, -33),
+(2, 0, 5, -172, -35, -42),
+(2, 0, 6, -208, -39, -51),
+(2, 0, 7, -232, -42, -56),
+(2, 2, 0, -258, -47.8, -61),
+(2, 2, 1, -297, -34, -61),
+(2, 2, 2, -300, -10, -52),
+(2, 2, 3, -285, 6, -46),
+(2, 2, 4, -250, 11, -50),
+(2, 2, 5, -214, 17, -38),
+(2, 2, 6, -190, 22, -31),
+(2, 2, 7, -168, 16, -29),
+(2, 2, 8, -144, 14, -21),
+(2, 2, 9, -121, 20, -19),
+(2, 2, 10, -118, 32, -18),
+(2, 4, 0, -117, 50, -18.6),
+(2, 4, 1, -117, 68, -21),
+(2, 4, 2, -139, 81, -21),
+(2, 4, 3, -150, 85, -21),
+(2, 4, 4, -158, 79, -21),
+(2, 4, 5, -182, 84, -22),
+(2, 4, 6, -201, 98, -26),
+(2, 4, 7, -241, 95, -22),
+(2, 4, 8, -281, 99, -25),
+(2, 4, 9, -304, 128, -25),
+(2, 4, 10, -296, 150, -25),
+(2, 4, 11, -297, 184, -23),
+(2, 5, 0, -297, 184, -23),
+(2, 5, 1, -291, 189, -24),
+(2, 5, 2, -272, 204, -25),
+(2, 5, 3, -256, 204, -20),
+(2, 5, 4, -241, 200, -25),
+(2, 7, 0, -245, 202, -25),
+(2, 7, 1, -263, 206, -21),
+(2, 7, 2, -286, 210, -25),
+(2, 7, 3, -310, 214, -25),
+(2, 7, 4, -317, 214, -21),
+(2, 7, 5, -326, 212, -20);
+INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
+(2, 0, 61657, 'pull'),
+(2, 0, 61658, 'pull'),
+(2, 0, 61666, 'pull'),
+(2, 2, 61658, 'pull'),
+(2, 2, 61666, 'pull'),
+(2, 2, 61672, 'pull'),
+(2, 2, 61678, 'pull'),
+(2, 2, 61408, 'avoid'),
+(2, 4, 61672, 'pull'),
+(2, 4, 61678, 'pull'),
+(2, 4, 61705, 'pull'),
+(2, 4, 61412, 'avoid'),
+(2, 5, 61672, 'pull'),
+(2, 5, 61678, 'pull'),
+(2, 5, 61705, 'pull'),
+(2, 7, 61672, 'pull'),
+(2, 7, 61678, 'pull'),
+(2, 7, 61705, 'pull');
