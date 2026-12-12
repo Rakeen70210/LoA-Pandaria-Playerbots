@@ -1218,7 +1218,31 @@ private:
     }
 
     // Spots on the route in pull range, then spots straight back toward the tank.
-    std::vector<Candidate> Spots(Session& session, Player& tank, Mob const& mob, Rules const& rules)
+    // Line of sight from a spot to a unit: two yards up on both ends, and also the two lines the server checks for the
+    // tank's spells from there, which run lower. Casting (Spell::CheckCast, the tank's IsWithinLOSInMap): from the tank's
+    // collision height to the unit's hit sphere. Hitting (Spell::CheckEffectTarget, the unit's IsWithinLOSInMap): from
+    // that hit sphere point to the tank's feet plus the unit's own collision height. Ragefire Chasm's first hound room
+    // (staging, Dec 12): a hump between the route and the second pack cleared the first line but not the others, so
+    // Taunt was refused, or cast and never applied, at every planned spot.
+    static bool Sight(Player& tank, Point const& spot, Mob const& mob, Creature const* creature)
+    {
+        Map* map = tank.GetMap();
+        uint32 const phase = tank.GetPhaseMask();
+        Point const body = Body(mob);
+        if (!map->isInLineOfSight(spot.x, spot.y, spot.z + 2.0f, body.x, body.y, body.z + 2.0f, phase,
+                VMAP::ModelIgnoreFlags::Nothing))
+            return false;
+        if (!creature)
+            return true;
+        float const eyes = spot.z + tank.GetCollisionHeight();
+        float x, y, z;
+        creature->GetHitSpherePointFor({spot.x, spot.y, eyes}, x, y, z);
+        return map->isInLineOfSight(spot.x, spot.y, eyes, x, y, z, phase, VMAP::ModelIgnoreFlags::Nothing) &&
+            map->isInLineOfSight(x, y, z, spot.x, spot.y, spot.z + creature->GetCollisionHeight(), phase,
+                VMAP::ModelIgnoreFlags::Nothing);
+    }
+
+    std::vector<Candidate> Spots(Session& session, Player& tank, Mob const& mob, Creature const* creature, Rules const& rules)
     {
         std::vector<Point> const& route = session.paths[session.segment];
         Point const from = At(tank);
@@ -1251,7 +1275,6 @@ private:
             }
         std::stable_sort(spots.begin(), spots.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
         std::vector<Candidate> candidates;
-        Map* map = tank.GetMap();
         for (auto& entry : spots)
         {
             if (candidates.size() >= 12)
@@ -1259,9 +1282,7 @@ private:
             Candidate& candidate = entry.second;
             // Spots without sight of the target (on a ramp below it, say) never pull: drop them before they use up
             // the walks, so spots further along the route still get their turn.
-            Point const body = Body(mob);
-            if (!map->isInLineOfSight(candidate.spot.x, candidate.spot.y, candidate.spot.z + 2.0f, body.x, body.y,
-                    body.z + 2.0f, tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
+            if (!Sight(tank, candidate.spot, mob, creature))
                 continue;
             float const straight = Distance(from, candidate.spot);
             std::optional<std::vector<Point>> walk = straight < 1.0f ? std::optional<std::vector<Point>>(std::vector<Point>{from, from}) :
@@ -1516,13 +1537,13 @@ private:
             return;
         }
         std::vector<uint64_t> unplannable;
-        auto const candidates = [&](Mob const& mob) { return Spots(session, tank, mob, rules); };
-        auto const lineOfSight = [&](Point const& spot, Mob const& mob)
+        auto const handle = [&](Mob const& mob) -> Creature const*
         {
-            Point const body = Body(mob);
-            return map.isInLineOfSight(spot.x, spot.y, spot.z + 2.0f, body.x, body.y, body.z + 2.0f,
-                tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing);
+            auto const found = handles.find(mob.id);
+            return found == handles.end() ? nullptr : found->second;
         };
+        auto const candidates = [&](Mob const& mob) { return Spots(session, tank, mob, handle(mob), rules); };
+        auto const lineOfSight = [&](Point const& spot, Mob const& mob) { return Sight(tank, spot, mob, handle(mob)); };
         auto const take = [&](Plan const& plan)
         {
             session.noPlanSince.reset();
