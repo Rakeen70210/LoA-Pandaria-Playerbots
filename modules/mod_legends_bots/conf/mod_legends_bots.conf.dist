@@ -52,5 +52,6 @@ LegendsBots.DungeonRoutes = 0
 
 # Routes Dungeon Clear may run (reloadable): map:difficulty pairs separated by commas
 # or spaces, or * for every loaded route. 574:1 is Utgarde Keep (Normal), the whole
-# dungeon; 389:1 is Ragefire Chasm (Normal), shipped but not yet tried in a client.
+# dungeon; 389:1 is Ragefire Chasm (Normal), shipped but not yet tried in a client;
+# 48:1 is Blackfathom Deeps (Normal) to Aku'mai, shipped, staging only so far.
 LegendsBots.DungeonClear.Routes = 574:1
