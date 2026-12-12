@@ -77,6 +77,14 @@ Progress (Dec 11, night): Phase 0 is live, and the 18 maps in the navmesh gap ha
 - **Navmesh.** Each of the 18 maps had a navmesh header but no tiles. They are built from a single world model with no terrain files, and the original extraction wrote no tiles for them. Running `mmaps_generator` once per map on just that map's vmap data produced 90 tiles (3 to 10 per map) and new headers. On staging, a GM checked three spots per map, between 30 and 160 yards in from the entrance, with the bots' navmesh rules (`.legends dungeon path`). A ground path was found on 50 of the 54 legs, including the first leg in every map. Four legs found no full path; each ends 14 to 50 yards above or below where it starts: Blackfathom Deeps (a Murkshallow Snapclaw), Dire Maul (a Whip Lasher on the lower Warpwood level), the Underbog (a Fen Ray on the upper level) and the Arcatraz (Dalliah). It is not yet checked whether those are mesh gaps or spots off the mesh. This is geometry evidence only: no party has run these maps.
 - **Live.** The build of `9163659d` (byte for byte the staging-tested binary) is live with `LegendsBots.DungeonRoutes = 1`. The route tables were installed at startup and both routes load. The allowlist default runs Utgarde Keep (Normal) only; Ragefire Chasm stays off. The new navmesh files went in at the same restart. No in-client check yet.
 
+Progress (Dec 11, later that night): Ragefire Chasm is on live, and the four navmesh misses have been explained.
+- **Ragefire Chasm on live.** The live `LegendsBots.DungeonClear.Routes` is now `"574:1, 389:1"`, applied by restarting the world; the startup log shows both routes running. The three-clears-in-a-row gate was not met first (switched on by request), and there has been no in-client run.
+- **The four misses.** Each was checked on the tiles' polygon graph (offline, using the server's own path limits) and then on staging with `.legends dungeon path`.
+  - **Dire Maul and the Arcatraz: not mesh faults.** Both targets are connected; the walks are 1,512 and 822 yards, far longer than the straight-line distance. One server path query gives up beyond 200 smoothed points (about 800 yards) and reports "no path" (type 10). Split into legs of about 250 yards, all 6 Dire Maul legs and all 3 Arcatraz legs walk on staging. Route legs between anchors are short, so this does not affect routes.
+  - **Blackfathom Deeps: the creature is under water.** The Murkshallow Snapclaw stands on a pool floor 9 yards below the water surface. That floor is a separate island in the mesh (floors of the dungeon model under deep water are kept, unlike terrain under liquid). The water surface right above it walks (52 yards on staging), which is where a tank can reach it.
+  - **Underbog: a real break.** The upper walkway (the Fen Ray, Swamplord Musel'ek, The Black Stalker) is not connected to the lower levels (entrance, Hungarfen, Ghaz'an). The nearest ground contact is a 9.9-yard drop, with walls between the two areas. Things ruled out: sub-tile seams (building whole tiles changed nothing), erosion and the span filters, and doodads (loading all 684 doodad models in an experiment grew both areas but did not join them). The real way up needs a look in the game client; a hand-placed off-mesh link could then join it, but Dungeon Clear refuses paths with off-mesh links today.
+- **Bosses on the 18 maps.** Entrance to every boss spawn, on the polygon graph: connected except Blackfathom Deeps (Lady Sarevess, Old Serra'kis), the Underbog (Swamplord Musel'ek, The Black Stalker), the Slave Pens (Rokmar, Quagmirran) and the Mechanar (Nethermancer Sepethrea, Pathaleon). Dire Maul is fine when each wing starts from its own entrance (East for Warpwood Quarter; West or North for Capital Gardens and Gordok Commons). For comparison, maps that kept their original tiles: 4 of 64 bosses cut off (Wailing Caverns' Serpentis and Verdan, Vazruden on his drake, Anub'arak below the drop).
+
 1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
 2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
 3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:
@@ -217,10 +225,10 @@ Steps:
 | # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
 |---|---|---|---|---|---|---|---|
 | 1 | Wailing Caverns | 15–25 | 43 | 8 | none | B | Mutanus needs the Disciple of Naralex escort; route can end at Verdan |
-| 2 | Ragefire Chasm | 15–21 | 389 | 4 | none | A | **Route shipped switched off; three staging clears at level 16** |
+| 2 | Ragefire Chasm | 15–21 | 389 | 4 | none | A | **Route on live since Dec 11 (no in-client run yet); three staging clears at level 16** |
 | 3 | Deadmines | 15–21 | 36 | 6 | cata-dm | B | Cata revamp |
 | 4 | Shadowfang Keep | 16–26 | 33 | 5 | cata-sfk | A | Cata revamp |
-| 5 | Blackfathom Deeps | 20–30 | 48 | 7 | none | B | Aku'mai gate opens after lighting the braziers |
+| 5 | Blackfathom Deeps | 20–30 | 48 | 7 | none | B | Aku'mai gate opens after lighting the braziers; navmesh: Lady Sarevess and Old Serra'kis not connected, pool floors are islands |
 | 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A | navmesh tiles since Dec 11 (staging GM paths only) |
 | 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional; Thermaplugg buttons |
 | 8 | Scarlet Halls | 26–36 | 1001 | 3 | mop-sh | A | MoP revamp of Scarlet Monastery |
@@ -250,8 +258,8 @@ Steps:
 |---|---|---|---|---|---|---|---|
 | 1 | Hellfire Ramparts | 58–67 | 543 | 3 | tbc-ramp | A |  |
 | 2 | Blood Furnace | 59–68 | 542 | 3 | none | B | Broggok cell event |
-| 3 | Slave Pens | 60–69 | 547 | 3 | none | A |  |
-| 4 | Underbog | 61–70 | 546 | 4 | tbc-ub | A |  |
+| 3 | Slave Pens | 60–69 | 547 | 3 | none | A | Navmesh: Rokmar and Quagmirran not connected to the entrance |
+| 4 | Underbog | 61–70 | 546 | 4 | tbc-ub | A | Navmesh: upper walkway (Musel'ek, Black Stalker) not connected; way up unknown |
 | 5 | Mana-Tombs | 62–71 | 557 | 4 | none | A |  |
 | 6 | Auchenai Crypts | 63–72 | 558 | 2 | tbc-ac | A |  |
 | 7 | The Escape From Durnholde | 64–73 | 560 | 3 | none | C | Thrall escort, barrels |
@@ -259,7 +267,7 @@ Steps:
 | 9 | Shattered Halls | 67–75 | 540 | 4 | none | A |  |
 | 10 | The Steamvault | 67–75 | 545 | 3 | none | A |  |
 | 11 | Shadow Labyrinth | 67–75 | 555 | 4 | none | A |  |
-| 12 | The Mechanar | 67–75 | 554 | 3 | tbc-mech | A |  |
+| 12 | The Mechanar | 67–75 | 554 | 3 | tbc-mech | A | Navmesh: Sepethrea and Pathaleon not connected to the entrance |
 | 13 | The Botanica | 67–75 | 553 | 5 | none | A |  |
 | 14 | Opening of the Dark Portal | 68–75 | 269 | 3 | none | C | Defend Medivh against waves |
 | 15 | The Arcatraz | 68–75 | 552 | 4 | none | B | Skyriss prison-cell event |
