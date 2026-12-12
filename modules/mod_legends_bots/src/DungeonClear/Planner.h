@@ -124,6 +124,7 @@ struct Rules
     float partyBack = 14.0f;       // the party waits this far back along the tank's walk
     bool bodyPull = false;         // no ranged pull: the tank walks on from the spot to the target
     size_t maxJoined = 5;          // most units in a joined pull (packs that block each other, see Choose)
+    bool joinPacks = false;        // allow joined pulls: the adapter sets this only after waiting for a clean pull
 };
 
 struct Mob
@@ -174,6 +175,7 @@ struct Plan
     std::vector<uint64_t> pack;
     Candidate pull;
     Point party;
+    bool joined = false;  // packs that block each other, pulled together
 };
 
 using Rejected = std::set<std::pair<uint64_t, uint32_t>>;
@@ -368,7 +370,12 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     // together with them, and the walk then keeps only the closest pull distance from those (Blackfathom Deeps: a
     // shore pack whose only spots in sight pass a Snapclaw on the pool floor, while the Snapclaw can only be reached
     // past that pack; a murloc whose spots pass a Snapclaw on a ledge above the corridor). A unit that is left
-    // alone, avoided or not on the list never joins.
+    // alone, avoided or not on the list never joins. Only with `rules.joinPacks`: the adapter first waits for a
+    // single clean pull (a patrol may walk off, a fight may end) and allows joined pulls only where it would
+    // otherwise leave the units alone, so routes that never needed them plan exactly as before (Ragefire Chasm,
+    // staging Dec 12: joining at once pulled a hound pack the old wait would have skipped for a clean pull).
+    if (!rules.joinPacks)
+        return std::nullopt;
     for (size_t i : order)
     {
         std::vector<size_t> const pack = PackOf(mobs, i, rules);
@@ -402,7 +409,9 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
             if (!joinable || joined.size() == pack.size() || joined.size() > rules.maxJoined ||
                 !Crowding(candidate, mobs, i, joined, rules).empty() || !lineOfSight(candidate.spot, mobs[i]))
                 continue;
-            return make(i, joined, candidate);
+            Plan plan = make(i, joined, candidate);
+            plan.joined = true;
+            return plan;
         }
     }
     return std::nullopt;

@@ -293,10 +293,10 @@ void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRo
 
 void TestRouteRows()
 {
-    // The shipped rows: two clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
-    // (Normal), as accepted on staging.
+    // The shipped rows: three clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
+    // (Normal), and Blackfathom Deeps (Normal) to Aku'mai, as accepted on staging.
     Assembly const shipped = ShippedRoutes();
-    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 2);
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 3);
     Route const& uk = shipped.routes.front();
     assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
     assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
@@ -325,6 +325,23 @@ void TestRouteRows()
             assert(segment.encounterData == 0);  // this instance script keeps no boss data: the boss's death counts
         }
     assert((bosses == std::vector<uint32_t>{61408, 61412, 61463, 61528}));
+    Route const& bfd = shipped.routes[2];
+    assert(bfd.id == 3 && bfd.map == 48 && bfd.difficulty == 1 && bfd.minLevel == 20 && bfd.segments.size() == 13);
+    assert(bfd.name == "Blackfathom Deeps (Normal)" && CompletesDungeon(bfd));
+    assert(bfd.segments[0].minPull == 8.0f);
+    bosses.clear();
+    for (Segment const& segment : bfd.segments)
+        if (segment.kind == SegmentKind::Boss)
+        {
+            bosses.push_back(segment.boss);
+            assert(segment.encounterData == 0);  // Kelris included: the script did not store his state
+        }
+    assert((bosses == std::vector<uint32_t>{4887, 6243, 4832, 4829}));
+    for (uint32_t k = 0; k < 4; ++k)
+        assert(bfd.segments[6 + k].kind == SegmentKind::Interact && bfd.segments[6 + k].object == 21118 + k);
+    Segment const& portal = bfd.segments[10];
+    assert(portal.kind == SegmentKind::Wait && portal.door == 21117 && portal.timeout == 180);
+    assert(bfd.segments[12].pullRange == 35.0f);
     assert(Defeated(keleseth.name) == "Prince Keleseth is defeated.");
     assert(Defeated(twins.name) == "Skarvald the Constructor and Dalronn the Controller are defeated.");
 
@@ -467,8 +484,16 @@ int main()
 
     // Marrah first, from the entrance itself (27.4 yards); the party stays with the tank.
     std::optional<Plan> plan = Choose(mobs, route, rules, Straight(route, tank, rules), Clear, {});
-    assert(plan && plan->target == 1 && plan->pack.size() == 1);
+    assert(plan && plan->target == 1 && plan->pack.size() == 1 && !plan->joined);
     assert(Distance2d(plan->pull.spot, marrah.pos) <= rules.maxThrow && Distance2d(plan->party, tank) < 1.0f);
+    // Allowing joined pulls changes nothing while a pack can be pulled on its own.
+    {
+        Rules joining = rules;
+        joining.joinPacks = true;
+        std::optional<Plan> same = Choose(mobs, route, joining, Straight(route, tank, rules), Clear, {});
+        assert(same && same->target == plan->target && same->pack == plan->pack && !same->joined &&
+            same->pull.key == plan->pull.key);
+    }
 
     // A rejected spot is not offered again.
     Rejected rejected{{1, plan->pull.key}};
@@ -567,16 +592,20 @@ int main()
     std::vector<Mob> lock{{70, {40.0f, -21.0f, 0.0f}, true, false}, {71, {55.0f, 20.0f, -9.0f}, true, false}};
     PlanFromSurface(lock[1], 0.0f);
     auto const pastA = [](Point const& spot, Mob const& mob) { return mob.id != 70 || spot.x >= 50.0f; };
+    // Only once the adapter allows it (after waiting for a clean single pull); the default rules never join.
+    assert(!Choose(lock, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+    Rules joining = wide;
+    joining.joinPacks = true;
     unplannable.clear();
-    plan = Choose(lock, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}, &unplannable);
-    assert(plan && plan->target == 70 && plan->pack.size() == 2 && plan->pull.spot.x >= 50.0f);
+    plan = Choose(lock, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}, &unplannable);
+    assert(plan && plan->target == 70 && plan->pack.size() == 2 && plan->pull.spot.x >= 50.0f && plan->joined);
     assert(unplannable.size() == 2);
     for (Point const& q : plan->pull.walk)
         assert(Reach(q, lock[1]) >= wide.minThrow - 0.01f && Distance2d(q, lock[0].pos) >= wide.minThrow - 0.01f);
     // An allowlisted unit on a ledge above the corridor (no target of its own) joins as well.
     std::vector<Mob> ledge{{73, {40.0f, -21.0f, 0.0f}, true, false}, {74, {55.0f, 20.0f, 6.5f}, true, false}};
     assert(Targets(ledge, corridor, wide).size() == 1);
-    plan = Choose(ledge, corridor, wide, Straight(corridor, {0, 0, 0}, wide), [](Point const& spot, Mob const&) {
+    plan = Choose(ledge, corridor, joining, Straight(corridor, {0, 0, 0}, wide), [](Point const& spot, Mob const&) {
         return spot.x >= 50.0f; }, {});
     assert(plan && plan->target == 73 && plan->pack.size() == 2);
     // A blocker that is not on the pull list (or was left alone: the adapter then drops it from the list) or is
@@ -586,7 +615,7 @@ int main()
         std::vector<Mob> held = lock;
         held[1].target = avoided;
         held[1].avoid = avoided;
-        assert(!Choose(held, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+        assert(!Choose(held, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
     }
     // Never more than five units in a joined pull.
     std::vector<Mob> crowd = lock;
@@ -594,7 +623,7 @@ int main()
         crowd.push_back({80 + k, {55.0f + 2.0f * float(k + 1), 20.0f, -9.0f}, true, false});
     for (size_t k = 2; k < crowd.size(); ++k)
         PlanFromSurface(crowd[k], 0.0f);
-    assert(!Choose(crowd, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+    assert(!Choose(crowd, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
 
     // After a fight.
     Vitals tankAlive{true, true, false, false, 80, -1};

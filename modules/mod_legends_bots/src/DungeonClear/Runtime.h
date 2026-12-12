@@ -1523,19 +1523,22 @@ private:
             return map.isInLineOfSight(spot.x, spot.y, spot.z + 2.0f, body.x, body.y, body.z + 2.0f,
                 tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing);
         };
-        std::optional<Plan> plan = Choose(mobs, route, rules, candidates, lineOfSight, session.rejected, &unplannable);
-        if (plan)
+        auto const take = [&](Plan const& plan)
         {
             session.noPlanSince.reset();
             session.plan = plan;
-            Creature* target = handles[plan->target];
+            Creature* target = handles[plan.target];
             session.pullTarget = target->GetGUID();
-            session.pullKey = plan->pull.key;
-            TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: plan %s (%u) pack %u from (%.1f, %.1f, %.1f) range %.1f walk %.1f",
-                session.leader.ToString().c_str(), target->GetName().c_str(), target->GetSpawnId(), uint32(plan->pack.size()),
-                plan->pull.spot.x, plan->pull.spot.y, plan->pull.spot.z, Distance2d(plan->pull.spot, At(*target)),
-                Length(plan->pull.walk));
+            session.pullKey = plan.pull.key;
+            TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: plan %s (%u) pack %u%s from (%.1f, %.1f, %.1f) range %.1f walk %.1f",
+                session.leader.ToString().c_str(), target->GetName().c_str(), target->GetSpawnId(), uint32(plan.pack.size()),
+                plan.joined ? " (joined)" : "", plan.pull.spot.x, plan.pull.spot.y, plan.pull.spot.z,
+                Distance2d(plan.pull.spot, At(*target)), Length(plan.pull.walk));
             Enter(session, State::Approach);
+        };
+        if (std::optional<Plan> plan = Choose(mobs, route, rules, candidates, lineOfSight, session.rejected, &unplannable))
+        {
+            take(*plan);
             return;
         }
         for (uint64 id : unplannable)
@@ -1548,6 +1551,13 @@ private:
         session.waiting = "no clean pull spot yet";
         if (now - *session.noPlanSince < 30s)
             return;
+        // Before leaving anything alone: packs whose spots block each other may be pulled together.
+        rules.joinPacks = true;
+        if (std::optional<Plan> plan = Choose(mobs, route, rules, candidates, lineOfSight, session.rejected))
+        {
+            take(*plan);
+            return;
+        }
         // Units that never offered a usable spot (no line of sight, never reachable) are left alone.
         std::vector<std::string> names;
         for (uint64 id : unplannable)
