@@ -25,6 +25,7 @@ EndScriptData */
 #include "ScriptMgr.h"
 #include "InstanceScript.h"
 #include "blackfathom_deeps.h"
+#include <sstream>
 
 #define MAX_ENCOUNTER 4
 
@@ -113,15 +114,19 @@ public:
             {
                 case GO_FIRE_OF_AKU_MAI_1:
                     shrine1GUID = go->GetGUID();
+                    UnlockFireIfReady(go);
                     break;
                 case GO_FIRE_OF_AKU_MAI_2:
                     shrine2GUID = go->GetGUID();
+                    UnlockFireIfReady(go);
                     break;
                 case GO_FIRE_OF_AKU_MAI_3:
                     shrine3GUID = go->GetGUID();
+                    UnlockFireIfReady(go);
                     break;
                 case GO_FIRE_OF_AKU_MAI_4:
                     shrine4GUID = go->GetGUID();
+                    UnlockFireIfReady(go);
                     break;
                 case GO_SHRINE_OF_GELIHAST:
                     shrineOfGelihastGUID = go->GetGUID();
@@ -141,6 +146,13 @@ public:
             }
         }
 
+        // The Fires of Aku'mai spawn locked (gameobject_template_addon flags) and can be lit once Twilight Lord Kelris is dead.
+        void UnlockFireIfReady(GameObject* go)
+        {
+            if (encounter[1] == DONE)
+                go->RemoveFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_LOCKED);
+        }
+
         void SetData(uint32 type, uint32 data) override
         {
             switch (type)
@@ -148,17 +160,33 @@ public:
                 case TYPE_GELIHAST:
                     encounter[0] = data;
                     if (data == DONE)
+                    {
                         if (GameObject* go = instance->GetGameObject(shrineOfGelihastGUID))
                             go->RemoveFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_NOT_SELECTABLE);
+                        SaveToDB();
+                    }
+                    break;
+                case TYPE_KELRIS:
+                    encounter[1] = data;
+                    if (data == DONE)
+                    {
+                        for (ObjectGuid const& guid : { shrine1GUID, shrine2GUID, shrine3GUID, shrine4GUID })
+                            if (GameObject* go = instance->GetGameObject(guid))
+                                UnlockFireIfReady(go);
+                        SaveToDB();
+                    }
                     break;
                 case TYPE_AKU_MAI:
                     encounter[3] = data;
                     if (data == DONE)
+                    {
                         if (GameObject* go = instance->GetGameObject(altarOfTheDeepsGUID))
                         {
                             go->RemoveFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_NOT_SELECTABLE);
                             go->SummonCreature(NPC_MORRIDUNE, SpawnsLocation[4], TEMPSUMMON_CORPSE_TIMED_DESPAWN, 300000ms);
                         }
+                        SaveToDB();
+                    }
                     break;
                 case DATA_FIRE:
                     countFires = data;
@@ -206,7 +234,11 @@ public:
                 case DATA_EVENT:
                     deathTimes = data;
                     if (deathTimes == 18)
+                    {
                         HandleGameObject(mainDoorGUID, true);
+                        encounter[2] = DONE;  // the shrine event: the door stays open after a reload (OnGameObjectCreate)
+                        SaveToDB();
+                    }
                     break;
             }
         }
@@ -253,6 +285,42 @@ public:
             }
 
             return ObjectGuid::Empty;
+        }
+
+        std::string GetSaveData() override
+        {
+            OUT_SAVE_INST_DATA;
+            std::ostringstream saveStream;
+            saveStream << "B D";
+            for (uint8 i = 0; i < MAX_ENCOUNTER; ++i)
+                saveStream << ' ' << uint32(encounter[i]);
+            OUT_SAVE_INST_DATA_COMPLETE;
+            return saveStream.str();
+        }
+
+        void Load(char const* in) override
+        {
+            if (!in)
+            {
+                OUT_LOAD_INST_DATA_FAIL;
+                return;
+            }
+            OUT_LOAD_INST_DATA(in);
+            std::istringstream loadStream(in);
+            char head1, head2;
+            loadStream >> head1 >> head2;
+            if (head1 != 'B' || head2 != 'D')
+            {
+                OUT_LOAD_INST_DATA_FAIL;
+                return;
+            }
+            for (uint8 i = 0; i < MAX_ENCOUNTER; ++i)
+            {
+                uint32 state = NOT_STARTED;
+                loadStream >> state;
+                encounter[i] = state == DONE ? DONE : NOT_STARTED;  // a fight in progress starts over
+            }
+            OUT_LOAD_INST_DATA_COMPLETE;
         }
     };
 };
