@@ -286,17 +286,41 @@ def instance_script(args, map_id):
     text = open(files[0], errors='replace').read()
     values = {}
     for f in glob.glob(folder + '/*.h') + glob.glob(folder + '/*.cpp'):
-        for key, value in re.findall(r'\b((?:DATA|BOSS|TYPE)_[A-Z0-9_]+)\s*=\s*(\d+)', open(f, errors='replace').read()):
+        source = open(f, errors='replace').read()
+        for key, value in re.findall(r'\b((?:DATA|BOSS|TYPE)_[A-Z0-9_]+)\s*=\s*(\d+)', source):
             values.setdefault(key, int(value))
-    cases = []
-    body = re.search(r'GetData\s*\(\s*uint32[^)]*\)\s*(?:const\s*)?(?:override\s*)?\{', text)
-    if body:
+        # enumerators without an explicit value count on from the one before (Blackfathom Deeps: TYPE_GELIHAST, TYPE_KELRIS...)
+        for body in re.findall(r'\benum\b[^{;]*\{([^}]*)\}', source):
+            next_value = 0
+            for item in re.sub(r'//[^\n]*|/\*.*?\*/', '', body, flags=re.S).split(','):
+                m = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:=\s*(\d+))?\s*$', item)
+                if not m:
+                    next_value = None
+                    continue
+                if m.group(2) is not None:
+                    next_value = int(m.group(2))
+                if next_value is None:
+                    continue
+                if re.match(r'(?:DATA|BOSS|TYPE)_', m.group(1)):
+                    values.setdefault(m.group(1), next_value)
+                next_value += 1
+    def switch_cases(function):
+        """The case names of the script's `function(uint32 ...)` body, or None without such a body."""
+        body = re.search(function + r'\s*\(\s*uint32[^)]*\)\s*(?:const\s*)?(?:override\s*)?\{', text)
+        if not body:
+            return None
         depth, i = 1, body.end()
         while depth and i < len(text):
             depth += {'{': 1, '}': -1}.get(text[i], 0)
             i += 1
-        cases = re.findall(r'case\s+([A-Z0-9_]+)\s*:', text[body.end():i])
-    return {'file': os.path.relpath(files[0], REPO), 'cases': cases, 'values': values,
+        code = text[body.end():i]
+        return re.findall(r'case\s+([A-Z0-9_]+)\s*:', code), 'default:' in code
+    cases = (switch_cases('GetData') or ([], False))[0]
+    written = switch_cases('SetData')
+    # GetData cases SetData never stores, so they never read DONE (Blackfathom Deeps: TYPE_KELRIS); a SetData with a
+    # default branch may store anything, so nothing is flagged then.
+    unwritten = [c for c in cases if written is not None and not written[1] and c not in written[0]]
+    return {'file': os.path.relpath(files[0], REPO), 'cases': cases, 'values': values, 'unwritten': unwritten,
             'boss_states': 'SetBossState' in text or 'SetBossNumber' in text}
 
 
@@ -314,7 +338,8 @@ def bosses(args, spec):
     print('-- %s, map %d difficulty %d: %d encounters' % (spec['name'], spec['map'], spec['difficulty'], len(encounters)))
     if script:
         print('-- instance script %s: GetData cases %s%s' % (script['file'], ', '.join(
-            '%s=%s' % (c, script['values'].get(c, '?')) for c in script['cases']) or 'none',
+            '%s=%s%s' % (c, script['values'].get(c, '?'), ' (never set by SetData)' if c in script['unwritten'] else '')
+            for c in script['cases']) or 'none',
             '; uses boss states (GetBossState), so encounter_data 0: the boss\'s death counts' if script['boss_states'] else ''))
     for index, name, display in sorted(encounters):
         rows = sql(args, (
@@ -352,6 +377,9 @@ def lint(args, spec):
         data = segment.get('encounter_data', 0)
         if data and script and data not in data_values:
             problems.append('%s: encounter_data %d is not a GetData case of %s' % (where, data, script['file']))
+        elif data and script and data in {script['values'].get(c) for c in script['unwritten']}:
+            problems.append('%s: encounter_data %d is never set by the SetData of %s, so it never reads %d; use 0 (the '
+                            'boss\'s death counts)' % (where, data, script['file'], segment.get('wait_value', 3)))
     for problem in problems:
         print(problem)
     print('lint: %s' % ('%d problems' % len(problems) if problems else 'ok'))

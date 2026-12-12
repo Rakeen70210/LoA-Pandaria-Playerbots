@@ -82,6 +82,13 @@ inline std::optional<std::vector<Point>> Walk(Unit& unit, Point const& from, Poi
     PathGenerator path(&unit);
     path.UseBotFilter();  // the same path for a GM's survey probe as for the bots
     path.CalculatePath(from.x, from.y, from.z, to.x, to.y, to.z);
+    if (path.GetPathType() == PathType(PATHFIND_SHORTCUT | PATHFIND_NOPATH))
+    {
+        // Path smoothing gives up now and then on a corner of the mesh (BuildPointPath) although the polygon
+        // corridor is fine (Blackfathom Deeps, a bot on the first pool's shore): walk the corridor's corners instead.
+        path.SetUseStraightPath(true);
+        path.CalculatePath(from.x, from.y, from.z, to.x, to.y, to.z);
+    }
     std::string problem;
     if (path.GetPathType() != PATHFIND_NORMAL || path.GetPath().size() < 2)
         problem = "no navmesh path (type " + std::to_string(uint32(path.GetPathType())) + ")";
@@ -1020,6 +1027,15 @@ private:
             path = *walk;
         else
             path = Walk(bot, At(bot), destination, 250.0f, &why, std::max(2.0f, tolerance + 1.0f));
+        if (!path && Ticking)
+            if (std::optional<Point> back = WayBack(bot, *Ticking))
+            {
+                // Off the connected navmesh (chased a unit into a pool cut off by a ledge, say): no path starts here,
+                // so the bot goes straight back to the nearest route point in sight, as a player would.
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear: %s has no path to %s from %s (%s); back onto the route at %s",
+                    bot.GetName().c_str(), Text(destination).c_str(), Text(At(bot)).c_str(), why.c_str(), Text(*back).c_str());
+                path = std::vector<Point>{At(bot), *back};
+            }
         if (!path)
         {
             if (++member.failures <= 3)
@@ -1040,6 +1056,28 @@ private:
         init.Launch();
         member.spline = bot.movespline->GetId();
         return Move::Moving;
+    }
+
+    // The nearest point of the route within 15 yards that the bot can see, if it is not already on the route.
+    static std::optional<Point> WayBack(Player& bot, std::vector<std::vector<Point>> const& paths)
+    {
+        Point const at = At(bot);
+        std::optional<Point> best;
+        float bestDistance = 15.0f;
+        for (std::vector<Point> const& points : paths)
+            for (Point const& p : points)
+            {
+                float const distance = Distance(at, p);
+                if (distance < 2.0f)
+                    return std::nullopt;
+                if (distance < bestDistance && bot.GetMap()->isInLineOfSight(at.x, at.y, at.z + 2.0f, p.x, p.y, p.z + 2.0f,
+                        bot.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
+                {
+                    best = p;
+                    bestDistance = distance;
+                }
+            }
+        return best;
     }
 
     // Offsets so the party does not stand in one spot; each is checked against the navmesh once.
@@ -1156,6 +1194,10 @@ private:
             Mob mob;
             mob.id = id;
             mob.pos = At(*creature);
+            LiquidData liquid;
+            if (tank.GetMap()->GetLiquidStatus(creature->GetPhaseMask(), mob.pos.x, mob.pos.y, mob.pos.z, MAP_ALL_LIQUIDS,
+                    &liquid) == LIQUID_MAP_UNDER_WATER)
+                PlanFromSurface(mob, liquid.level);
             // Units left alone are no pull targets any more, but walks to other pulls must still keep clear of them.
             mob.target = !session.skipped.count(id) &&
                 std::find(segment.entries.begin(), segment.entries.end(), creature->GetEntry()) != segment.entries.end();
@@ -1184,7 +1226,8 @@ private:
         for (size_t k = 0; k < route.size(); ++k)
         {
             float const range = Distance2d(route[k], mob.pos);
-            if (range >= rules.minThrow + 0.5f && range <= rules.maxThrow - 0.5f && std::fabs(route[k].z - mob.pos.z) <= 6.0f)
+            if (range >= rules.minThrow + 0.5f && Reach(route[k], mob) <= rules.maxThrow - 0.5f &&
+                std::fabs(route[k].z - mob.pos.z) <= 6.0f)
             {
                 Candidate candidate;
                 candidate.key = uint32(k);
@@ -1216,8 +1259,9 @@ private:
             Candidate& candidate = entry.second;
             // Spots without sight of the target (on a ramp below it, say) never pull: drop them before they use up
             // the walks, so spots further along the route still get their turn.
-            if (!map->isInLineOfSight(candidate.spot.x, candidate.spot.y, candidate.spot.z + 2.0f, mob.pos.x, mob.pos.y,
-                    mob.pos.z + 2.0f, tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
+            Point const body = Body(mob);
+            if (!map->isInLineOfSight(candidate.spot.x, candidate.spot.y, candidate.spot.z + 2.0f, body.x, body.y,
+                    body.z + 2.0f, tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
                 continue;
             float const straight = Distance(from, candidate.spot);
             std::optional<std::vector<Point>> walk = straight < 1.0f ? std::optional<std::vector<Point>>(std::vector<Point>{from, from}) :
@@ -1255,6 +1299,12 @@ private:
 
     void Tick(Session& session, Clock::time_point now)
     {
+        struct Scope
+        {
+            std::vector<std::vector<Point>> const*& slot;
+            ~Scope() { slot = nullptr; }
+        } const scope{Ticking};
+        Ticking = &session.paths;
         Player* leader = ObjectAccessor::FindConnectedPlayer(session.leader);
         std::string reason;
         if (!Structural(session, leader, reason))
@@ -1469,7 +1519,8 @@ private:
         auto const candidates = [&](Mob const& mob) { return Spots(session, tank, mob, rules); };
         auto const lineOfSight = [&](Point const& spot, Mob const& mob)
         {
-            return map.isInLineOfSight(spot.x, spot.y, spot.z + 2.0f, mob.pos.x, mob.pos.y, mob.pos.z + 2.0f,
+            Point const body = Body(mob);
+            return map.isInLineOfSight(spot.x, spot.y, spot.z + 2.0f, body.x, body.y, body.z + 2.0f,
                 tank.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing);
         };
         std::optional<Plan> plan = Choose(mobs, route, rules, candidates, lineOfSight, session.rejected, &unplannable);
@@ -1526,11 +1577,14 @@ private:
         size_t shown = 0;
         for (size_t i : Targets(mobs, route, rules))
         {
-            if (shown++ >= 4)
+            if (shown++ >= 6)
                 break;
             std::vector<size_t> const pack = PackOf(mobs, i, rules);
             std::ostringstream out;
-            out << handles[mobs[i].id]->GetName() << " (" << handles[mobs[i].id]->GetSpawnId() << ") pack " << pack.size() << ":";
+            out << handles[mobs[i].id]->GetName() << " (" << handles[mobs[i].id]->GetSpawnId() << ") pack " << pack.size();
+            if (mobs[i].depth > 0.0f)
+                out << ", " << int(mobs[i].depth + 0.5f) << " yd under water";
+            out << ":";
             std::vector<Candidate> const spots = candidates(mobs[i]);
             if (spots.empty())
                 out << " no walkable spot in sight";
@@ -1996,7 +2050,12 @@ private:
             GameObject* go = FindObject(map, segment.object, ref);
             seen.objectName = go ? go->GetName() : ObjectName(segment.object);
             // Before any use, an object already out of its spawned state was used by someone else (the leader, say).
-            bool const changed = go && go->GetGOData() && go->GetGoState() != go->GetGOData()->go_state;
+            // An object whose script leaves the state alone and only makes it unselectable counts as well (Blackfathom
+            // Deeps: a Fire of Aku'mai spawns lit and is switched off for selection once used).
+            GameObjectTemplateAddon const* addon = sObjectMgr->GetGameObjectTemplateAddon(segment.object);
+            uint32 const spawnFlags = addon ? addon->flags : 0;
+            bool const changed = go && ((go->GetGOData() && go->GetGoState() != go->GetGOData()->go_state) ||
+                (!(spawnFlags & GO_FLAG_NOT_SELECTABLE) && go->HasFlag(GAMEOBJECT_FIELD_FLAGS, GO_FLAG_NOT_SELECTABLE)));
             if (session.uses && (!go || changed || go->getLootState() == GO_ACTIVATED))
                 session.objectChanged = true;
             seen.objectChanged = session.objectChanged || changed;
@@ -2277,6 +2336,7 @@ private:
     RouteFilter Filter;
     Clock::time_point NextTick;
     std::map<ObjectGuid, Session> Sessions;
+    std::vector<std::vector<Point>> const* Ticking = nullptr;  // the route of the session being ticked (MoveTo)
 };
 }
 

@@ -531,6 +531,71 @@ int main()
     std::vector<Mob> far{{50, {40.0f, 40.0f, 0.0f}, true, false}};
     assert(Targets(far, corridor, wide).empty());
 
+    // A unit in deep water is planned from the surface above it (Blackfathom Deeps: a Murkshallow Snapclaw on a
+    // pool floor 9 yards down swims up to the tank once pulled). Shallow units keep their own height.
+    Mob pool{60, {60.0f, 0.0f, -9.0f}, true, false};
+    PlanFromSurface(pool, 0.0f);
+    assert(Near(pool.depth, 9.0f) && Near(pool.pos.z, 0.0f) && Near(Body(pool).z, -9.0f));
+    Mob shallow{61, {0.0f, 0.0f, -2.0f}, true, false};
+    PlanFromSurface(shallow, 0.0f);
+    assert(shallow.depth == 0.0f && Near(shallow.pos.z, -2.0f));
+    // On its own floor, 9 yards below the route, it is no target; from the surface it is, and gets a spot in reach.
+    std::vector<Mob> deep{{62, {60.0f, 10.0f, -9.0f}, true, false}};
+    assert(Targets(deep, corridor, wide).empty());
+    PlanFromSurface(deep[0], 0.0f);
+    assert(Targets(deep, corridor, wide).size() == 1);
+    plan = Choose(deep, corridor, wide, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->target == 62 && Reach(plan->pull.spot, deep[0]) <= wide.maxThrow);
+    assert(Distance2d(plan->pull.spot, deep[0].pos) < wide.maxThrow - 1.0f);
+    // The reach of a pull counts the depth: 26 yards across and 14 down is out of range.
+    Candidate across{0, {26.0f, 0.0f, 0.0f}, Sample({{0, 0, 0}, {26, 0, 0}})};
+    std::vector<Mob> deeper{{63, {52.0f, 0.0f, -14.0f}, true, false}};
+    PlanFromSurface(deeper[0], 0.0f);
+    assert(!Isolated(across, deeper, 0, {0}, wide) && IsolationProblem(across, deeper, 0, {0}, wide) == "range 30 yd");
+    // So does the berth a walk keeps from an underwater unit it does not pull: 23 yards across and 9 down (24.7) is
+    // clear of the 24-yard margin, 21 across (22.8) is not.
+    std::vector<Mob> under{{64, {80.0f, 0.0f, 0.0f}, true, false}, {65, {45.0f, 23.0f, -9.0f}, false, false}};
+    PlanFromSurface(under[1], 0.0f);
+    plan = Choose(under, corridor, wide, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->target == 64);
+    under[1].pos.y = 21.0f;
+    assert(!Choose(under, corridor, wide, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+
+    // Two packs that block each other are pulled together (Blackfathom Deeps, the first pool): the shore unit A has
+    // line of sight only from spots past it, which all pass the Snapclaw B on the pool floor; B can only be reached
+    // past A. Alone, neither can be pulled; together, A is pulled and the walk keeps 19 yards from B as well.
+    std::vector<Mob> lock{{70, {40.0f, -21.0f, 0.0f}, true, false}, {71, {55.0f, 20.0f, -9.0f}, true, false}};
+    PlanFromSurface(lock[1], 0.0f);
+    auto const pastA = [](Point const& spot, Mob const& mob) { return mob.id != 70 || spot.x >= 50.0f; };
+    unplannable.clear();
+    plan = Choose(lock, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}, &unplannable);
+    assert(plan && plan->target == 70 && plan->pack.size() == 2 && plan->pull.spot.x >= 50.0f);
+    assert(unplannable.size() == 2);
+    for (Point const& q : plan->pull.walk)
+        assert(Reach(q, lock[1]) >= wide.minThrow - 0.01f && Distance2d(q, lock[0].pos) >= wide.minThrow - 0.01f);
+    // An allowlisted unit on a ledge above the corridor (no target of its own) joins as well.
+    std::vector<Mob> ledge{{73, {40.0f, -21.0f, 0.0f}, true, false}, {74, {55.0f, 20.0f, 6.5f}, true, false}};
+    assert(Targets(ledge, corridor, wide).size() == 1);
+    plan = Choose(ledge, corridor, wide, Straight(corridor, {0, 0, 0}, wide), [](Point const& spot, Mob const&) {
+        return spot.x >= 50.0f; }, {});
+    assert(plan && plan->target == 73 && plan->pack.size() == 2);
+    // A blocker that is not on the pull list (or was left alone: the adapter then drops it from the list) or is
+    // avoided never joins.
+    for (bool avoided : {false, true})
+    {
+        std::vector<Mob> held = lock;
+        held[1].target = avoided;
+        held[1].avoid = avoided;
+        assert(!Choose(held, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+    }
+    // Never more than five units in a joined pull.
+    std::vector<Mob> crowd = lock;
+    for (uint64_t k = 0; k < 4; ++k)
+        crowd.push_back({80 + k, {55.0f + 2.0f * float(k + 1), 20.0f, -9.0f}, true, false});
+    for (size_t k = 2; k < crowd.size(); ++k)
+        PlanFromSurface(crowd[k], 0.0f);
+    assert(!Choose(crowd, corridor, wide, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+
     // After a fight.
     Vitals tankAlive{true, true, false, false, 80, -1};
     Vitals healerAlive{true, false, true, false, 90, 60};

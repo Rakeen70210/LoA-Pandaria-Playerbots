@@ -6,7 +6,9 @@
 //
 // The rules come from ordinary-party staging runs in normal Utgarde Keep: a pack is
 // pulled from 19-28 yards with a ranged pull, and the tank's whole walk to the pull
-// spot stays 24 yards from every other unit, so nothing else joins.
+// spot stays 24 yards from every other unit, so nothing else joins. Two packs that block
+// each other's spots are pulled together (Choose), and a unit in deep water is planned
+// from the surface above it (PlanFromSurface).
 
 #include <algorithm>
 #include <chrono>
@@ -14,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -120,6 +123,7 @@ struct Rules
     float corridorHeight = 5.0f;   // ...on the route's floor
     float partyBack = 14.0f;       // the party waits this far back along the tank's walk
     bool bodyPull = false;         // no ranged pull: the tank walks on from the spot to the target
+    size_t maxJoined = 5;          // most units in a joined pull (packs that block each other, see Choose)
 };
 
 struct Mob
@@ -128,7 +132,34 @@ struct Mob
     Point pos;
     bool target = false;  // allowlisted for the current segment
     bool avoid = false;   // must never be pulled: wider isolation, and its pack is never pulled
+    float depth = 0.0f;   // in deep water: `pos` is on the surface above it, the unit this far below
 };
+
+// A unit in deep water (on a pool floor, say) is planned as if it stood on the surface above it. Pulled from the
+// surface, it swims up to the tank (staging, Blackfathom Deeps, Dec 12); its own floor is usually an island the
+// party cannot walk to. Shallower units keep their own height.
+inline void PlanFromSurface(Mob& mob, float surface, float minDepth = 3.0f)
+{
+    if (surface - mob.pos.z >= minDepth)
+    {
+        mob.depth = surface - mob.pos.z;
+        mob.pos.z = surface;
+    }
+}
+
+// Where the unit really is: under the surface for a unit in deep water.
+inline Point Body(Mob const& mob)
+{
+    return {mob.pos.x, mob.pos.y, mob.pos.z - mob.depth};
+}
+
+// How far a point on the route is from a unit: across the floor, and also down to a unit in deep water (a pull's
+// reach and a creature's aggro radius both count the depth).
+inline float Reach(Point const& p, Mob const& mob)
+{
+    float const across = Distance2d(p, mob.pos);
+    return mob.depth > 0.0f ? std::sqrt(across * across + mob.depth * mob.depth) : across;
+}
 
 struct Candidate
 {
@@ -187,33 +218,46 @@ inline std::vector<size_t> Targets(std::vector<Mob> const& mobs, std::vector<Poi
     return targets;
 }
 
-// The spot is in pull range and the walk there never brings the tank closer to anyone than
-// allowed. A tank already inside a margin (after a fight) may not walk any closer.
-inline bool Isolated(Candidate const& candidate, std::vector<Mob> const& mobs, size_t target,
-    std::vector<size_t> const& pack, Rules const& rules)
+// The spot is in pull range of the target, on its floor, and has a walk.
+inline bool InReach(Candidate const& candidate, Mob const& mob, Rules const& rules)
 {
-    float const range = Distance2d(candidate.spot, mobs[target].pos);
-    if (candidate.walk.empty() || range < rules.minThrow || range > rules.maxThrow ||
-        std::fabs(candidate.spot.z - mobs[target].pos.z) > rules.otherFloor)
-        return false;
+    return !candidate.walk.empty() && Distance2d(candidate.spot, mob.pos) >= rules.minThrow &&
+        Reach(candidate.spot, mob) <= rules.maxThrow && std::fabs(candidate.spot.z - mob.pos.z) <= rules.otherFloor;
+}
+
+// The units the walk to a spot brings the tank too close to: pack units closer than the closest pull distance,
+// others closer than their margin. A tank already inside a margin (after a fight) may not walk any closer. The
+// first such unit only, unless `all`.
+inline std::vector<size_t> Crowding(Candidate const& candidate, std::vector<Mob> const& mobs, size_t target,
+    std::vector<size_t> const& pack, Rules const& rules, bool all = false)
+{
+    std::vector<size_t> out;
     // A body pull carries on from the spot to the target, so nothing outside the pack may
     // be near that last stretch either.
     std::vector<Point> const onward = rules.bodyPull ? Sample({candidate.spot, mobs[target].pos}) : std::vector<Point>{};
-    for (size_t j = 0; j < mobs.size(); ++j)
+    for (size_t j = 0; j < mobs.size() && (all || out.empty()); ++j)
     {
         bool const inPack = std::find(pack.begin(), pack.end(), j) != pack.end();
         float const need = inPack ? rules.minThrow : mobs[j].avoid ? rules.avoidIsolation : rules.isolation;
-        float const start = Distance2d(candidate.walk.front(), mobs[j].pos);
+        float const start = Reach(candidate.walk.front(), mobs[j]);
         float const limit = std::min(need, start - 0.5f);
+        bool close = false;
         for (Point const& q : candidate.walk)
-            if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < limit)
-                return false;
+            close = close || (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Reach(q, mobs[j]) < limit);
         if (!inPack)
             for (Point const& q : onward)
-                if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < need)
-                    return false;
+                close = close || (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Reach(q, mobs[j]) < need);
+        if (close)
+            out.push_back(j);
     }
-    return true;
+    return out;
+}
+
+// The spot is in pull range and the walk there never brings the tank closer to anyone than allowed.
+inline bool Isolated(Candidate const& candidate, std::vector<Mob> const& mobs, size_t target,
+    std::vector<size_t> const& pack, Rules const& rules)
+{
+    return InReach(candidate, mobs[target], rules) && Crowding(candidate, mobs, target, pack, rules).empty();
 }
 
 // Ranged pull openers in order of preference; the tank uses the first it knows and has ready.
@@ -257,10 +301,11 @@ inline std::string IsolationProblem(Candidate const& candidate, std::vector<Mob>
 {
     auto const yards = [](float value) { return std::to_string(int(value + 0.5f)) + " yd"; };
     float const range = Distance2d(candidate.spot, mobs[target].pos);
+    float const reach = Reach(candidate.spot, mobs[target]);
     if (candidate.walk.empty())
         return "no walk";
-    if (range < rules.minThrow || range > rules.maxThrow)
-        return "range " + yards(range);
+    if (range < rules.minThrow || reach > rules.maxThrow)
+        return "range " + yards(range < rules.minThrow ? range : reach);
     if (std::fabs(candidate.spot.z - mobs[target].pos.z) > rules.otherFloor)
         return "other floor";
     std::vector<Point> const onward = rules.bodyPull ? Sample({candidate.spot, mobs[target].pos}) : std::vector<Point>{};
@@ -268,16 +313,16 @@ inline std::string IsolationProblem(Candidate const& candidate, std::vector<Mob>
     {
         bool const inPack = std::find(pack.begin(), pack.end(), j) != pack.end();
         float const need = inPack ? rules.minThrow : mobs[j].avoid ? rules.avoidIsolation : rules.isolation;
-        float const start = Distance2d(candidate.walk.front(), mobs[j].pos);
+        float const start = Reach(candidate.walk.front(), mobs[j]);
         float const limit = std::min(need, start - 0.5f);
         for (Point const& q : candidate.walk)
-            if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < limit)
+            if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Reach(q, mobs[j]) < limit)
                 return std::string("walk passes ") + (inPack ? "pack unit " : "unit ") + std::to_string(j) + " at " +
-                    yards(Distance2d(q, mobs[j].pos));
+                    yards(Reach(q, mobs[j]));
         if (!inPack)
             for (Point const& q : onward)
-                if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Distance2d(q, mobs[j].pos) < need)
-                    return "walk-in passes unit " + std::to_string(j) + " at " + yards(Distance2d(q, mobs[j].pos));
+                if (std::fabs(q.z - mobs[j].pos.z) <= rules.otherFloor && Reach(q, mobs[j]) < need)
+                    return "walk-in passes unit " + std::to_string(j) + " at " + yards(Reach(q, mobs[j]));
     }
     return {};
 }
@@ -289,26 +334,76 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     std::function<bool(Point const&, Mob const&)> const& lineOfSight,
     Rejected const& rejected, std::vector<uint64_t>* unplannable = nullptr)
 {
-    for (size_t i : Targets(mobs, route, rules))
+    std::vector<size_t> const order = Targets(mobs, route, rules);
+    auto const guarded = [&](std::vector<size_t> const& pack)
+    {
+        return std::any_of(pack.begin(), pack.end(), [&](size_t j) { return mobs[j].avoid; });
+    };
+    auto const make = [&](size_t i, std::vector<size_t> const& pack, Candidate const& candidate)
+    {
+        Plan plan;
+        plan.target = mobs[i].id;
+        for (size_t j : pack)
+            plan.pack.push_back(mobs[j].id);
+        plan.pull = candidate;
+        plan.party = Along(candidate.walk, std::max(0.0f, Length(candidate.walk) - rules.partyBack));
+        return plan;
+    };
+    std::map<uint64_t, std::vector<Candidate>> offered;
+    for (size_t i : order)
     {
         std::vector<size_t> const pack = PackOf(mobs, i, rules);
-        bool const guarded = std::any_of(pack.begin(), pack.end(), [&](size_t j) { return mobs[j].avoid; });
-        if (!guarded)
-            for (Candidate const& candidate : candidates(mobs[i]))
+        if (!guarded(pack))
+            for (Candidate const& candidate : offered[mobs[i].id] = candidates(mobs[i]))
             {
                 if (rejected.count({mobs[i].id, candidate.key}) || !Isolated(candidate, mobs, i, pack, rules) ||
                     !lineOfSight(candidate.spot, mobs[i]))
                     continue;
-                Plan plan;
-                plan.target = mobs[i].id;
-                for (size_t j : pack)
-                    plan.pack.push_back(mobs[j].id);
-                plan.pull = candidate;
-                plan.party = Along(candidate.walk, std::max(0.0f, Length(candidate.walk) - rules.partyBack));
-                return plan;
+                return make(i, pack, candidate);
             }
         if (unplannable)
             unplannable->push_back(mobs[i].id);
+    }
+    // No pack can be pulled on its own. A pack whose spots are all blocked by other allowlisted units is pulled
+    // together with them, and the walk then keeps only the closest pull distance from those (Blackfathom Deeps: a
+    // shore pack whose only spots in sight pass a Snapclaw on the pool floor, while the Snapclaw can only be reached
+    // past that pack; a murloc whose spots pass a Snapclaw on a ledge above the corridor). A unit that is left
+    // alone, avoided or not on the list never joins.
+    for (size_t i : order)
+    {
+        std::vector<size_t> const pack = PackOf(mobs, i, rules);
+        if (guarded(pack))
+            continue;
+        for (Candidate const& candidate : offered[mobs[i].id])
+        {
+            if (rejected.count({mobs[i].id, candidate.key}) || !InReach(candidate, mobs[i], rules))
+                continue;
+            std::vector<size_t> joined = pack;
+            bool joinable = true;
+            for (size_t j : Crowding(candidate, mobs, i, pack, rules, true))
+            {
+                if (std::find(joined.begin(), joined.end(), j) != joined.end())
+                    continue;
+                if (std::find(pack.begin(), pack.end(), j) != pack.end() || !mobs[j].target)
+                {
+                    joinable = false;
+                    break;
+                }
+                std::vector<size_t> const other = PackOf(mobs, j, rules);
+                if (guarded(other))
+                {
+                    joinable = false;
+                    break;
+                }
+                for (size_t k : other)
+                    if (std::find(joined.begin(), joined.end(), k) == joined.end())
+                        joined.push_back(k);
+            }
+            if (!joinable || joined.size() == pack.size() || joined.size() > rules.maxJoined ||
+                !Crowding(candidate, mobs, i, joined, rules).empty() || !lineOfSight(candidate.spot, mobs[i]))
+                continue;
+            return make(i, joined, candidate);
+        }
     }
     return std::nullopt;
 }
