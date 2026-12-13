@@ -120,6 +120,28 @@ Progress (Dec 12, night): Blackfathom Deeps route shipped switched off; two plan
   - The earlier three-in-a-row (bfd10–12) ran on a binary from before both fixes, so it was run again on the final binary.
 - **Live.** `loa-world` now runs the build of `1d42c7a7`, which includes the Blackfathom Deeps instance script fix. Startup reported: "Module content: 33 features, 1 changed, 0 failed"; "Dungeon Clear routes: 3 loaded, 0 switched off, 0 refused; running: Utgarde Keep (Normal); Ragefire Chasm (Normal)"; no error lines. Live had no saved Blackfathom Deeps instances, so the script's new save format affects nothing on disk. No client has been used on live: the fires unlocking for real players and Dungeon Clear in Ragefire Chasm and Utgarde Keep are untested in the client.
 
+Progress (Dec 12, evening): Ingvar fixed; Utgarde Keep completes at the in-bracket standard on staging.
+- **Why Ingvar wiped.** Boss fights now write a fight snapshot to the debug log every second. Each snapshot has every member's health, rage, distance to the boss, whether they are in front of it and what they are casting, plus the boss's cast and target. In the two wipes recorded this way, the tank died first, a few seconds after Dark Smash (42723), and everyone else died within six seconds after that.
+  - Dark Smash is more than the frontal cone the playerbots Utgarde Keep strategy already dodges: it also stuns everyone within 200 yards (client `SpellEffect.dbc`). While stunned, the tank cannot block, parry or be healed. The level-72 warrior in quest gear (about 15,000 health) went from 89% to 36% health in one second.
+  - The tank had also often used Shield Wall and Last Stand on the bridge trash just before Ingvar.
+  - The Dec 11 note above, which blamed Staggering Roar, was wrong.
+  - Before the fix, 4 of 5 Ingvar attempts at this level and gear wiped.
+- **The fix, in two parts.**
+  - In the playerbots Utgarde Keep strategy (`3948fbeb`): when Ingvar starts Dark Smash, the tank uses one damage cooldown that still works while stunned. It skips this if one is already up with more than 7 seconds left. Warriors use Shield Wall or Last Stand; the paladin, druid, death knight and monk cooldowns are on the list too.
+  - In Dungeon Clear (`4e87b3d5`): before a boss that is still alive, the party also waits, for up to three minutes, until the tank has one of those cooldowns ready, and the leader is told. A tank that knows none of them does not wait.
+- **Staging results.**
+  - Ingvar at level 72 in quest gear: 9 kills in 9 attempts with no deaths. 3 attempts started at Ingvar, 3 started on the terraces, and 3 were the full runs below.
+  - In 8 of those 9 the tank cast Shield Wall and then Last Stand during the fight. The exception came before the wait for cooldowns was added: the tank had already used both and survived at low health.
+  - Utgarde Keep, level 72 in quest gear (average item level about 131), on the final binary: dungeon complete in all three full runs, with 35, 36 and 30 pulls in 21 to 23 minutes. Two of the runs had no deaths. In the other, a mage died in the first smithing room; the healer resurrected him and the run carried on. Before Prince Keleseth, the first run waited 66 seconds for the tank's cooldowns.
+  - Also on the final binary, both with no deaths: Utgarde Keep with the Tier 6 party completed with 35 pulls, and Ragefire Chasm at level 16 in quest gear completed with 9 pulls (no pulls that failed to land).
+  - Only a warrior tank was used. The other classes' cooldowns are untested.
+- **The smithing-room death.** After every Heroic Throw, the warrior tank casts Charge (about 30 times per run). So it fights where the pack was standing, about 30 yards past the pull spot and often out of the healer's line of sight.
+  - The first smithing room's pack has four units. In the run with the death, the tank fell to 14% health before Last Stand, and the mage died when the party moved in.
+  - The tank charges like this in every run, so it is not caused by this change.
+  - Keeping the tank at the pull spot (no gap closers until the pack arrives) would change fight behavior, so it has not been done.
+- **Phase 0 status.** The Utgarde Keep gate (the whole dungeon, end to end, at the in-bracket level and gear) is met on staging with three completed runs, one of them with a death. Open: the smithing-room charge, and any check in the game client.
+- **Live: not changed.** A WSL restart on Dec 12 stopped the live servers. `loa-world` and `loa-auth` were started again on the same build (`1d42c7a7`), so live does not have the Ingvar fix.
+
 1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
 2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
 3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:
@@ -312,7 +334,7 @@ Steps:
 
 | # | Dungeon | Levels | Map | Bosses | Bot strategy | Shape | Notes |
 |---|---|---|---|---|---|---|---|
-| 1 | Utgarde Keep | 68–78 | 574 | 3 | wotlk-uk | A | **Pilot: whole dungeon (Normal) in Tier 6 gear; Ingvar wipes in quest gear** |
+| 1 | Utgarde Keep | 68–78 | 574 | 3 | wotlk-uk | A | **Pilot: whole dungeon (Normal), at level 72 in quest gear and in Tier 6 gear (staging)** |
 | 2 | The Nexus | 69–79 | 576 | 5 | wotlk-nex | A |  |
 | 3 | Azjol-Nerub | 70–80 | 601 | 3 | wotlk-an | B | Krik'thir watchers; Hadronox gauntlet |
 | 4 | Ahn'kahet: The Old Kingdom | 71–80 | 619 | 5 | wotlk-ok | A |  |
