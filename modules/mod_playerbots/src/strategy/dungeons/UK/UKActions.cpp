@@ -65,6 +65,34 @@ bool IngvarDodgeSmashAction::Execute(Event /*event*/)
     return Move(bot->GetAngle(boss), distance + distanceExtra);
 }
 
+// Tank damage cooldowns by name, strongest first; CanCastSpell skips those the class or spec does not have.
+static char const* const IngvarBraceCooldowns[] = {
+    "shield wall", "last stand",                                  // warrior
+    "ardent defender", "guardian of ancient kings", "divine protection",  // paladin
+    "survival instincts", "barkskin",                             // druid
+    "icebound fortitude", "vampiric blood",                       // death knight
+    "fortifying brew",                                            // monk
+};
+
+bool IngvarBraceAction::isUseful()
+{
+    // One cooldown per smash: a cooldown still up for the rest of the 3 s cast and the stun after it covers this
+    // smash; one about to run out does not (Shield Wall's 12 s ends right in the next smash's stun).
+    for (char const* name : IngvarBraceCooldowns)
+        if (Aura* aura = botAI->GetAura(name, bot))
+            if (aura->GetDuration() < 0 || aura->GetDuration() > 7000)
+                return false;
+    return true;
+}
+
+bool IngvarBraceAction::Execute(Event /*event*/)
+{
+    for (char const* name : IngvarBraceCooldowns)
+        if (botAI->CanCastSpell(name, bot) && botAI->CastSpell(name, bot))
+            return true;
+    return false;
+}
+
 // AC Ai/Dungeon/UK/UKActions.cpp (IngvarSmashReturnAction::isUseful)
 bool IngvarSmashReturnAction::isUseful() { return AI_VALUE2(bool, "behind", "current target"); }
 // AC Ai/Dungeon/UK/UKActions.cpp (IngvarSmashReturnAction::Execute)

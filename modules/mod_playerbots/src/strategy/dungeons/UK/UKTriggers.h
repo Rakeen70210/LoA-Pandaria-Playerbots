@@ -83,6 +83,14 @@ public:
     bool IsActive() override;
 };
 
+// 5.4.8 fork addition (not in AC): Ingvar is casting Dark Smash and this bot is a tank (see IngvarBraceAction).
+class IngvarDarkSmashBraceTrigger : public Trigger
+{
+public:
+    IngvarDarkSmashBraceTrigger(PlayerbotAI* ai) : Trigger(ai, "ingvar dark smash brace") {}
+    bool IsActive() override;
+};
+
 // AC Ai/Dungeon/UK/UKTriggers.h class NotBehindIngvarTrigger
 class NotBehindIngvarTrigger : public Trigger
 {

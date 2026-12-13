@@ -78,6 +78,12 @@ bool IngvarSmashTankReturnTrigger::IsActive()
     return true;
 }
 
+bool IngvarDarkSmashBraceTrigger::IsActive()
+{
+    Unit* boss = AI_VALUE2(Unit*, "find target", "ingvar the plunderer");
+    return boss && PlayerBotSpec::IsTank(bot) && boss->FindCurrentSpellBySpellId(SPELL_DARK_SMASH);
+}
+
 // AC Ai/Dungeon/UK/UKTriggers.cpp (NotBehindIngvarTrigger::IsActive)
 // 5.4.8: AC botAI->IsTank(bot) -> static PlayerBotSpec::IsTank(bot) (AI/PlayerbotSpec.h:11; precedent strategy/actions/PullActions.cpp:51)
 bool NotBehindIngvarTrigger::IsActive()

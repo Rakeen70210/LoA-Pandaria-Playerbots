@@ -23,6 +23,7 @@ class WotlkDungeonUKActionContext : public NamedObjectContext<Action>
             // creators["ingvar hide los"] = &WotlkDungeonUKActionContext::ingvar_hide_los;
             creators["ingvar dodge smash"] = &WotlkDungeonUKActionContext::ingvar_dodge_smash;
             creators["ingvar smash return"] = &WotlkDungeonUKActionContext::ingvar_smash_return;
+            creators["ingvar brace"] = &WotlkDungeonUKActionContext::ingvar_brace;
         }
     private:
         static Action* attack_frost_tomb(PlayerbotAI* ai) { return new AttackFrostTombAction(ai); }
@@ -32,6 +33,7 @@ class WotlkDungeonUKActionContext : public NamedObjectContext<Action>
         // static Action* ingvar_hide_los(PlayerbotAI* ai) { return new TellLosAction(ai); }
         static Action* ingvar_dodge_smash(PlayerbotAI* ai) { return new IngvarDodgeSmashAction(ai); }
         static Action* ingvar_smash_return(PlayerbotAI* ai) { return new IngvarSmashReturnAction(ai); }
+        static Action* ingvar_brace(PlayerbotAI* ai) { return new IngvarBraceAction(ai); }
 };
 
 #endif

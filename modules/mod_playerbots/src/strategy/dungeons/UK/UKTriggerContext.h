@@ -21,6 +21,7 @@ class WotlkDungeonUKTriggerContext : public NamedObjectContext<Trigger>
             creators["ingvar smash tank"] = &WotlkDungeonUKTriggerContext::ingvar_smash_tank;
             creators["ingvar smash tank return"] = &WotlkDungeonUKTriggerContext::ingvar_smash_tank_return;
             creators["not behind ingvar"] = &WotlkDungeonUKTriggerContext::not_behind_ingvar;
+            creators["ingvar dark smash brace"] = &WotlkDungeonUKTriggerContext::ingvar_dark_smash_brace;
         }
     private:
         static Trigger* keleseth_frost_tomb(PlayerbotAI* ai) { return new KelesethFrostTombTrigger(ai); }
@@ -29,6 +30,7 @@ class WotlkDungeonUKTriggerContext : public NamedObjectContext<Trigger>
         static Trigger* ingvar_smash_tank(PlayerbotAI* ai) { return new IngvarSmashTankTrigger(ai); }
         static Trigger* ingvar_smash_tank_return(PlayerbotAI* ai) { return new IngvarSmashTankReturnTrigger(ai); }
         static Trigger* not_behind_ingvar(PlayerbotAI* ai) { return new NotBehindIngvarTrigger(ai); }
+        static Trigger* ingvar_dark_smash_brace(PlayerbotAI* ai) { return new IngvarDarkSmashBraceTrigger(ai); }
 };
 
 #endif

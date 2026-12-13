@@ -28,6 +28,9 @@ void WotlkDungeonUKStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     //          NextAction::array(0, new NextAction("ingvar hide los", ACTION_RAID + 1), nullptr)));
     triggers.push_back(new TriggerNode("ingvar smash tank",
             NextAction::array(0, new NextAction("ingvar dodge smash", ACTION_MOVE + 5), nullptr)));
+    // 5.4.8 fork addition: a damage cooldown before Dark Smash's room-wide stun lands (instant, so the dodge still follows).
+    triggers.push_back(new TriggerNode("ingvar dark smash brace",
+            NextAction::array(0, new NextAction("ingvar brace", ACTION_EMERGENCY + 1), nullptr)));
     triggers.push_back(new TriggerNode("ingvar smash tank return",
             NextAction::array(0, new NextAction("ingvar smash return", ACTION_MOVE + 5), nullptr)));
     // Buggy... if not behind target, ai can get stuck running towards and away from target.

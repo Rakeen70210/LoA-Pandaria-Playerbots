@@ -49,4 +49,16 @@ public:
     bool isUseful() override;
 };
 
+// 5.4.8 fork addition (not in AC): Dark Smash 42723 also stuns and hits every enemy within 200 yards (SpellEffect.dbc
+// effects 1 and 2: aura 12 MOD_STUN and 1749 Shadow, radius index 22 = 200 yd), so dodging the cone is not enough: for
+// the stun the tank can neither block, parry nor be healed, and Woe Strike and melee land in full. The tank uses one
+// damage cooldown that works while stunned before the smash lands; the next smash gets the next cooldown.
+class IngvarBraceAction : public Action
+{
+public:
+    IngvarBraceAction(PlayerbotAI* ai) : Action(ai, "ingvar brace") {}
+    bool Execute(Event event) override;
+    bool isUseful() override;
+};
+
 #endif
