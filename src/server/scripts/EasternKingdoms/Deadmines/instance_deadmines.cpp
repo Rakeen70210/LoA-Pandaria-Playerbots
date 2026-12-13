@@ -374,7 +374,13 @@ class instance_deadmines : public InstanceMapScript
             void OnPlayerEnter(Player* player) override
             {
                 if (!TeamInInstance)
+                {
                     TeamInInstance = player->GetTeam();
+                    // Creatures loaded before anyone was in the map could not tell which entrance scene to hide.
+                    for (ObjectGuid const& guid : teamScene)
+                        if (Creature* creature = instance->GetCreature(guid))
+                            HideOtherTeam(creature);
+                }
 
                 // #826 (CPP instance_deadmines.cpp:158-163): an instance loaded with Cookie dead and Vanessa not gets its Note back
                 if (!noteSpawnChecked)
@@ -394,6 +400,12 @@ class instance_deadmines : public InstanceMapScript
                     if (!players.isEmpty())
                         if (Player* player = players.begin()->GetSource())
                             TeamInInstance = player->GetTeam();
+                }
+
+                if (TeamScene(creature->GetEntry()))
+                {
+                    teamScene.push_back(creature->GetGUID());
+                    HideOtherTeam(creature);
                 }
 
                 switch (creature->GetEntry())
@@ -423,43 +435,46 @@ class instance_deadmines : public InstanceMapScript
                     case NPC_VANESSA_ANCHOR_BUNNY_JMF:
                         anchorBunnyGUID = creature->GetGUID();
                         break;
-                    case NPC_KAGTHA:
-                        if (TeamInInstance == ALLIANCE)
-                            creature->SetVisible(false);
+                }
+            }
+
+            // The entrance shows each team its own scene: Kagtha's Horde crew or Lieutenant Horatio Laine's Stormwind
+            // investigators. The other team's crew used to be only made invisible, so its hostile Shattered Hand
+            // Assassins (faction Orgrimmar, no script) still attacked Alliance parties at the entrance, unseen and
+            // untargetable (staging, Dec 13: a level-16 party could not get out of combat to start). Hidden members of
+            // the other scene now also stay out of every fight.
+            static bool TeamScene(uint32 entry)
+            {
+                switch (entry)
+                {
+                    case NPC_KAGTHA: case NPC_SLINKY_SHARPSHIV: case NPC_MISS_MAYHEM: case NPC_MAYHEM_REAPER: case NPC_HAND_ASSASIN:
+                    case NPC_HORATIO_LAINE: case NPC_DEFENDER: case NPC_INVESTIGATOR: case NPC_CRIME_SCENE_BOT:
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            void HideOtherTeam(Creature* creature)
+            {
+                if (!TeamInInstance)
+                    return;
+                switch (creature->GetEntry())
+                {
+                    case NPC_KAGTHA: case NPC_SLINKY_SHARPSHIV: case NPC_MISS_MAYHEM: case NPC_MAYHEM_REAPER: case NPC_HAND_ASSASIN:
+                        if (TeamInInstance != ALLIANCE)
+                            return;
                         break;
-                    case NPC_SLINKY_SHARPSHIV:
-                        if (TeamInInstance == ALLIANCE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_MISS_MAYHEM:
-                        if (TeamInInstance == ALLIANCE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_MAYHEM_REAPER:
-                        if (TeamInInstance == ALLIANCE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_HAND_ASSASIN:
-                        if (TeamInInstance == ALLIANCE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_HORATIO_LAINE:
-                        if (TeamInInstance == HORDE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_DEFENDER:
-                        if (TeamInInstance == HORDE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_INVESTIGATOR:
-                        if (TeamInInstance == HORDE)
-                            creature->SetVisible(false);
-                        break;
-                    case NPC_CRIME_SCENE_BOT:
-                        if (TeamInInstance == HORDE)
-                            creature->SetVisible(false);
+                    default:
+                        if (TeamInInstance != HORDE)
+                            return;
                         break;
                 }
+                creature->SetVisible(false);
+                creature->CombatStop(true);
+                creature->SetReactState(REACT_PASSIVE);
+                creature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_IMMUNE_TO_PC |
+                    UNIT_FLAG_IMMUNE_TO_NPC);
             }
 
             void OnUnitDeath(Unit* unit) override
@@ -1504,6 +1519,7 @@ class instance_deadmines : public InstanceMapScript
             ObjectGuid jamesGuid;
 
             uint32 TeamInInstance;
+            GuidVector teamScene;  // the entrance scenes of both teams (see TeamScene)
         };
 
         InstanceScript* GetInstanceScript(InstanceMap* map) const override
