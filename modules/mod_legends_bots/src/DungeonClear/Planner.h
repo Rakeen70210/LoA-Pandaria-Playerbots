@@ -297,6 +297,28 @@ inline bool CanTankClass(uint8_t playerClass)
     return !Openers(playerClass).empty();
 }
 
+// A tank's damage cooldowns that still work while it is stunned (spell ids, names checked against the 5.4.8 client's
+// Spell.dbc). Before a boss the run waits for one of them to be ready (Rested), since a tank that spent them on the
+// last trash pack meets a boss like Ingvar the Plunderer, whose Dark Smash stuns the whole party, without them.
+inline std::vector<uint32_t> const& TankCooldowns(uint8_t playerClass)
+{
+    static std::vector<uint32_t> const none;
+    static std::vector<uint32_t> const warrior{871, 12975};          // Shield Wall, Last Stand
+    static std::vector<uint32_t> const paladin{31850, 86659, 498};   // Ardent Defender, Guardian of Ancient Kings, Divine Protection
+    static std::vector<uint32_t> const deathKnight{48792, 55233};    // Icebound Fortitude, Vampiric Blood
+    static std::vector<uint32_t> const monk{115203};                 // Fortifying Brew
+    static std::vector<uint32_t> const druid{61336, 22812};          // Survival Instincts, Barkskin
+    switch (playerClass)
+    {
+        case 1: return warrior;
+        case 2: return paladin;
+        case 6: return deathKnight;
+        case 10: return monk;
+        case 11: return druid;
+        default: return none;
+    }
+}
+
 // Why Isolated() turns a spot down, for the adapter's debug log; empty if it does not.
 inline std::string IsolationProblem(Candidate const& candidate, std::vector<Mob> const& mobs, size_t target,
     std::vector<size_t> const& pack, Rules const& rules)
@@ -426,6 +448,7 @@ struct Vitals
     bool sitting = false;  // eating or drinking
     float health = 100.0f;
     float mana = -1.0f;
+    bool braced = true;    // a tank with one of its TankCooldowns ready, or one that knows none of them
 };
 
 enum class AfterFight { Continue, AwaitResurrection, Wipe };
@@ -445,11 +468,12 @@ inline AfterFight Judge(std::vector<Vitals> const& party)
     return anyDead ? AfterFight::AwaitResurrection : AfterFight::Continue;
 }
 
-enum class Rest { Ready, Waiting, Stalled };
+enum class Rest { Ready, Waiting, Bracing, Stalled };
 
 // Wait for health and the healer's mana before the next pull. A boss gets a higher bar, since
 // a boss fight runs longer than a trash pull. After 90 seconds a lower bar is accepted; after
-// three minutes without reaching it the adapter pauses.
+// three minutes without reaching it the adapter pauses. Before a boss the run also waits for the
+// tank to have a damage cooldown ready (Bracing), for up to three minutes, then goes without.
 inline Rest Rested(std::vector<Vitals> const& party, std::chrono::seconds waited, bool boss = false)
 {
     auto const meets = [&party](float health, float healerMana, float otherMana)
@@ -463,7 +487,10 @@ inline Rest Rested(std::vector<Vitals> const& party, std::chrono::seconds waited
     bool const ready = boss ? meets(90.0f, 90.0f, 60.0f) || (waited >= std::chrono::seconds(90) && meets(80.0f, 70.0f, 40.0f)) :
         meets(70.0f, 70.0f, 40.0f) || (waited >= std::chrono::seconds(90) && meets(55.0f, 40.0f, 20.0f));
     if (ready)
-        return Rest::Ready;
+    {
+        bool const braced = std::all_of(party.begin(), party.end(), [](Vitals const& member) { return member.braced; });
+        return boss && !braced && waited < std::chrono::seconds(180) ? Rest::Bracing : Rest::Ready;
+    }
     return waited >= std::chrono::seconds(180) ? Rest::Stalled : Rest::Waiting;
 }
 }

@@ -664,6 +664,18 @@ int main()
     healerMost.mana = 65;
     assert(Rested({tankFull, healerMost, dpsFull}, 95s, true) == Rest::Waiting);
     assert(Rested({tankFull, healerMost, dpsFull}, 181s, true) == Rest::Stalled);
+    // Before a boss the tank also needs a damage cooldown ready, for up to three minutes; trash pulls do not wait.
+    Vitals tankSpent = tankFull;
+    tankSpent.braced = false;
+    assert(Rested({tankSpent, healerFull, dpsFull}, 0s, true) == Rest::Bracing);
+    assert(Rested({tankSpent, healerFull, dpsFull}, 179s, true) == Rest::Bracing);
+    assert(Rested({tankSpent, healerFull, dpsFull}, 180s, true) == Rest::Ready);
+    assert(Rested({tankSpent, healerFull, dpsFull}, 0s) == Rest::Ready);
+    assert(Rested({tankSpent, healerMost, dpsFull}, 30s, true) == Rest::Waiting);  // health and mana come first
+    assert(TankCooldowns(1) == std::vector<uint32_t>({871, 12975}));
+    assert(TankCooldowns(8).empty());  // mages do not tank
+    for (uint8_t cls : {1, 2, 6, 10, 11})
+        assert(CanTankClass(cls) && !TankCooldowns(cls).empty());
 
     // Body pulls: the tank walks on from the spot to the target, so a unit beside that
     // stretch (but clear of the spot itself) rules the spot out.

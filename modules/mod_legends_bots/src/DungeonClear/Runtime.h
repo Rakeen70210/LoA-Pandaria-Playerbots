@@ -29,7 +29,9 @@
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotSpec.h"
 #include "Playerbots.h"
+#include "Spell.h"
 #include "SpellHistory.h"
+#include "SpellInfo.h"
 #include "WorldSession.h"
 
 #include <algorithm>
@@ -392,6 +394,7 @@ private:
         Clock::time_point lastCombat;
         Clock::time_point nextPlan;
         Clock::time_point nextNotice;
+        Clock::time_point nextSnapshot;  // fight snapshots in the debug log, apart from the notices to the leader
         Clock::time_point nextCast;
         Clock::time_point absentSince;
         bool absent = false;
@@ -1146,6 +1149,17 @@ private:
                 vitals.mana = player->GetMaxPower(POWER_MANA) > 0 && player->GetPowerType() == POWER_MANA ?
                     player->GetPowerPct(POWER_MANA) : -1.0f;
                 vitals.sitting = player->GetStandState() == UNIT_STAND_STATE_SIT;
+                if (member.tank)
+                {
+                    bool known = false, ready = false;
+                    for (uint32 spell : TankCooldowns(player->GetClass()))
+                        if (player->HasSpell(spell))
+                        {
+                            known = true;
+                            ready = ready || player->GetSpellHistory()->IsReady(spell);
+                        }
+                    vitals.braced = !known || ready;
+                }
             }
             party.push_back(vitals);
         }
@@ -1457,13 +1471,25 @@ private:
             return;
         }
         auto const waited = std::chrono::duration_cast<std::chrono::seconds>(now - session.since);
-        switch (Rested(Party(session), waited, session.Current().kind == SegmentKind::Boss))
+        // The boss bar (and the wait for the tank's cooldowns) only while the boss is still ahead: the rest after its
+        // fight, before Plan finds it dead, is an ordinary one.
+        bool bossAhead = false;
+        if (session.Current().kind == SegmentKind::Boss)
+            if (Creature* boss = FindBoss(*tank.GetMap(), session.Current().boss))
+                bossAhead = boss->IsAlive();
+        switch (Rested(Party(session), waited, bossAhead))
         {
             case Rest::Ready:
                 Enter(session, State::Plan);
                 break;
             case Rest::Waiting:
                 session.waiting = "waiting for health and mana";
+                break;
+            case Rest::Bracing:
+                if (session.waiting.find("cooldowns") == std::string::npos)
+                    Tell(session, "waiting for " + tank.GetName() + "'s defensive cooldowns before " + session.Current().name +
+                        " (up to three minutes).");
+                session.waiting = "waiting for the tank's defensive cooldowns";
                 break;
             case Rest::Stalled:
                 Pause(session, "The party is not recovering health or mana.");
@@ -1803,9 +1829,10 @@ private:
             session.waiting = session.plannedFight ? "planned pull" : "unplanned fight";
             Support(session, tank, now);
             Rescue(session, tank, now);
-            if (now >= session.nextNotice)
+            if (now >= session.nextSnapshot)
             {
-                session.nextNotice = now + 3s;
+                // Every second in boss fights, where a single spell can decide the fight.
+                session.nextSnapshot = now + (session.Current().kind == SegmentKind::Boss ? 1s : 3s);
                 TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: fight %s", session.leader.ToString().c_str(), Snapshot(session, tank).c_str());
             }
             return;
@@ -1909,9 +1936,22 @@ private:
         }
     }
 
+    // The spell a unit is casting or channelling, if any (0 = none).
+    static uint32 Casting(Unit const& unit)
+    {
+        for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+            if (Spell const* spell = unit.GetCurrentSpell(type))
+                return spell->GetSpellInfo()->Id;
+        return 0;
+    }
+
+    // Each member's state (combat, health, mana or rage, distance to the tank and to the tank's target, F when in the
+    // target's frontal cone where creature cone spells land, mv when moving, spell being cast), then the tank's target
+    // (health, spell being cast, victim), for the staging log.
     std::string Snapshot(Session& session, Player& tank)
     {
         std::ostringstream out;
+        Unit* const target = tank.GetVictim();
         for (Member const& member : session.members)
             if (Player* player = ObjectAccessor::FindPlayer(member.guid))
             {
@@ -1920,9 +1960,32 @@ private:
                 out << member.name << "[" << (player->IsInCombat() ? "C" : "-")
                     << (ai ? (ai->GetState() == BOT_STATE_COMBAT ? "c" : ai->GetState() == BOT_STATE_DEAD ? "d" : "n") : "h")
                     << " hp" << int(player->GetHealthPct()) << " mp" << (player->GetPowerType() == POWER_MANA ? int(player->GetPowerPct(POWER_MANA)) : -1)
-                    << " d" << int(player->GetDistance(&tank)) << (player->IsWithinLOSInMap(&tank) ? "" : " noLoS")
-                    << (victim ? " ->" + victim->GetName() : "") << "] ";
+                    << " d" << int(player->GetDistance(&tank)) << (player->IsWithinLOSInMap(&tank) ? "" : " noLoS");
+                if (player == &tank)
+                    out << " of" << player->GetMaxHealth();
+                if (player->GetPowerType() == POWER_RAGE)
+                    out << " rg" << player->GetPower(POWER_RAGE) / 10;
+                if (target && target->IsInMap(player))
+                {
+                    if (player != &tank)
+                        out << " t" << int(player->GetDistance(target));
+                    if (target->HasInArc(float(M_PI) / 2.0f, player))
+                        out << " F";
+                }
+                if (player->isMoving())
+                    out << " mv";
+                if (uint32 const spell = Casting(*player))
+                    out << " cast" << spell;
+                out << (victim ? " ->" + victim->GetName() : "") << "] ";
             }
+        if (target)
+        {
+            out << "| " << target->GetName() << " hp" << int(target->GetHealthPct());
+            if (uint32 const spell = Casting(*target))
+                out << " cast" << spell;
+            if (Unit* victim = target->GetVictim())
+                out << " ->" << victim->GetName();
+        }
         return out.str();
     }
 
