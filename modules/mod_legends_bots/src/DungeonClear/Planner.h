@@ -404,8 +404,11 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
         if (!guarded(pack))
             for (Candidate const& candidate : offered[mobs[i].id] = candidates(mobs[i]))
             {
-                if (rejected.count({mobs[i].id, candidate.key}) || !Isolated(candidate, mobs, i, pack, rules) ||
-                    !lineOfSight(candidate.spot, mobs[i]))
+                // A chained pack larger than a joined pull is no pull: the Stockade's riot is ten prisoners 6-9 yards
+                // apart (staging Dec 13: pulled as one, it killed the party). The loose rules size it by the target's
+                // own neighbours.
+                if (pack.size() > rules.maxJoined || rejected.count({mobs[i].id, candidate.key}) ||
+                    !Isolated(candidate, mobs, i, pack, rules) || !lineOfSight(candidate.spot, mobs[i]))
                     continue;
                 return make(i, pack, candidate);
             }
@@ -477,7 +480,7 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     for (size_t i : order)
     {
         std::vector<size_t> const pack = PackOf(mobs, i, loose);
-        if (guarded(pack))
+        if (guarded(pack) || pack.size() > loose.maxJoined)
             continue;
         for (Candidate const& candidate : offered[mobs[i].id])
         {

@@ -209,14 +209,14 @@ public:
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, "
             "`tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`, `object`, `door`, `wait_value`, "
-            "`timeout` FROM `legends_dungeon_segment`"))
+            "`timeout`, `clear` FROM `legends_dungeon_segment`"))
             do
             {
                 Field* f = result->Fetch();
                 segments.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetString(), f[3].GetString(), f[4].GetFloat(),
                     f[5].GetUInt32(), {f[6].GetFloat(), f[7].GetFloat(), f[8].GetFloat()},
                     {f[9].GetFloat(), f[10].GetFloat(), f[11].GetFloat()}, f[12].GetFloat(), f[13].GetUInt32(), f[14].GetFloat(),
-                    f[15].GetUInt32(), f[16].GetUInt32(), f[17].GetUInt32(), f[18].GetUInt32()});
+                    f[15].GetUInt32(), f[16].GetUInt32(), f[17].GetUInt32(), f[18].GetUInt32(), f[19].GetUInt32() != 0});
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `point`, `x`, `y`, `z` FROM `legends_dungeon_point`"))
             do
@@ -1227,7 +1227,13 @@ private:
         {
             Creature* creature = entry.second;
             // Stunned out of combat is a scripted pose (Foe Reaper 5000 "off line"), not a unit that could join a fight.
-            if (!creature || !creature->IsInWorld() || !creature->IsAlive() || creature->IsInCombat() ||
+            // A unit fighting another creature (the Stockade's rioting prisoners and the guards) is no fight of the party's
+            // yet: it is planned like anyone else.
+            if (!creature)
+                continue;
+            Unit const* victim = creature->IsInCombat() ? creature->GetVictim() : nullptr;
+            bool const busy = creature->IsInCombat() && (!victim || victim->GetTypeId() == TYPEID_PLAYER || victim->IsControlledByPlayer());
+            if (!creature->IsInWorld() || !creature->IsAlive() || busy ||
                 creature->HasReactState(REACT_PASSIVE) || creature->HasUnitState(UNIT_STATE_STUNNED) ||
                 !tank.InSamePhase(creature) || tank.GetDistance2d(creature) > 160.0f ||
                 !creature->IsHostileTo(&tank) || !tank.IsValidAttackTarget(creature, nullptr, nullptr, true))
@@ -1648,6 +1654,31 @@ private:
         Rules loose = rules;
         loose.loose = true;
         LogNoPlan(session, mobs, route, loose, handles, candidates, lineOfSight);
+        // A section that must be cleared (an event needs these units dead: the Deadmines' Defias Watchers wake Foe
+        // Reaper 5000) leaves nothing alone: the first unit along the route with any spot in reach and in sight is
+        // pulled from there, whoever else comes along.
+        if (segment.clear)
+        {
+            for (size_t i : Targets(mobs, route, loose))
+                for (Candidate const& candidate : candidates(mobs[i]))
+                    if (InReach(candidate, mobs[i], loose) && lineOfSight(candidate.spot, mobs[i]) &&
+                        !session.rejected.count({mobs[i].id, candidate.key}))
+                    {
+                        Plan plan;
+                        plan.target = mobs[i].id;
+                        for (size_t j : PackOf(mobs, i, loose))
+                            plan.pack.push_back(mobs[j].id);
+                        plan.pull = candidate;
+                        plan.party = Along(candidate.walk, std::max(0.0f, Length(candidate.walk) - rules.partyBack));
+                        plan.loose = true;
+                        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s must be cleared; pulling %s regardless of the units nearby",
+                            session.leader.ToString().c_str(), segment.name.c_str(), handles[plan.target]->GetName().c_str());
+                        take(plan);
+                        return;
+                    }
+            Pause(session, "No pull spot reaches the units " + segment.name + " must clear.");
+            return;
+        }
         std::vector<std::string> names;
         for (uint64 id : unplannable)
             if (session.noSpotRounds[id] >= 10 && handles.count(id))
@@ -1901,10 +1932,18 @@ private:
     void Unstick(Session& session, Clock::time_point now)
     {
         std::vector<Player*> members;
+        // Attackers the party cannot fight back (the Deadmines' ship cannons, not selectable) do not count as a fight.
+        auto const fought = [](Player* player)
+        {
+            for (Unit* attacker : player->getAttackers())
+                if (player->IsValidAttackTarget(attacker))
+                    return true;
+            return false;
+        };
         for (Member const& member : session.members)
             if (Player* player = ObjectAccessor::FindConnectedPlayer(member.guid))
             {
-                if (player->IsAlive() && (player->GetVictim() || !player->getAttackers().empty() || player->IsNonMeleeSpellCasted(false)))
+                if (player->IsAlive() && (player->GetVictim() || fought(player) || player->IsNonMeleeSpellCasted(false)))
                 {
                     session.idleCombatSince.reset();
                     session.idleLogged = false;
@@ -1934,7 +1973,7 @@ private:
                     std::to_string(other->GetEntry()) + ", " + std::to_string(int(player->GetDistance(other))) + " yd, " +
                     (other->IsAlive() ? "alive" : "dead") + (other->ToCreature() && other->ToCreature()->IsInEvadeMode() ? ", evading" : "") +
                     ", target " + (victim ? victim->GetName() : std::string("none")) + ")";
-                if (!partyMember(victim) && std::find(stale.begin(), stale.end(), ref) == stale.end())
+                if ((!partyMember(victim) || !player->IsValidAttackTarget(other)) && std::find(stale.begin(), stale.end(), ref) == stale.end())
                     stale.push_back(ref);
             }
         if (!session.idleLogged)

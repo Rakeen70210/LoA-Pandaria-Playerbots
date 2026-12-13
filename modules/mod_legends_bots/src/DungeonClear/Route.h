@@ -46,6 +46,7 @@ struct Segment
     float pullRange = 29.0f;
     uint32_t encounterData = 0;  // InstanceScript::GetData(id) reads DONE once the boss is killed
     float minPull = 0.0f;        // path: closest the tank may stand to a pack before the pull; 0 = planner default
+    bool clear = false;          // path: every listed unit must die (an event needs them), nothing is left alone
     uint32_t object = 0;         // interact: the game object the tank uses
     uint32_t door = 0;           // interact, wait: a game object (a door) that must be open to go on
     uint32_t waitValue = 3;      // interact, wait: the value instance data `encounterData` must read (3 = DONE)
@@ -138,6 +139,7 @@ struct SegmentRow
     uint32_t door = 0;
     uint32_t waitValue = 3;
     uint32_t timeout = 0;
+    bool clear = false;
 };
 
 struct PointRow
@@ -213,6 +215,8 @@ inline std::vector<std::string> Check(Route const& route)
                 fail(where, "unit " + std::to_string(entry) + " is a boss of this route and may not be pulled as trash");
         }
         bool const usesWait = segment.kind == SegmentKind::Interact || segment.kind == SegmentKind::Wait;
+        if (segment.clear && segment.kind != SegmentKind::Path)
+            fail(where, "only a path segment can be one that must be cleared");
         if (!usesWait && (segment.object || segment.door || segment.timeout))
             fail(where, "only interact and wait segments use an object, a door or a timeout");
         if (usesWait)
@@ -270,6 +274,8 @@ inline std::vector<std::string> Check(Route const& route)
                 fail(where, "corridor must be 5-60 yards");
             if (segment.boss)
                 fail(where, "a path segment has no boss");
+            if (segment.clear && segment.entries.empty())
+                fail(where, "a path that must be cleared needs units to pull");
             if (segment.minPull != 0.0f && (segment.minPull < 8.0f || segment.minPull > 19.0f))
                 fail(where, "the closest pull distance must be 0 (default) or 8-19 yards");
         }
@@ -376,6 +382,7 @@ inline Assembly Assemble(std::vector<RouteRow> const& routeRows, std::vector<Seg
             segment.pullRange = segmentRow->pullRange;
             segment.encounterData = segmentRow->encounterData;
             segment.minPull = segmentRow->minPull;
+            segment.clear = segmentRow->clear;
             segment.object = segmentRow->object;
             segment.door = segmentRow->door;
             segment.waitValue = segmentRow->waitValue;

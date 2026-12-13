@@ -133,7 +133,7 @@ Assembly ShippedRoutes()
             U(Get(r, "boss")), {F(Get(r, "tank_x")), F(Get(r, "tank_y")), F(Get(r, "tank_z"))},
             {F(Get(r, "party_x")), F(Get(r, "party_y")), F(Get(r, "party_z"))}, F(Get(r, "pull_range")),
             U(Get(r, "encounter_data")), F(Get(r, "min_pull")), U(Get(r, "object")), U(Get(r, "door")),
-            U(Get(r, "wait_value", "3")), U(Get(r, "timeout"))});
+            U(Get(r, "wait_value", "3")), U(Get(r, "timeout")), U(Get(r, "clear")) != 0});
     std::vector<PointRow> points;
     for (Row const& r : Rows(sql, "legends_dungeon_point"))
         points.push_back({U(Get(r, "route")), U(Get(r, "segment")), U(Get(r, "point")), {F(Get(r, "x")), F(Get(r, "y")), F(Get(r, "z"))}});
@@ -307,6 +307,10 @@ void TestDrop(One const& one, RouteRow const& bad, std::vector<SegmentRow> const
     SegmentRow withBossEntry = ledge;
     withBossEntry.boss = 100;
     assert(refused(withBossEntry, "a drop segment has no points, pulled units or boss"));
+    // Only a path that pulls something can be one that must be cleared.
+    SegmentRow clearDrop = ledge;
+    clearDrop.clear = true;
+    assert(refused(clearDrop, "only a path segment can be one that must be cleared"));
     SegmentRow withDoor = ledge;
     withDoor.door = 186694;
     assert(refused(withDoor, "only interact and wait segments use an object, a door or a timeout"));
@@ -723,6 +727,15 @@ int main()
     Rules looseRules = wide;
     looseRules.loose = true;
     assert(PackOf(chain, 0, wide).size() == 3 && PackOf(chain, 0, looseRules).size() == 2 && PackOf(chain, 1, looseRules).size() == 3);
+    // A chained pack larger than a joined pull is never pulled whole (the Stockade's riot); the loose rules pull the
+    // target and its own neighbours.
+    std::vector<Mob> riot;
+    for (uint64_t k = 0; k < 7; ++k)
+        riot.push_back({110 + k, {40.0f + 7.0f * float(k), 10.0f, 0.0f}, true, false});
+    assert(PackOf(riot, 0, wide).size() == 7);
+    assert(!Choose(riot, corridor, wide, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    plan = Choose(riot, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->loose && plan->target == 110 && plan->pack.size() == 2);
 
     // After a fight.
     Vitals tankAlive{true, true, false, false, 80, -1};

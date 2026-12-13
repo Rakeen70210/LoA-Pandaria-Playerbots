@@ -19,7 +19,10 @@
 --                          death is enough).
 --                          `min_pull` (path): the closest the tank may stand to a pack
 --                          before pulling it, where the route only reaches it close up;
---                          0 keeps the planner's 19 yards. A route whose last segment is
+--                          0 keeps the planner's 19 yards. `clear` (path) = 1: every
+--                          listed unit must die before the route goes on (an event needs
+--                          them, like the Deadmines' Defias Watchers); nothing is left
+--                          alone. A route whose last segment is
 --                          a boss runs the whole dungeon ("dungeon complete"); interact
 --                          and wait segments may follow that boss (an exit door).
 --                          kind 'interact': the tank uses game object `object` (a door,
@@ -77,6 +80,7 @@ CREATE TABLE `legends_dungeon_segment` (
     `door` INT UNSIGNED NOT NULL DEFAULT 0,
     `wait_value` INT UNSIGNED NOT NULL DEFAULT 3,
     `timeout` INT UNSIGNED NOT NULL DEFAULT 0,
+    `clear` INT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (`route`, `segment`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
