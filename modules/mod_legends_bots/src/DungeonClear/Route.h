@@ -20,7 +20,7 @@
 
 namespace LegendsBots::DungeonClear
 {
-enum class SegmentKind { Path, Boss, Interact, Wait };
+enum class SegmentKind { Path, Boss, Interact, Wait, Drop };
 
 // A Path segment is a navmesh polyline; the adapter fills in walkable points between
 // anchors and pulls allowlisted units near it in route order. A Boss segment pulls one
@@ -28,7 +28,10 @@ enum class SegmentKind { Path, Boss, Interact, Wait };
 // has the tank use a game object (a lever, a gong) from its tank spot while the party waits
 // at its party spot, then waits for the result. A Wait segment holds the party (at its spots,
 // or where the previous segment left it) until a door opens, instance data reads a value or
-// a unit becomes attackable. Interact and Wait pause the run once `timeout` runs out.
+// a unit becomes attackable. Interact and Wait pause the run once `timeout` runs out. A Drop
+// segment crosses a ledge the navmesh does not join (Wailing Caverns: the way onto Lord Serpentis's
+// ramp is a step down): the party gathers at the tank spot, the top of the ledge, and every bot
+// steps off straight to the party spot, the landing below, as a player would.
 struct Segment
 {
     std::string name;
@@ -101,6 +104,7 @@ struct Route
     std::string name;
     uint8_t minLevel = 0;
     std::string wing;  // shared maps: each wing of the dungeon is its own route on the same map and difficulty
+    bool partial = false;  // stops before the dungeon's last boss (Wailing Caverns: Mutanus needs the Naralex escort)
     std::vector<Segment> segments;
 };
 
@@ -114,6 +118,7 @@ struct RouteRow
     uint32_t minLevel = 0;
     bool enabled = true;
     std::string wing;
+    bool partial = false;
 };
 
 struct SegmentRow
@@ -121,7 +126,7 @@ struct SegmentRow
     uint32_t route = 0;
     uint32_t segment = 0;
     std::string name;
-    std::string kind;  // "path", "boss", "interact" or "wait"
+    std::string kind;  // "path", "boss", "interact", "wait" or "drop"
     float corridor = 0.0f;
     uint32_t boss = 0;
     Point tank;
@@ -152,13 +157,15 @@ struct UnitRow
 };
 
 // A route that ends with a boss (and at most interact and wait segments after it, an exit door, say)
-// runs the whole dungeon: finishing it means its last boss is done.
+// runs the whole dungeon: finishing it means its last boss is done. A partial route never does.
 inline bool CompletesDungeon(Route const& route)
 {
+    if (route.partial)
+        return false;
     for (auto it = route.segments.rbegin(); it != route.segments.rend(); ++it)
         if (it->kind == SegmentKind::Boss)
             return true;
-        else if (it->kind == SegmentKind::Path)
+        else if (it->kind == SegmentKind::Path || it->kind == SegmentKind::Drop)
             return false;
     return false;
 }
@@ -238,6 +245,19 @@ inline std::vector<std::string> Check(Route const& route)
                 else if (Distance2d(segment.tankSpot, segment.partySpot) > 40.0f)
                     fail(where, "the party spot is over 40 yards from the tank spot");
             }
+        }
+        else if (segment.kind == SegmentKind::Drop)
+        {
+            if (!segment.anchors.empty() || !segment.entries.empty() || segment.boss)
+                fail(where, "a drop segment has no points, pulled units or boss");
+            Point const zero;
+            float const down = segment.tankSpot.z - segment.partySpot.z;
+            if (Distance(segment.tankSpot, zero) < 0.01f || Distance(segment.partySpot, zero) < 0.01f)
+                fail(where, "a drop segment needs a tank spot (the top) and a party spot (the landing)");
+            else if (Distance2d(segment.tankSpot, segment.partySpot) > 15.0f)
+                fail(where, "the landing is over 15 yards from the top of the drop");
+            else if (down < 1.0f || down > 12.0f)
+                fail(where, "the landing must be 1-12 yards below the top of the drop");
         }
         else if (segment.kind == SegmentKind::Path)
         {
@@ -324,6 +344,7 @@ inline Assembly Assemble(std::vector<RouteRow> const& routeRows, std::vector<Seg
         route.name = row->name;
         route.minLevel = uint8_t(std::min<uint32_t>(row->minLevel, 255));
         route.wing = row->wing;
+        route.partial = row->partial;
         if (row->minLevel > 255)
             problems.push_back("minimum level must be 1-90");
         uint32_t expected = 0;
@@ -344,6 +365,8 @@ inline Assembly Assemble(std::vector<RouteRow> const& routeRows, std::vector<Seg
                 segment.kind = SegmentKind::Interact;
             else if (segmentRow->kind == "wait")
                 segment.kind = SegmentKind::Wait;
+            else if (segmentRow->kind == "drop")
+                segment.kind = SegmentKind::Drop;
             else
                 problems.push_back("segment " + std::to_string(number) + " has unknown kind '" + segmentRow->kind + "'");
             segment.corridor = segmentRow->corridor;

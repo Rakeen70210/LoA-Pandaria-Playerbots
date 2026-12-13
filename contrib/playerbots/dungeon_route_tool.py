@@ -22,6 +22,7 @@ the grant afterwards. The tool refuses the live world port and database socket.
 
 Spec (JSON):
   {"route": 1, "map": 574, "difficulty": 1, "name": "...", "min_level": 68, "wing": "",
+   "partial": false (true: stops before the dungeon's last boss; it ends "finished", not "dungeon complete"),
    "segments": [
      {"name": "...", "kind": "path", "corridor": 26, "anchors": [[x, y, z], ...],
       "avoid": [entry...], "exclude": [entry...], "pull": [entry...], "fixed": false, "min_pull": 0},
@@ -31,7 +32,9 @@ Spec (JSON):
      {"name": "...", "kind": "interact", "object": gameobject entry, "tank": [x, y, z], "party": [x, y, z],
       "door": 0, "encounter_data": 0, "wait_value": 3, "timeout": 0},
      {"name": "...", "kind": "wait", "door": gameobject entry, "encounter_data": id, "wait_value": 3,
-      "boss": creature entry (must become attackable), "tank"/"party": optional, "timeout": 0}]}
+      "boss": creature entry (must become attackable), "tank"/"party": optional, "timeout": 0},
+     {"name": "...", "kind": "drop", "tank": [x, y, z] (top of the ledge), "party": [x, y, z] (the landing,
+      1-12 yards lower and at most 15 yards away; for a step down the navmesh does not join)}]}
 """
 import argparse
 import glob
@@ -221,9 +224,11 @@ def write_sql(args, spec, units, title):
            'DELETE FROM `legends_dungeon_point` WHERE `route` = %d;' % route,
            'DELETE FROM `legends_dungeon_segment` WHERE `route` = %d;' % route,
            'DELETE FROM `legends_dungeon_route` WHERE `id` = %d;' % route]
-    columns = ['id', 'map', 'difficulty', 'name', 'min_level', 'enabled'] + (['wing'] if spec.get('wing') else [])
+    columns = ['id', 'map', 'difficulty', 'name', 'min_level', 'enabled'] + (['wing'] if spec.get('wing') else []) + \
+        (['partial'] if spec.get('partial') else [])
     values = [str(route), str(spec['map']), str(spec['difficulty']), quote(spec['name']), str(spec['min_level']),
-              str(spec.get('enabled', 1))] + ([quote(spec['wing'])] if spec.get('wing') else [])
+              str(spec.get('enabled', 1))] + ([quote(spec['wing'])] if spec.get('wing') else []) + \
+        (['1'] if spec.get('partial') else [])
     out += ['INSERT INTO `legends_dungeon_route` (%s) VALUES' % ', '.join('`%s`' % c for c in columns),
             '(%s);' % ', '.join(values)]
     waits = any(s['kind'] in ('interact', 'wait') for s in spec['segments'])

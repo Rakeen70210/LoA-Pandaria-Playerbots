@@ -126,7 +126,7 @@ Assembly ShippedRoutes()
     std::vector<RouteRow> routes;
     for (Row const& r : Rows(sql, "legends_dungeon_route"))
         routes.push_back({U(Get(r, "id")), U(Get(r, "map")), U(Get(r, "difficulty")), Get(r, "name"), U(Get(r, "min_level")),
-            U(Get(r, "enabled", "1")) != 0, Get(r, "wing", "")});
+            U(Get(r, "enabled", "1")) != 0, Get(r, "wing", ""), U(Get(r, "partial")) != 0});
     std::vector<SegmentRow> segments;
     for (Row const& r : Rows(sql, "legends_dungeon_segment"))
         segments.push_back({U(Get(r, "route")), U(Get(r, "segment")), Get(r, "name"), Get(r, "kind"), F(Get(r, "corridor")),
@@ -254,6 +254,69 @@ void TestInteractAndWait(One const& one, RouteRow const& bad, std::vector<Segmen
 }
 
 // The wings of a shared map: named routes on one map and difficulty; the nearest wing runs.
+// Drop: the party steps off a ledge the navmesh does not join to the landing below (Wailing Caverns, Serpentis's ramp).
+template <typename One>
+void TestDrop(One const& one, RouteRow const& bad, std::vector<SegmentRow> const& twoRoutes, std::vector<PointRow> const& twoLines)
+{
+    SegmentRow ledge{9, 1, "the drop", "drop", 0.0f, 0, {-294.5f, 0.7f, -57.1f}, {-285.0f, 4.5f, -64.0f}};
+    std::vector<SegmentRow> rows = twoRoutes;
+    rows.push_back(ledge);
+    Assembly a = one(bad, rows, twoLines, {});
+    assert(a.problems.empty() && a.routes.size() == 2);
+    Segment const& drop = a.routes[1].segments[1];
+    assert(drop.kind == SegmentKind::Drop && HasSpots(drop) && !CompletesDungeon(a.routes[1]));
+
+    // A boss route that ends with a drop has not finished its last boss's section of the dungeon.
+    std::vector<SegmentRow> withBoss = twoRoutes;
+    withBoss.push_back({9, 1, "Boss", "boss", 0.0f, 100, {5, 0, 0}, {15, 0, 0}, 29.0f, 1});
+    SegmentRow after = ledge;
+    after.segment = 2;
+    withBoss.push_back(after);
+    a = one(bad, withBoss, twoLines, {});
+    assert(a.problems.empty() && !CompletesDungeon(a.routes[1]));
+
+    // A partial route (Wailing Caverns to Verdan; Mutanus needs the escort) ends "finished" even after a boss.
+    std::vector<SegmentRow> bossLast = twoRoutes;
+    bossLast.push_back({9, 1, "Boss", "boss", 0.0f, 100, {5, 0, 0}, {15, 0, 0}, 29.0f, 1});
+    a = one(bad, bossLast, twoLines, {});
+    assert(a.problems.empty() && CompletesDungeon(a.routes[1]));
+    RouteRow partial = bad;
+    partial.partial = true;
+    a = one(partial, bossLast, twoLines, {});
+    assert(a.problems.empty() && a.routes[1].partial && !CompletesDungeon(a.routes[1]));
+
+    auto const refused = [&](SegmentRow segment, std::string const& why)
+    {
+        std::vector<SegmentRow> broken = twoRoutes;
+        broken.push_back(segment);
+        Assembly b = one(bad, broken, twoLines, {});
+        return b.routes.size() == 1 && Mentions(b.problems, why);
+    };
+    SegmentRow noLanding = ledge;
+    noLanding.party = {};
+    assert(refused(noLanding, "a drop segment needs a tank spot (the top) and a party spot (the landing)"));
+    SegmentRow far = ledge;
+    far.party = {-270.0f, 4.5f, -64.0f};
+    assert(refused(far, "the landing is over 15 yards from the top of the drop"));
+    SegmentRow up = ledge;
+    up.party.z = -50.0f;
+    assert(refused(up, "the landing must be 1-12 yards below the top of the drop"));
+    SegmentRow deep = ledge;
+    deep.party.z = -80.0f;
+    assert(refused(deep, "the landing must be 1-12 yards below the top of the drop"));
+    SegmentRow withBossEntry = ledge;
+    withBossEntry.boss = 100;
+    assert(refused(withBossEntry, "a drop segment has no points, pulled units or boss"));
+    SegmentRow withDoor = ledge;
+    withDoor.door = 186694;
+    assert(refused(withDoor, "only interact and wait segments use an object, a door or a timeout"));
+    std::vector<PointRow> dropPoints = twoLines;
+    dropPoints.push_back({9, 1, 0, {30, 0, 0}});
+    dropPoints.push_back({9, 1, 1, {60, 0, 0}});
+    a = one(bad, rows, dropPoints, {});
+    assert(a.routes.size() == 1 && Mentions(a.problems, "a drop segment has no points, pulled units or boss"));
+}
+
 void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRow> const& line)
 {
     RouteRow east = good, west = good;
@@ -442,6 +505,7 @@ void TestRouteRows()
     assert(a.routes.size() == 1 && Mentions(a.problems, "route 9 (Bad): has no segments"));
 
     TestInteractAndWait(one, bad, twoRoutes, twoLines);
+    TestDrop(one, bad, twoRoutes, twoLines);
     TestWings(good, path, line);
 
     // LegendsBots.DungeonClear.Routes
@@ -624,6 +688,41 @@ int main()
     for (size_t k = 2; k < crowd.size(); ++k)
         PlanFromSurface(crowd[k], 0.0f);
     assert(!Choose(crowd, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+
+    // Loose pulls (the Deadmines and Wailing Caverns tunnels, staging Dec 13), only with joinPacks: the walk may pass the
+    // pulled pack's own units down to packWalk. The only spots in sight lie past the pack, 14 yards off the walk.
+    std::vector<Mob> tunnel{{90, {33.0f, 14.0f, 0.0f}, true, false}, {91, {40.0f, 20.0f, 0.0f}, true, false}};
+    auto const beyond = [](Point const& spot, Mob const&) { return spot.x >= 45.0f; };
+    assert(PackOf(tunnel, 0, wide).size() == 2);
+    assert(!Choose(tunnel, corridor, wide, Straight(corridor, {0, 0, 0}, wide), beyond, {}));
+    plan = Choose(tunnel, corridor, joining, Straight(corridor, {0, 0, 0}, wide), beyond, {});
+    assert(plan && plan->loose && !plan->joined && plan->target == 90 && plan->pack.size() == 2 && plan->pull.spot.x >= 45.0f);
+    for (Point const& q : plan->pull.walk)
+        assert(Distance2d(q, tunnel[0].pos) >= wide.packWalk - 0.01f && Distance2d(q, tunnel[1].pos) >= wide.packWalk - 0.01f);
+    // A pack unit right beside the walk (6 yards) still blocks it.
+    std::vector<Mob> beside{{92, {33.0f, 6.0f, 0.0f}, true, false}, {93, {40.0f, 12.0f, 0.0f}, true, false}};
+    assert(PackOf(beside, 0, wide).size() == 2);
+    assert(!Choose(beside, corridor, joining, Straight(corridor, {0, 0, 0}, wide), beyond, {}));
+    // Another unit 20 yards off the walk blocks the strict rules (24 yards) and the loose ones while its aggro radius is
+    // unknown; with it known (a lower-level unit, 15 yards) the loose rules keep 15 + 4 yards from it.
+    std::vector<Mob> low{{95, {45.0f, 5.0f, 0.0f}, true, false}, {96, {20.0f, 20.0f, 0.0f}, false, false}};
+    assert(!Choose(low, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    low[1].aggro = 15.0f;
+    assert(!Choose(low, corridor, wide, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    plan = Choose(low, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->loose && plan->target == 95 && plan->pack.size() == 1);
+    for (Point const& q : plan->pull.walk)
+        assert(Distance2d(q, low[1].pos) >= 19.0f - 0.01f);
+    // An avoided unit keeps its full distance even with its aggro radius known.
+    low[1].avoid = true;
+    assert(!Choose(low, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    // Packs: the strict rules chain neighbours of neighbours; the loose ones count only the target's own neighbours, as
+    // a pulled creature's call for help does not spread further.
+    std::vector<Mob> chain{{97, {40.0f, 10.0f, 0.0f}, true, false}, {98, {48.0f, 10.0f, 0.0f}, true, false},
+        {99, {56.0f, 10.0f, 0.0f}, true, false}};
+    Rules looseRules = wide;
+    looseRules.loose = true;
+    assert(PackOf(chain, 0, wide).size() == 3 && PackOf(chain, 0, looseRules).size() == 2 && PackOf(chain, 1, looseRules).size() == 3);
 
     // After a fight.
     Vitals tankAlive{true, true, false, false, 80, -1};

@@ -7,6 +7,9 @@
 -- legends_dungeon_route    one route per map and difficulty; enabled = 0 hides it. On a
 --                          shared map each wing is its own route with a `wing` name; a
 --                          run takes the wing nearest to where the party stands.
+--                          partial = 1: the route stops before the dungeon's last boss
+--                          (an event it cannot run yet), so it ends "finished", never
+--                          "dungeon complete".
 -- legends_dungeon_segment  the route in order (segment 0, 1, 2...). kind 'path': a
 --                          navmesh walk through `corridor` yards of pulls along its
 --                          points. kind 'boss': `boss` is pulled from the tank spot
@@ -29,7 +32,10 @@
 --                          is open, instance data `encounter_data` reads `wait_value`
 --                          (3 = DONE) and creature `boss` can be attacked (or is dead),
 --                          whichever are given. Both pause after `timeout` seconds
---                          (0 = 60).
+--                          (0 = 60). kind 'drop': a step down the navmesh does not join;
+--                          the party gathers at tank_* (the top) and the bots step off
+--                          straight to party_* (the landing, 1-12 yards lower and at most
+--                          15 yards away).
 -- legends_dungeon_point    the points of a path segment, in order (point 0, 1, 2...).
 -- legends_dungeon_unit     creature entries a segment pulls (role 'pull') or must
 --                          never pull and keeps well clear of (role 'avoid').
@@ -46,6 +52,7 @@ CREATE TABLE `legends_dungeon_route` (
     `min_level` INT UNSIGNED NOT NULL,
     `enabled` INT UNSIGNED NOT NULL DEFAULT 1,
     `wing` VARCHAR(60) NOT NULL DEFAULT '',
+    `partial` INT UNSIGNED NOT NULL DEFAULT 0,
     `comment` VARCHAR(255) NOT NULL DEFAULT '',
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

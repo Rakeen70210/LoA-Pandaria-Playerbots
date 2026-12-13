@@ -94,13 +94,15 @@ inline Point Along(std::vector<Point> const& path, float distance)
 }
 
 // Index of the route sample closest to a point (2D), or 0 for an empty route.
+// The route point nearest to p, counting height: on a spiral stair (Shadowfang Keep's towers) the same spot of the
+// floor plan comes up again ten yards higher, and the flat distance sent the run's travel back down a floor.
 inline size_t Nearest(std::vector<Point> const& route, Point const& p)
 {
     size_t best = 0;
     float bestDistance = 0.0f;
     for (size_t i = 0; i < route.size(); ++i)
     {
-        float const d = Distance2d(route[i], p);
+        float const d = Distance(route[i], p);
         if (i == 0 || d < bestDistance)
         {
             best = i;
@@ -125,6 +127,12 @@ struct Rules
     bool bodyPull = false;         // no ranged pull: the tank walks on from the spot to the target
     size_t maxJoined = 5;          // most units in a joined pull (packs that block each other, see Choose)
     bool joinPacks = false;        // allow joined pulls: the adapter sets this only after waiting for a clean pull
+    // Loose pulls (see Choose), with the joined ones: the walk may pass the pulled pack's own units down to
+    // `packWalk` (they come with the pull either way), and keeps from everyone else their own aggro radius plus
+    // `aggroMargin` where the adapter knows it, never more than `isolation`.
+    float packWalk = 10.0f;
+    float aggroMargin = 4.0f;
+    bool loose = false;
 };
 
 struct Mob
@@ -134,7 +142,19 @@ struct Mob
     bool target = false;  // allowlisted for the current segment
     bool avoid = false;   // must never be pulled: wider isolation, and its pack is never pulled
     float depth = 0.0f;   // in deep water: `pos` is on the surface above it, the unit this far below
+    float aggro = 0.0f;   // its aggro radius against the tank (level difference included); 0 = unknown
 };
+
+// How close the tank's walk to a pull spot may come to a unit: a unit of the pack being pulled, an avoided unit
+// (a patrolling boss), or anyone else.
+inline float Need(Mob const& mob, bool inPack, Rules const& rules)
+{
+    if (inPack)
+        return rules.loose ? rules.packWalk : rules.minThrow;
+    if (mob.avoid)
+        return rules.avoidIsolation;
+    return rules.loose && mob.aggro > 0.0f ? std::min(rules.isolation, mob.aggro + rules.aggroMargin) : rules.isolation;
+}
 
 // A unit in deep water (on a pool floor, say) is planned as if it stood on the surface above it. Pulled from the
 // surface, it swims up to the tank (staging, Blackfathom Deeps, Dec 12); its own floor is usually an island the
@@ -176,6 +196,7 @@ struct Plan
     Candidate pull;
     Point party;
     bool joined = false;  // packs that block each other, pulled together
+    bool loose = false;   // planned with the loose rules (see Choose)
 };
 
 using Rejected = std::set<std::pair<uint64_t, uint32_t>>;
@@ -194,7 +215,10 @@ inline std::vector<size_t> PackOf(std::vector<Mob> const& mobs, size_t index, Ru
     std::vector<size_t> pack{index};
     std::vector<bool> seen(mobs.size(), false);
     seen[index] = true;
-    for (size_t i = 0; i < pack.size(); ++i)
+    // The strict rules chain packs (a neighbour's neighbour counts). A creature the tank pulls only calls the units
+    // within the assistance radius of itself, and those do not call others in turn (Creature::CallAssistance), so the
+    // loose rules count only the target's own neighbours: a courtyard of geists 8 yards apart is not one pack of ten.
+    for (size_t i = 0; i < (rules.loose ? size_t(1) : pack.size()); ++i)
         for (size_t j = 0; j < mobs.size(); ++j)
             if (!seen[j] && Distance2d(mobs[pack[i]].pos, mobs[j].pos) <= rules.packRadius &&
                 std::fabs(mobs[pack[i]].pos.z - mobs[j].pos.z) <= rules.packHeight)
@@ -240,7 +264,7 @@ inline std::vector<size_t> Crowding(Candidate const& candidate, std::vector<Mob>
     for (size_t j = 0; j < mobs.size() && (all || out.empty()); ++j)
     {
         bool const inPack = std::find(pack.begin(), pack.end(), j) != pack.end();
-        float const need = inPack ? rules.minThrow : mobs[j].avoid ? rules.avoidIsolation : rules.isolation;
+        float const need = Need(mobs[j], inPack, rules);
         float const start = Reach(candidate.walk.front(), mobs[j]);
         float const limit = std::min(need, start - 0.5f);
         bool close = false;
@@ -336,7 +360,7 @@ inline std::string IsolationProblem(Candidate const& candidate, std::vector<Mob>
     for (size_t j = 0; j < mobs.size(); ++j)
     {
         bool const inPack = std::find(pack.begin(), pack.end(), j) != pack.end();
-        float const need = inPack ? rules.minThrow : mobs[j].avoid ? rules.avoidIsolation : rules.isolation;
+        float const need = Need(mobs[j], inPack, rules);
         float const start = Reach(candidate.walk.front(), mobs[j]);
         float const limit = std::min(need, start - 0.5f);
         for (Point const& q : candidate.walk)
@@ -398,45 +422,74 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     // staging Dec 12: joining at once pulled a hound pack the old wait would have skipped for a clean pull).
     if (!rules.joinPacks)
         return std::nullopt;
+    auto const join = [&](Rules const& with) -> std::optional<Plan>
+    {
+        for (size_t i : order)
+        {
+            std::vector<size_t> const pack = PackOf(mobs, i, with);
+            if (guarded(pack))
+                continue;
+            for (Candidate const& candidate : offered[mobs[i].id])
+            {
+                if (rejected.count({mobs[i].id, candidate.key}) || !InReach(candidate, mobs[i], with))
+                    continue;
+                std::vector<size_t> joined = pack;
+                bool joinable = true;
+                for (size_t j : Crowding(candidate, mobs, i, pack, with, true))
+                {
+                    if (std::find(joined.begin(), joined.end(), j) != joined.end())
+                        continue;
+                    if (std::find(pack.begin(), pack.end(), j) != pack.end() || !mobs[j].target)
+                    {
+                        joinable = false;
+                        break;
+                    }
+                    std::vector<size_t> const other = PackOf(mobs, j, with);
+                    if (guarded(other))
+                    {
+                        joinable = false;
+                        break;
+                    }
+                    for (size_t k : other)
+                        if (std::find(joined.begin(), joined.end(), k) == joined.end())
+                            joined.push_back(k);
+                }
+                if (!joinable || joined.size() == pack.size() || joined.size() > with.maxJoined ||
+                    !Crowding(candidate, mobs, i, joined, with).empty() || !lineOfSight(candidate.spot, mobs[i]))
+                    continue;
+                Plan plan = make(i, joined, candidate);
+                plan.joined = true;
+                plan.loose = with.loose;
+                return plan;
+            }
+        }
+        return std::nullopt;
+    };
+    if (std::optional<Plan> plan = join(rules))
+        return plan;
+    // Still nothing: tight tunnels (the Deadmines, Wailing Caverns, staging Dec 13) left most packs alone, and the
+    // route then met them as unplanned fights, several packs at a time. Loose rules let the walk pass the pulled
+    // pack's own units (they come with the pull either way, now a little earlier) and keep from everyone else only
+    // their own aggro radius, which is shorter for lower-level units, plus a margin. A pack pulled this way still
+    // comes alone.
+    Rules loose = rules;
+    loose.loose = true;
     for (size_t i : order)
     {
-        std::vector<size_t> const pack = PackOf(mobs, i, rules);
+        std::vector<size_t> const pack = PackOf(mobs, i, loose);
         if (guarded(pack))
             continue;
         for (Candidate const& candidate : offered[mobs[i].id])
         {
-            if (rejected.count({mobs[i].id, candidate.key}) || !InReach(candidate, mobs[i], rules))
+            if (rejected.count({mobs[i].id, candidate.key}) || !Isolated(candidate, mobs, i, pack, loose) ||
+                !lineOfSight(candidate.spot, mobs[i]))
                 continue;
-            std::vector<size_t> joined = pack;
-            bool joinable = true;
-            for (size_t j : Crowding(candidate, mobs, i, pack, rules, true))
-            {
-                if (std::find(joined.begin(), joined.end(), j) != joined.end())
-                    continue;
-                if (std::find(pack.begin(), pack.end(), j) != pack.end() || !mobs[j].target)
-                {
-                    joinable = false;
-                    break;
-                }
-                std::vector<size_t> const other = PackOf(mobs, j, rules);
-                if (guarded(other))
-                {
-                    joinable = false;
-                    break;
-                }
-                for (size_t k : other)
-                    if (std::find(joined.begin(), joined.end(), k) == joined.end())
-                        joined.push_back(k);
-            }
-            if (!joinable || joined.size() == pack.size() || joined.size() > rules.maxJoined ||
-                !Crowding(candidate, mobs, i, joined, rules).empty() || !lineOfSight(candidate.spot, mobs[i]))
-                continue;
-            Plan plan = make(i, joined, candidate);
-            plan.joined = true;
+            Plan plan = make(i, pack, candidate);
+            plan.loose = true;
             return plan;
         }
     }
-    return std::nullopt;
+    return join(loose);
 }
 
 // Party vitals in percent; mana is negative for members without mana.
