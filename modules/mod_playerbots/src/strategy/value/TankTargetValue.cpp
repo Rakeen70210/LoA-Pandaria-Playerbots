@@ -46,22 +46,22 @@ protected:
     float minThreat;
 };
 
-class FindTankTargetSmartStrategy : public FindTargetStrategy
+class FindTankTargetSmartStrategy : public FindNonCcTargetStrategy
 {
 public:
-    FindTankTargetSmartStrategy(PlayerbotAI* botAI) : FindTargetStrategy(botAI) {}
+    FindTankTargetSmartStrategy(PlayerbotAI* botAI) : FindNonCcTargetStrategy(botAI) {}
 
     // #413 (AC TankTargetValue.cpp:54)
     TargetValueExclusionType GetExclusionType() override { return TargetValueExclusionType::Tank; }
 
     void CheckAttacker(Unit* attacker, ThreatManager* threatMgr) override
     {
-        if (Group* group = botAI->GetBot()->GetGroup())
-        {
-            ObjectGuid guid = group->GetTargetIcon(4);
-            if (guid && attacker->GetGUID() == guid)
-                return;
-        }
+        // AC skips only the moon icon here, the default "rti cc". A unit any party member is set to crowd-control (its
+        // "rti cc" icon or "rti cc target", the DPS test) is left alone the same way: with two mages holding moon and
+        // square, the tank took the square unit while it was still free and broke every Polymorph on it (LoA Dungeon
+        // Clear, the Stockade, staging Dec 13).
+        if (IsCcTarget(attacker))
+            return;
         if (!attacker->IsAlive())
         {
             return;
