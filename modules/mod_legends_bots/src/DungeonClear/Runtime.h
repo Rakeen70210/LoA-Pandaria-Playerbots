@@ -442,6 +442,7 @@ private:
         std::vector<std::string> skippedNames;
         std::map<uint64, uint32> noSpotRounds;
         std::map<uint64, uint32> landFailures;  // pulls that went off on this unit but never brought it in
+        std::map<uint64, uint8> neighbourReplans;  // pulls planned again because a unit came next to the target
         uint8 uses = 0;              // interact: times the tank used the object in this section
         Clock::time_point nextUse;
         bool objectChanged = false;  // interact: the used object changed state (or went away) after a use
@@ -1892,13 +1893,16 @@ private:
         {
             // A patrol may have walked back to its friends since the plan (the Stockade's Riverpaw Poacher, staging
             // Dec 13: planned alone, it brought three elites): units within the assistance radius of the target now
-            // that the plan did not count send the run back to planning.
-            if (session.plan)
+            // that the plan did not count send the run back to planning. Centre to centre, as the planner measures packs:
+            // edge to edge (GetDistance2d), two Tunneling Ghouls 10-12 yards apart in Utgarde Keep were one pack here and
+            // two for the planner, and the run planned the same pull again for minutes (staging Dec 13). At most three
+            // times per unit, for units that wander in and out of that radius.
+            if (session.plan && session.neighbourReplans[target->GetGUID().GetRawValue()] < 3)
                 for (auto const& [spawn, creature] : tank.GetMap()->GetCreatureBySpawnIdStore())
                     if (creature && creature != target && creature->IsInWorld() && creature->IsAlive() && !creature->IsInCombat() &&
                         creature->IsHostileTo(&tank) && !creature->HasReactState(REACT_PASSIVE) &&
                         !creature->HasUnitState(UNIT_STATE_STUNNED) && tank.InSamePhase(creature) &&
-                        creature->GetDistance2d(target) <= Rules().packRadius &&
+                        Distance2d(At(*creature), At(*target)) <= Rules().packRadius &&
                         std::fabs(creature->GetPositionZ() - target->GetPositionZ()) <= Rules().packHeight &&
                         tank.IsValidAttackTarget(creature, nullptr, nullptr, true) &&
                         std::find(session.plan->pack.begin(), session.plan->pack.end(), creature->GetGUID().GetRawValue()) ==
@@ -1907,6 +1911,7 @@ private:
                         TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s (%u) is now next to %s; planning again",
                             session.leader.ToString().c_str(), creature->GetName().c_str(), creature->GetSpawnId(),
                             target->GetName().c_str());
+                        ++session.neighbourReplans[target->GetGUID().GetRawValue()];
                         Enter(session, State::Plan);
                         return;
                     }
