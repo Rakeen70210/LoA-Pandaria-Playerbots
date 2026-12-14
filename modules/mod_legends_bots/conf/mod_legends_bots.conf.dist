@@ -55,3 +55,10 @@ LegendsBots.DungeonRoutes = 0
 # dungeon; 389:1 is Ragefire Chasm (Normal), shipped but not yet tried in a client;
 # 48:1 is Blackfathom Deeps (Normal) to Aku'mai, shipped, staging only so far.
 LegendsBots.DungeonClear.Routes = 574:1
+
+# Crowd control in Dungeon Clear pulls (reloadable), default on. In a pack with two or
+# more elites, the tank marks elites next to the pull target with raid icons (moon,
+# square, ...) and each mage in the party holds its icon's unit with Polymorph; the
+# held units are fought one at a time after the rest. Off: no marks, and packs with
+# more than five units are not pulled.
+LegendsBots.DungeonClear.CrowdControl = 1

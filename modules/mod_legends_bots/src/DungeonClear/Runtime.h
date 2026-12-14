@@ -32,11 +32,13 @@
 #include "Spell.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "WorldSession.h"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -168,6 +170,7 @@ public:
     void Configure(bool enabled)
     {
         Enabled = enabled && sConfigMgr->GetBoolDefault("LegendsBots.DungeonClear", false);
+        CrowdControlEnabled = sConfigMgr->GetBoolDefault("LegendsBots.DungeonClear.CrowdControl", true);
         if (!Enabled)
             while (!Sessions.empty())
                 End(Sessions.begin()->second, "Dungeon Clear was disabled.");
@@ -361,6 +364,24 @@ public:
     }
 
 private:
+    struct Caster
+    {
+        ObjectGuid guid;
+        CrowdControlSpell spell;
+    };
+
+    struct Mark
+    {
+        uint8 icon = 0;
+        ObjectGuid target;
+        ObjectGuid caster;
+        std::string name;
+    };
+
+    // Raid icons for crowd control, one per caster; skull and cross stay free for kill orders.
+    static constexpr std::pair<uint8, char const*> HoldIcons[] = {{4, "moon"}, {5, "square"}, {3, "triangle"}, {2, "diamond"},
+        {1, "circle"}};
+
     struct Member
     {
         ObjectGuid guid;
@@ -378,6 +399,8 @@ private:
         std::optional<Point> formationBase;  // cached navmesh-checked formation offset
         Point formation;
         Clock::time_point nextSupport;
+        std::optional<std::string> rtiCc;    // the bot's own "rti cc" icon, while Dungeon Clear assigns one (restored on release)
+        Clock::time_point nextHold;          // next crowd-control order (see HoldOrders)
         float bestDistance = 0.0f;           // movement progress toward `destination`
         Clock::time_point progressAt;
     };
@@ -428,6 +451,11 @@ private:
         std::optional<Clock::time_point> dropSince;  // drop: when the first bot stepped off
         std::optional<Clock::time_point> idleCombatSince;  // in combat, but nobody fights (see Unstick)
         bool idleLogged = false;
+        std::vector<Caster> casters;  // crowd control in the party, in Mob::ccBy bit order (see Casters)
+        std::vector<std::pair<ObjectGuid, size_t>> holds;  // the planned pull's crowd control: (unit, caster index)
+        std::vector<Mark> marks;      // raid icons Dungeon Clear set for crowd control
+        ObjectGuid released;          // a held unit taken off its mark to be fought (see Unhold)
+        std::string holdBlocker;      // debug: what keeps the fight going while units are held
 
         Member* Find(ObjectGuid guid)
         {
@@ -785,12 +813,17 @@ private:
 
     void Release(Session& session)
     {
+        ClearMarks(session);
+        session.holds.clear();
         for (Member& member : session.members)
         {
             Player* player = member.bot ? Bot(&member) : nullptr;
             if (player)
                 Halt(*player, member);
             PlayerbotAI* ai = player ? GET_PLAYERBOT_AI(player) : nullptr;
+            if (ai && member.rtiCc)
+                ai->GetAiObjectContext()->GetValue<std::string>("rti cc")->Set(*member.rtiCc);
+            member.rtiCc.reset();
             if (ai && member.controlled)
             {
                 for (std::string const& strategy : member.suspended)
@@ -1219,7 +1252,7 @@ private:
     }
 
     // Hostile spawned units on the current part of the instance.
-    std::vector<Mob> Collect(Session& session, Player& tank, std::map<uint64, Creature*>& handles)
+    std::vector<Mob> Collect(Session& session, Player& tank, std::map<uint64, Creature*>& handles, std::string* excluded = nullptr)
     {
         Segment const& segment = session.Current();
         std::vector<Mob> mobs;
@@ -1237,7 +1270,17 @@ private:
                 creature->HasReactState(REACT_PASSIVE) || creature->HasUnitState(UNIT_STATE_STUNNED) ||
                 !tank.InSamePhase(creature) || tank.GetDistance2d(creature) > 160.0f ||
                 !creature->IsHostileTo(&tank) || !tank.IsValidAttackTarget(creature, nullptr, nullptr, true))
+            {
+                // Debug: hostile units near the tank that the planner does not see, and why.
+                if (excluded && creature->IsInWorld() && creature->IsAlive() && creature->IsHostileTo(&tank) &&
+                    tank.GetDistance2d(creature) < 60.0f)
+                    *excluded += " " + creature->GetName() + "/" + std::to_string(creature->GetSpawnId()) +
+                        (busy ? (victim ? " fighting " + victim->GetName() : std::string(" in combat, no victim")) : "") +
+                        (creature->HasReactState(REACT_PASSIVE) ? " passive" : "") +
+                        (creature->HasUnitState(UNIT_STATE_STUNNED) ? " stunned" : "") +
+                        (!tank.IsValidAttackTarget(creature, nullptr, nullptr, true) ? " not attackable" : "");
                 continue;
+            }
             uint64 const id = creature->GetGUID().GetRawValue();
             Mob mob;
             mob.id = id;
@@ -1253,6 +1296,12 @@ private:
             // What the server checks before a creature attacks: its attack distance (shorter against a higher-level
             // tank) plus both bodies' sizes (WorldObject::_IsWithinDist).
             mob.aggro = creature->GetAttackDistance(&tank) + creature->GetObjectSize() + tank.GetObjectSize();
+            mob.elite = creature->isElite();
+            for (size_t c = 0; c < session.casters.size(); ++c)
+                if ((session.casters[c].spell.types & creature->GetCreatureTypeMask()))
+                    if (SpellInfo const* info = sSpellMgr->GetSpellInfo(session.casters[c].spell.spell);
+                        info && !creature->IsImmunedToSpell(info, ~0u))
+                        mob.ccBy |= 1u << c;
             mobs.push_back(mob);
             handles[id] = creature;
         }
@@ -1439,6 +1488,10 @@ private:
             HaltAll(session);
             ++session.unplanned;
             session.plannedFight = false;
+            // The planned pack came early (a bot walking to the party spot drew it, staging Dec 13 in the Stockade's
+            // gnoll cells): its crowd control still applies.
+            if (session.state == State::Approach && !session.holds.empty() && session.marks.empty())
+                MarkHolds(session, *tank);
             TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: unplanned fight while %s: %s", session.leader.ToString().c_str(),
                 Name(session.state), Attackers(session).c_str());
             Enter(session, State::Fight);
@@ -1598,8 +1651,10 @@ private:
         }
         Rules rules = RulesFor(segment);
         rules.bodyPull = session.bodyPull;
+        session.casters = Casters(session);
         std::map<uint64, Creature*> handles;
-        std::vector<Mob> const mobs = Collect(session, tank, handles);
+        std::string excluded;
+        std::vector<Mob> const mobs = Collect(session, tank, handles, &excluded);
         if (Targets(mobs, route, rules).empty())
         {
             session.noPlanSince.reset();
@@ -1621,10 +1676,19 @@ private:
             Creature* target = handles[plan.target];
             session.pullTarget = target->GetGUID();
             session.pullKey = plan.pull.key;
-            TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: plan %s (%u) pack %u%s%s from (%.1f, %.1f, %.1f) range %.1f walk %.1f",
+            ClearMarks(session);
+            session.holds.clear();
+            std::string held;
+            for (auto const& [id, caster] : plan.crowdControl)
+                if (handles.count(id) && caster < session.casters.size())
+                {
+                    session.holds.emplace_back(handles[id]->GetGUID(), caster);
+                    held += " " + handles[id]->GetName() + "/" + std::to_string(handles[id]->GetSpawnId());
+                }
+            TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: plan %s (%u) pack %u%s%s from (%.1f, %.1f, %.1f) range %.1f walk %.1f%s%s",
                 session.leader.ToString().c_str(), target->GetName().c_str(), target->GetSpawnId(), uint32(plan.pack.size()),
-                plan.joined ? " (joined)" : "", plan.loose ? " (loose)" : "", plan.pull.spot.x, plan.pull.spot.y, plan.pull.spot.z,
-                Distance2d(plan.pull.spot, At(*target)), Length(plan.pull.walk));
+                plan.joined ? " (joined)" : "", plan.tight ? " (tight)" : plan.loose ? " (loose)" : "", plan.pull.spot.x, plan.pull.spot.y, plan.pull.spot.z,
+                Distance2d(plan.pull.spot, At(*target)), Length(plan.pull.walk), held.empty() ? "" : ", held:", held.c_str());
             Enter(session, State::Approach);
         };
         if (std::optional<Plan> plan = Choose(mobs, route, rules, candidates, lineOfSight, session.rejected, &unplannable))
@@ -1638,6 +1702,8 @@ private:
         {
             session.noPlanSince = now;
             LogNoPlan(session, mobs, route, rules, handles, candidates, lineOfSight);
+            if (!excluded.empty())
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: not planned:%s", session.leader.ToString().c_str(), excluded.c_str());
         }
         session.waiting = "no clean pull spot yet";
         if (now - *session.noPlanSince < 30s)
@@ -1664,12 +1730,7 @@ private:
                     if (InReach(candidate, mobs[i], loose) && lineOfSight(candidate.spot, mobs[i]) &&
                         !session.rejected.count({mobs[i].id, candidate.key}))
                     {
-                        Plan plan;
-                        plan.target = mobs[i].id;
-                        for (size_t j : PackOf(mobs, i, loose))
-                            plan.pack.push_back(mobs[j].id);
-                        plan.pull = candidate;
-                        plan.party = Along(candidate.walk, std::max(0.0f, Length(candidate.walk) - rules.partyBack));
+                        Plan plan = MakePlan(mobs, i, PackOf(mobs, i, loose), candidate, loose);
                         plan.loose = true;
                         TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s must be cleared; pulling %s regardless of the units nearby",
                             session.leader.ToString().c_str(), segment.name.c_str(), handles[plan.target]->GetName().c_str());
@@ -1707,7 +1768,7 @@ private:
         size_t shown = 0;
         for (size_t i : Targets(mobs, route, rules))
         {
-            if (shown++ >= 6)
+            if (shown++ >= 20)
                 break;
             std::vector<size_t> const pack = PackOf(mobs, i, rules);
             std::ostringstream out;
@@ -1828,7 +1889,30 @@ private:
             return;
         }
         if (!session.firstCast)
+        {
+            // A patrol may have walked back to its friends since the plan (the Stockade's Riverpaw Poacher, staging
+            // Dec 13: planned alone, it brought three elites): units within the assistance radius of the target now
+            // that the plan did not count send the run back to planning.
+            if (session.plan)
+                for (auto const& [spawn, creature] : tank.GetMap()->GetCreatureBySpawnIdStore())
+                    if (creature && creature != target && creature->IsInWorld() && creature->IsAlive() && !creature->IsInCombat() &&
+                        creature->IsHostileTo(&tank) && !creature->HasReactState(REACT_PASSIVE) &&
+                        !creature->HasUnitState(UNIT_STATE_STUNNED) && tank.InSamePhase(creature) &&
+                        creature->GetDistance2d(target) <= Rules().packRadius &&
+                        std::fabs(creature->GetPositionZ() - target->GetPositionZ()) <= Rules().packHeight &&
+                        tank.IsValidAttackTarget(creature, nullptr, nullptr, true) &&
+                        std::find(session.plan->pack.begin(), session.plan->pack.end(), creature->GetGUID().GetRawValue()) ==
+                            session.plan->pack.end())
+                    {
+                        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s (%u) is now next to %s; planning again",
+                            session.leader.ToString().c_str(), creature->GetName().c_str(), creature->GetSpawnId(),
+                            target->GetName().c_str());
+                        Enter(session, State::Plan);
+                        return;
+                    }
             session.firstCast = now;
+            MarkHolds(session, tank);
+        }
         if (now - *session.firstCast > (session.bodyPull ? 15s : 8s))
         {
             uint64 const id = target->GetGUID().GetRawValue();
@@ -1909,19 +1993,35 @@ private:
         {
             session.waiting = session.plannedFight ? "planned pull" : "unplanned fight";
             Support(session, tank, now);
+            HoldOrders(session, tank, now);
+            Unhold(session, tank, now);
             Rescue(session, tank, now);
             Unstick(session, now);
             if (now >= session.nextSnapshot)
             {
                 // Every second in boss fights, where a single spell can decide the fight.
                 session.nextSnapshot = now + (session.Current().kind == SegmentKind::Boss ? 1s : 3s);
-                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: fight %s", session.leader.ToString().c_str(), Snapshot(session, tank).c_str());
+                std::string holds;
+                for (Mark const& mark : session.marks)
+                    if (Creature* unit = ObjectAccessor::GetCreature(tank, mark.target))
+                        holds += " " + mark.name + "/" + std::to_string(unit->GetSpawnId()) + (unit->IsPolymorphed() ? " held" : " free") +
+                            (unit->IsInCombat() ? "" : " idle");
+                if (Creature* unit = session.released ? ObjectAccessor::GetCreature(tank, session.released) : nullptr)
+                    holds += " next " + unit->GetName() + (unit->IsPolymorphed() ? " held" : " free");
+                if (!holds.empty() && !session.holdBlocker.empty())
+                    holds += " (waiting: " + session.holdBlocker + ")";
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: fight %s%s%s", session.leader.ToString().c_str(), Snapshot(session, tank).c_str(),
+                    holds.empty() ? "" : "| holds:", holds.c_str());
             }
             return;
         }
+        // Every member's move starts afresh after a fight, the tank's too: its last destination (the pull spot) is
+        // often the camp it walks back to, and a fight longer than 30 seconds then read as no progress, so the tank
+        // stayed where the fight ended and planned the next pull from inside the room (the Stockade, staging Dec 13).
         for (Member& member : session.members)
-            if (!member.tank)
-                member.destination.reset();
+            member.destination.reset();
+        ClearMarks(session);
+        session.holds.clear();
         Enter(session, State::Recover);
     }
 
@@ -1962,6 +2062,12 @@ private:
         };
         std::vector<CombatReference*> stale;
         std::string seen;
+        // Units held by crowd control fight nobody, but they are no stuck combat: Unhold brings them to the tank.
+        auto const held = [&session](Unit const* unit)
+        {
+            return unit->GetGUID() == session.released ||
+                std::any_of(session.marks.begin(), session.marks.end(), [unit](Mark const& mark) { return mark.target == unit->GetGUID(); });
+        };
         for (Player* player : members)
             for (auto const& [guid, ref] : player->GetCombatManager().GetPvECombatRefs())
             {
@@ -1973,7 +2079,8 @@ private:
                     std::to_string(other->GetEntry()) + ", " + std::to_string(int(player->GetDistance(other))) + " yd, " +
                     (other->IsAlive() ? "alive" : "dead") + (other->ToCreature() && other->ToCreature()->IsInEvadeMode() ? ", evading" : "") +
                     ", target " + (victim ? victim->GetName() : std::string("none")) + ")";
-                if ((!partyMember(victim) || !player->IsValidAttackTarget(other)) && std::find(stale.begin(), stale.end(), ref) == stale.end())
+                if ((!partyMember(victim) || !player->IsValidAttackTarget(other)) && !held(other) &&
+                    std::find(stale.begin(), stale.end(), ref) == stale.end())
                     stale.push_back(ref);
             }
         if (!session.idleLogged)
@@ -1992,6 +2099,230 @@ private:
         session.idleLogged = false;
     }
 
+    // Bots in the party (not the tank or healer) whose class has crowd control they know and whose "cc" strategy is on,
+    // one per raid icon. Their index is the bit in Mob::ccBy.
+    std::vector<Caster> Casters(Session& session)
+    {
+        std::vector<Caster> casters;
+        if (!CrowdControlEnabled)
+            return casters;
+        for (Member const& member : session.members)
+        {
+            Player* player = member.bot && !member.tank && !member.healer ? Bot(&member) : nullptr;
+            PlayerbotAI* ai = player && player->IsAlive() ? GET_PLAYERBOT_AI(player) : nullptr;
+            if (!ai || !ai->HasStrategy("cc", BOT_STATE_COMBAT) || casters.size() >= std::size(HoldIcons))
+                continue;
+            for (CrowdControlSpell const& spell : CrowdControls(player->GetClass()))
+                if (player->HasSpell(spell.spell))
+                {
+                    casters.push_back({member.guid, spell});
+                    break;
+                }
+        }
+        return casters;
+    }
+
+    // At the pull, the tank marks the units of the pack crowd control will hold, one raid icon per caster, and each
+    // caster's "rti cc" is set to its icon. In a dungeon the bots' "cc" strategies hold only the unit with their icon
+    // (HasCcTargetTrigger), cast once it is in the fight, and cast again when it breaks free while still marked; the
+    // other bots leave marked units alone (FindNonCcTargetStrategy) and do not attack held ones (RespectCrowdControl).
+    void MarkHolds(Session& session, Player& tank)
+    {
+        ClearMarks(session);
+        Group* group = tank.GetGroup();
+        if (!group || session.holds.empty())
+            return;
+        std::string told;
+        for (auto const& [guid, c] : session.holds)
+        {
+            Creature* unit = ObjectAccessor::GetCreature(tank, guid);
+            Member* member = c < session.casters.size() ? session.Find(session.casters[c].guid) : nullptr;
+            Player* caster = Bot(member);
+            PlayerbotAI* ai = caster && caster->IsAlive() ? GET_PLAYERBOT_AI(caster) : nullptr;
+            if (!unit || !unit->IsAlive() || !ai || c >= std::size(HoldIcons))
+                continue;
+            auto const& [icon, iconName] = HoldIcons[c];
+            Value<std::string>* rti = ai->GetAiObjectContext()->GetValue<std::string>("rti cc");
+            if (!member->rtiCc)
+                member->rtiCc = rti->Get();
+            rti->Set(iconName);
+            group->SetTargetIcon(icon, tank.GetGUID(), guid, 0);
+            session.marks.push_back({icon, guid, caster->GetGUID(), unit->GetName()});
+            told += (told.empty() ? "" : ", ") + unit->GetName() + " (" + iconName + ", " + member->name + "'s " +
+                session.casters[c].spell.name + ")";
+        }
+        if (!told.empty())
+            Tell(session, tank.GetName() + " marks for crowd control: " + told + ".");
+    }
+
+    void ClearMark(Session& session, Mark const& mark)
+    {
+        Player* leader = ObjectAccessor::FindPlayer(session.leader);
+        if (Group* group = leader ? leader->GetGroup() : nullptr)
+            if (group->GetTargetIcon(mark.icon) == mark.target)
+                group->SetTargetIcon(mark.icon, ObjectGuid::Empty, ObjectGuid::Empty, 0);
+    }
+
+    void ClearMarks(Session& session)
+    {
+        for (Mark const& mark : session.marks)
+            ClearMark(session, mark);
+        session.marks.clear();
+        session.released.Clear();
+    }
+
+    // The casters' own "cc" strategies cast only once their unit counts among their attackers, after their current
+    // cast, and from where they stand; the pack meanwhile reaches the tank. Staging (the Stockade, Dec 13): the tank
+    // died before the first Polymorph landed. So each caster is ordered: in reach and sight of its marked unit (in the
+    // fight and not yet held), it drops what it casts and casts its crowd control; out of reach, it closes in.
+    void HoldOrders(Session& session, Player& tank, Clock::time_point now)
+    {
+        for (Mark const& mark : session.marks)
+        {
+            Creature* unit = ObjectAccessor::GetCreature(tank, mark.target);
+            Member* member = nullptr;
+            for (Member& candidate : session.members)
+                if (candidate.guid == mark.caster)
+                    member = &candidate;
+            Player* caster = Bot(member);
+            PlayerbotAI* ai = caster && caster->IsAlive() ? GET_PLAYERBOT_AI(caster) : nullptr;
+            if (!unit || !unit->IsAlive() || !unit->IsInCombat() || unit->IsPolymorphed() || !ai || now < member->nextHold)
+                continue;
+            Caster const* spell = nullptr;
+            for (Caster const& known : session.casters)
+                if (known.guid == mark.caster)
+                    spell = &known;
+            if (!spell)
+                continue;
+            if (Spell const* current = caster->GetCurrentSpell(CURRENT_GENERIC_SPELL); current && current->GetSpellInfo()->Id == spell->spell.spell)
+                continue;
+            member->nextHold = now + 1s;
+            if (caster->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_CONFUSED))
+                continue;
+            float const distance = caster->GetDistance(unit);
+            if (distance <= 27.0f && caster->IsWithinLOSInMap(unit))
+            {
+                if (caster->IsNonMeleeSpellCasted(false))
+                    caster->InterruptNonMeleeSpells(false);
+                if (!caster->movespline->Finalized())
+                    caster->StopMoving();
+                bool const cast = ai->CastSpell(spell->spell.spell, unit);
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s casts %s on %s at %.1f yards: %s", session.leader.ToString().c_str(),
+                    caster->GetName().c_str(), spell->spell.name, unit->GetName().c_str(), distance, cast ? "started" : "refused");
+                continue;
+            }
+            // Out of reach or sight: walk on only until the unit is in reach and sight, and never more than 25 yards.
+            std::optional<std::vector<Point>> path = Walk(*caster, At(*caster), At(*unit), 80.0f);
+            std::optional<std::vector<Point>> seen = path ? UntilSight(*caster, *path, *unit, 24.0f) : std::nullopt;
+            if (!seen || Length(*seen) > 25.0f)
+                continue;
+            Launch(*caster, *member, *seen);
+            TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s closes in on %s to hold it (%.1f yards%s)", session.leader.ToString().c_str(),
+                caster->GetName().c_str(), unit->GetName().c_str(), distance, caster->IsWithinLOSInMap(unit) ? "" : ", no line of sight");
+        }
+    }
+
+    // Once nothing else of the fight is left, held units are fought one at a time: the nearest comes off its mark (so
+    // nobody holds it again) and the tank breaks the hold with an opener that hits, or the hold runs out on its own.
+    void Unhold(Session& session, Player& tank, Clock::time_point now)
+    {
+        if (session.marks.empty() && !session.released)
+            return;
+        // Marks on units that died, and marks whose caster died (nobody holds those any more), go.
+        for (auto it = session.marks.begin(); it != session.marks.end();)
+        {
+            Creature* unit = ObjectAccessor::GetCreature(tank, it->target);
+            Player* caster = ObjectAccessor::FindConnectedPlayer(it->caster);
+            if (!unit || !unit->IsAlive() || !caster || !caster->IsAlive())
+            {
+                ClearMark(session, *it);
+                it = session.marks.erase(it);
+            }
+            else
+                ++it;
+        }
+        auto const marked = [&session](Unit const* unit)
+        {
+            return std::any_of(session.marks.begin(), session.marks.end(), [unit](Mark const& mark) { return mark.target == unit->GetGUID(); });
+        };
+        Creature* released = session.released ? ObjectAccessor::GetCreature(tank, session.released) : nullptr;
+        if (released && (!released->IsAlive() || !released->IsInCombat()))
+        {
+            session.released.Clear();
+            released = nullptr;
+        }
+        // Anyone in the party fighting, or being hit by, a unit that is not held: the fight goes on.
+        session.holdBlocker.clear();
+        for (Member const& member : session.members)
+            if (Player* player = ObjectAccessor::FindConnectedPlayer(member.guid); player && player->IsAlive())
+            {
+                Unit* victim = player->GetVictim();
+                if (victim && victim->IsAlive() && !marked(victim) && !victim->IsPolymorphed())
+                {
+                    session.holdBlocker = member.name + " fights " + victim->GetName();
+                    return;
+                }
+                for (Unit* attacker : player->getAttackers())
+                    if (attacker->IsAlive() && !marked(attacker) && !attacker->IsPolymorphed())
+                    {
+                        session.holdBlocker = attacker->GetName() + "/" + std::to_string(attacker->ToCreature() ?
+                            attacker->ToCreature()->GetSpawnId() : 0) + " on " + member.name + (player->IsValidAttackTarget(attacker) ? "" : " (not attackable)") +
+                            (attacker->ToCreature() && attacker->ToCreature()->IsInEvadeMode() ? " (evading)" : "") + " at " +
+                            std::to_string(int(player->GetDistance(attacker))) + " yd";
+                        return;
+                    }
+            }
+        if (!released)
+        {
+            // The nearest held unit, one that broke free first.
+            Mark const* next = nullptr;
+            Creature* nextUnit = nullptr;
+            for (Mark const& mark : session.marks)
+                if (Creature* unit = ObjectAccessor::GetCreature(tank, mark.target); unit && unit->IsInCombat())
+                    if (!nextUnit || (nextUnit->IsPolymorphed() && !unit->IsPolymorphed()) ||
+                        (nextUnit->IsPolymorphed() == unit->IsPolymorphed() && tank.GetDistance(unit) < tank.GetDistance(nextUnit)))
+                    {
+                        next = &mark;
+                        nextUnit = unit;
+                    }
+            if (!next)
+                return;
+            Tell(session, tank.GetName() + " takes " + next->name + " next.");
+            session.released = next->target;
+            ClearMark(session, *next);
+            session.marks.erase(session.marks.begin() + (next - session.marks.data()));
+            released = nextUnit;
+        }
+        // Still held: break it with an opener that hits, when one is ready and in reach. Otherwise the hold runs out.
+        if (!released->IsPolymorphed() || !tank.IsAlive() || now < session.nextCast || tank.IsNonMeleeSpellCasted(false))
+            return;
+        PlayerbotAI* ai = GET_PLAYERBOT_AI(&tank);
+        if (!ai)
+            return;
+        session.nextCast = now + 1500ms;
+        for (Opener const& opener : KnownOpeners(tank))
+            if (opener.damages && tank.GetSpellHistory()->IsReady(opener.spell) && tank.GetDistance(released) <= 30.0f &&
+                tank.IsWithinLOSInMap(released) && ai->CastSpell(opener.spell, released))
+            {
+                TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s cast %s on %s to break its crowd control",
+                    session.leader.ToString().c_str(), tank.GetName().c_str(), opener.name, released->GetName().c_str());
+                return;
+            }
+        // No such opener ready (Heroic Throw has a 30-second cooldown, and Polymorph lasts close to a minute: Ragefire
+        // Chasm, staging Dec 13, waited on every one): the tank walks up and hits it. Its own combat logic does not,
+        // since bots drop a held target.
+        Member* tankMember = session.Tank();
+        if (tank.IsWithinMeleeRange(released) && tank.IsWithinLOSInMap(released))
+        {
+            tank.SetFacingToObject(released);
+            tank.AttackerStateUpdate(released);
+            TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s hits %s to break its crowd control", session.leader.ToString().c_str(),
+                tank.GetName().c_str(), released->GetName().c_str());
+        }
+        else if (tankMember && tank.GetDistance(released) < 40.0f)
+            MoveTo(tank, *tankMember, At(*released), 2.0f);
+    }
+
     // A unit hitting someone in the party while the tank has nothing to fight (an add that went straight for the
     // healer, say) never gets the tank's attention from the bots' own combat logic: the tank opens on it.
     void Rescue(Session& session, Player& tank, Clock::time_point now)
@@ -2004,6 +2335,8 @@ private:
             if (Player* player = member.tank ? nullptr : ObjectAccessor::FindConnectedPlayer(member.guid))
                 for (Unit* attacker : player->getAttackers())
                     if (attacker->IsAlive() && attacker->GetTypeId() == TYPEID_UNIT && tank.IsValidAttackTarget(attacker) &&
+                        // a marked unit that broke free is held again by its caster, not pulled off them
+                        std::none_of(session.marks.begin(), session.marks.end(), [attacker](Mark const& mark) { return mark.target == attacker->GetGUID(); }) &&
                         (!loose || tank.GetDistance(attacker) < tank.GetDistance(loose)))
                     {
                         loose = attacker;
@@ -2029,7 +2362,41 @@ private:
         }
     }
 
-    // Healer and ranged bots that are out of reach or sight of the tank close to 15 yards of it.
+    // The start of a walk, up to the first point within `reach` of a unit that sees it (two yards up at both ends) and
+    // two yards on: a bot steps round the corner of a doorway instead of walking up to the unit through a room full of
+    // others (the Stockade's cell rooms, staging Dec 13: a mage following the tank in got killed in there). Nothing if
+    // no point of the walk sees it.
+    static std::optional<std::vector<Point>> UntilSight(Player& bot, std::vector<Point> const& path, Unit const& to, float reach)
+    {
+        std::vector<Point> const samples = Sample(path, 1.0f);
+        Point const at = At(to);
+        for (size_t i = 0; i < samples.size(); ++i)
+        {
+            Point const& p = samples[i];
+            if (Distance(p, at) <= reach && bot.GetMap()->isInLineOfSight(p.x, p.y, p.z + 2.0f, at.x, at.y, at.z + 2.0f,
+                    bot.GetPhaseMask(), VMAP::ModelIgnoreFlags::Nothing))
+                return std::vector<Point>(samples.begin(), samples.begin() + std::min(samples.size(), i + 3));
+        }
+        return std::nullopt;
+    }
+
+    static void Launch(Player& bot, Member& member, std::vector<Point> const& points)
+    {
+        Movement::PointsArray spline;
+        spline.push_back(G3D::Vector3(bot.GetPositionX(), bot.GetPositionY(), bot.GetPositionZ()));
+        for (size_t i = 1; i < points.size(); ++i)
+            spline.push_back(G3D::Vector3(points[i].x, points[i].y, points[i].z));
+        if (spline.size() < 2)
+            return;
+        Movement::MoveSplineInit init(&bot);
+        init.MovebyPath(spline);
+        init.SetWalk(false);
+        init.Launch();
+        member.spline = bot.movespline->GetId();
+    }
+
+    // Healer and ranged bots that are out of reach or sight of the tank close to 15 yards of it; without sight, only to
+    // where they see it (see UntilSight).
     void Support(Session& session, Player& tank, Clock::time_point now)
     {
         if (!tank.IsAlive())
@@ -2055,6 +2422,14 @@ private:
             float const length = Length(*path);
             if (length <= want + 1.0f)
                 continue;
+            if (!sight)
+                if (std::optional<std::vector<Point>> seen = UntilSight(*player, *path, tank, member.healer ? 28.0f : 30.0f))
+                {
+                    Launch(*player, member, *seen);
+                    TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s steps into sight of %s (%.1f yards)", session.leader.ToString().c_str(),
+                        member.name.c_str(), tank.GetName().c_str(), distance);
+                    continue;
+                }
             std::vector<Point> partial;
             float walked = 0.0f;
             partial.push_back(path->front());
@@ -2709,6 +3084,7 @@ private:
     RouteFilter Filter;
     Clock::time_point NextTick;
     std::map<ObjectGuid, Session> Sessions;
+    bool CrowdControlEnabled = true;
     std::vector<std::vector<Point>> const* Ticking = nullptr;  // the route of the session being ticked (MoveTo)
 };
 }

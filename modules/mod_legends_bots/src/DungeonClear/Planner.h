@@ -124,14 +124,18 @@ struct Rules
     float corridor = 26.0f;        // pull targets lie this close to the route...
     float corridorHeight = 5.0f;   // ...on the route's floor
     float partyBack = 14.0f;       // the party waits this far back along the tank's walk
+    float holdBack = 5.0f;         // ...and only this far when crowd control holds units of the pack: the casters
+                                   // must reach them (30 yards) before they reach the tank
     bool bodyPull = false;         // no ranged pull: the tank walks on from the spot to the target
-    size_t maxJoined = 5;          // most units in a joined pull (packs that block each other, see Choose)
+    float maxFighting = 4.0f;      // most a pull may bring to fight at once: an elite counts 1, any other unit half,
+                                   // units held by crowd control nothing (see Fighting)
     bool joinPacks = false;        // allow joined pulls: the adapter sets this only after waiting for a clean pull
     // Loose pulls (see Choose), with the joined ones: the walk may pass the pulled pack's own units down to
     // `packWalk` (they come with the pull either way), and keeps from everyone else their own aggro radius plus
     // `aggroMargin` where the adapter knows it, never more than `isolation`.
     float packWalk = 10.0f;
     float aggroMargin = 4.0f;
+    float tightMargin = 1.0f;      // the last try before units are left alone (see Choose)
     bool loose = false;
 };
 
@@ -143,6 +147,8 @@ struct Mob
     bool avoid = false;   // must never be pulled: wider isolation, and its pack is never pulled
     float depth = 0.0f;   // in deep water: `pos` is on the surface above it, the unit this far below
     float aggro = 0.0f;   // its aggro radius against the tank (level difference included); 0 = unknown
+    bool elite = false;
+    uint32_t ccBy = 0;    // the party's crowd-control casters that can hold this unit (bit = caster index)
 };
 
 // How close the tank's walk to a pull spot may come to a unit: a unit of the pack being pulled, an avoided unit
@@ -197,6 +203,8 @@ struct Plan
     Point party;
     bool joined = false;  // packs that block each other, pulled together
     bool loose = false;   // planned with the loose rules (see Choose)
+    bool tight = false;   // ...with the tight margin
+    std::vector<std::pair<uint64_t, size_t>> crowdControl;  // (unit, caster index): held out of the fight (CrowdControlFor)
 };
 
 using Rejected = std::set<std::pair<uint64_t, uint32_t>>;
@@ -279,6 +287,88 @@ inline std::vector<size_t> Crowding(Candidate const& candidate, std::vector<Mob>
     return out;
 }
 
+// Crowd control a party member casts on one unit of a pulled pack, so that the pack is fought a few units at a time.
+// `types` is a creature type mask (bit type - 1, as Unit::GetCreatureTypeMask). Bots cast it with their own "cc"
+// strategy on the unit carrying their "rti cc" raid icon, which in a dungeon is the only unit they will hold.
+struct CrowdControlSpell
+{
+    uint32_t spell;
+    char const* name;
+    uint32_t types;
+};
+
+inline std::vector<CrowdControlSpell> const& CrowdControls(uint8_t playerClass)
+{
+    // Class ids as in SharedDefines.h (mage 8); creature types beast 1, humanoid 7, critter 8. Only crowd control a
+    // staging run has shown the bots casting from a mark is listed: Polymorph (the Stockade, Dec 13).
+    static std::vector<CrowdControlSpell> const none;
+    static std::vector<CrowdControlSpell> const mage{{118, "Polymorph", (1u << 0) | (1u << 6) | (1u << 7)}};
+    switch (playerClass)
+    {
+        case 8: return mage;
+        default: return none;
+    }
+}
+
+// The units of a pack the party's crowd control holds out of the fight, as (unit index, caster index) pairs. Only a
+// pack with two or more elites is controlled (one elite and its weaker friends is an ordinary pull), never the pull
+// target, only elites within the assistance radius of the target (those come with it; in a joined pull every unit
+// comes), each caster on one unit. The Stockade's riot (staging, Dec 13): three elites and four prisoners pulled
+// together killed a level-24 party.
+inline std::vector<std::pair<size_t, size_t>> CrowdControlFor(std::vector<Mob> const& mobs, std::vector<size_t> const& pack,
+    size_t target, Rules const& rules, bool joined = false)
+{
+    std::vector<std::pair<size_t, size_t>> out;
+    if (std::count_if(pack.begin(), pack.end(), [&mobs](size_t j) { return mobs[j].elite; }) < 2)
+        return out;
+    uint32_t used = 0;
+    for (size_t j : pack)
+    {
+        if (j == target || !mobs[j].elite || !mobs[j].ccBy || (!joined && (Distance2d(mobs[j].pos, mobs[target].pos) > rules.packRadius ||
+            std::fabs(mobs[j].pos.z - mobs[target].pos.z) > rules.packHeight)))
+            continue;
+        for (size_t c = 0; c < 32; ++c)
+            if ((mobs[j].ccBy & (1u << c)) && !(used & (1u << c)))
+            {
+                used |= 1u << c;
+                out.emplace_back(j, c);
+                break;
+            }
+    }
+    return out;
+}
+
+// How much of a pack fights at once: an elite counts 1 and any other unit half (the Stockade's Petty Criminals die to
+// two Frostbolts), and units the crowd control holds do not count. Staging, the Stockade (Dec 13): three elites and four
+// prisoners (5) killed a level-24 party; held down to one elite and the four (3) they did not, nor did four Riverpaw
+// elites (4), while five (5) did.
+inline float Fighting(std::vector<Mob> const& mobs, std::vector<size_t> const& pack, size_t target, Rules const& rules,
+    bool joined = false)
+{
+    std::vector<std::pair<size_t, size_t>> const held = CrowdControlFor(mobs, pack, target, rules, joined);
+    float weight = 0.0f;
+    for (size_t j : pack)
+        if (std::none_of(held.begin(), held.end(), [j](auto const& hold) { return hold.first == j; }))
+            weight += mobs[j].elite ? 1.0f : 0.5f;
+    return weight;
+}
+
+// The plan for pulling `target` (a mob index) with its pack from a spot: the party waits back along the tank's walk.
+inline Plan MakePlan(std::vector<Mob> const& mobs, size_t target, std::vector<size_t> const& pack, Candidate const& candidate,
+    Rules const& rules, bool joined = false)
+{
+    Plan plan;
+    plan.target = mobs[target].id;
+    for (size_t j : pack)
+        plan.pack.push_back(mobs[j].id);
+    plan.pull = candidate;
+    for (auto const& [j, caster] : CrowdControlFor(mobs, pack, target, rules, joined))
+        plan.crowdControl.emplace_back(mobs[j].id, caster);
+    float const back = plan.crowdControl.empty() ? rules.partyBack : rules.holdBack;
+    plan.party = Along(candidate.walk, std::max(0.0f, Length(candidate.walk) - back));
+    return plan;
+}
+
 // The spot is in pull range and the walk there never brings the tank closer to anyone than allowed.
 inline bool Isolated(Candidate const& candidate, std::vector<Mob> const& mobs, size_t target,
     std::vector<size_t> const& pack, Rules const& rules)
@@ -294,17 +384,20 @@ struct Opener
     uint32_t spell;
     uint8_t level;
     char const* name;
+    bool damages;  // it hits, so it also breaks crowd control (a taunt does not)
 };
 
 inline std::vector<Opener> const& Openers(uint8_t playerClass)
 {
     // Class ids as in SharedDefines.h: warrior 1, paladin 2, death knight 6, monk 10, druid 11.
     static std::vector<Opener> const none;
-    static std::vector<Opener> const warrior{{57755, 22, "Heroic Throw"}, {355, 12, "Taunt"}};
-    static std::vector<Opener> const paladin{{31935, 10, "Avenger's Shield"}, {62124, 15, "Reckoning"}, {20271, 5, "Judgment"}};
-    static std::vector<Opener> const deathKnight{{56222, 58, "Dark Command"}, {49576, 55, "Death Grip"}, {45477, 55, "Icy Touch"}};
-    static std::vector<Opener> const monk{{115546, 14, "Provoke"}};
-    static std::vector<Opener> const druid{{770, 28, "Faerie Fire"}, {6795, 8, "Growl"}, {8921, 3, "Moonfire"}};
+    static std::vector<Opener> const warrior{{57755, 22, "Heroic Throw", true}, {355, 12, "Taunt", false}};
+    static std::vector<Opener> const paladin{{31935, 10, "Avenger's Shield", true}, {62124, 15, "Reckoning", false},
+        {20271, 5, "Judgment", true}};
+    static std::vector<Opener> const deathKnight{{56222, 58, "Dark Command", false}, {49576, 55, "Death Grip", false},
+        {45477, 55, "Icy Touch", true}};
+    static std::vector<Opener> const monk{{115546, 14, "Provoke", false}};
+    static std::vector<Opener> const druid{{770, 28, "Faerie Fire", false}, {6795, 8, "Growl", false}, {8921, 3, "Moonfire", true}};
     switch (playerClass)
     {
         case 1: return warrior;
@@ -387,34 +480,36 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     {
         return std::any_of(pack.begin(), pack.end(), [&](size_t j) { return mobs[j].avoid; });
     };
-    auto const make = [&](size_t i, std::vector<size_t> const& pack, Candidate const& candidate)
-    {
-        Plan plan;
-        plan.target = mobs[i].id;
-        for (size_t j : pack)
-            plan.pack.push_back(mobs[j].id);
-        plan.pull = candidate;
-        plan.party = Along(candidate.walk, std::max(0.0f, Length(candidate.walk) - rules.partyBack));
-        return plan;
-    };
+    // Spots are walked on the navmesh, so they are asked for only once per target, and only when needed.
     std::map<uint64_t, std::vector<Candidate>> offered;
-    for (size_t i : order)
+    auto const offers = [&](size_t i) -> std::vector<Candidate> const&
     {
-        std::vector<size_t> const pack = PackOf(mobs, i, rules);
-        if (!guarded(pack))
-            for (Candidate const& candidate : offered[mobs[i].id] = candidates(mobs[i]))
+        auto found = offered.find(mobs[i].id);
+        if (found == offered.end())
+            found = offered.emplace(mobs[i].id, guarded(PackOf(mobs, i, rules)) ? std::vector<Candidate>{} : candidates(mobs[i])).first;
+        return found->second;
+    };
+
+    using Pull = std::pair<Plan, float>;  // a plan and how much of it fights at once
+    // One target with its own pack, from its first usable spot. A chained pack larger than a pull is no pull: the
+    // Stockade's riot is ten prisoners 6-9 yards apart (staging Dec 13: pulled as one, it killed the party). The loose
+    // rules size it by the target's own neighbours; units the party's crowd control holds do not count.
+    auto const alone = [&](size_t i, Rules const& with) -> std::optional<Pull>
+    {
+        std::vector<size_t> const pack = PackOf(mobs, i, with);
+        float const weight = Fighting(mobs, pack, i, with);
+        if (guarded(pack) || weight > with.maxFighting)
+            return std::nullopt;
+        for (Candidate const& candidate : offers(i))
+            if (!rejected.count({mobs[i].id, candidate.key}) && Isolated(candidate, mobs, i, pack, with) &&
+                lineOfSight(candidate.spot, mobs[i]))
             {
-                // A chained pack larger than a joined pull is no pull: the Stockade's riot is ten prisoners 6-9 yards
-                // apart (staging Dec 13: pulled as one, it killed the party). The loose rules size it by the target's
-                // own neighbours.
-                if (pack.size() > rules.maxJoined || rejected.count({mobs[i].id, candidate.key}) ||
-                    !Isolated(candidate, mobs, i, pack, rules) || !lineOfSight(candidate.spot, mobs[i]))
-                    continue;
-                return make(i, pack, candidate);
+                Plan plan = MakePlan(mobs, i, pack, candidate, with);
+                plan.loose = with.loose;
+                return Pull{plan, weight};
             }
-        if (unplannable)
-            unplannable->push_back(mobs[i].id);
-    }
+        return std::nullopt;
+    };
     // No pack can be pulled on its own. A pack whose spots are all blocked by other allowlisted units is pulled
     // together with them, and the walk then keeps only the closest pull distance from those (Blackfathom Deeps: a
     // shore pack whose only spots in sight pass a Snapclaw on the pool floor, while the Snapclaw can only be reached
@@ -423,52 +518,78 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     // single clean pull (a patrol may walk off, a fight may end) and allows joined pulls only where it would
     // otherwise leave the units alone, so routes that never needed them plan exactly as before (Ragefire Chasm,
     // staging Dec 12: joining at once pulled a hound pack the old wait would have skipped for a clean pull).
-    if (!rules.joinPacks)
-        return std::nullopt;
-    auto const join = [&](Rules const& with) -> std::optional<Plan>
+    auto const together = [&](size_t i, Rules const& with) -> std::optional<Pull>
     {
-        for (size_t i : order)
+        std::vector<size_t> const pack = PackOf(mobs, i, with);
+        if (guarded(pack))
+            return std::nullopt;
+        for (Candidate const& candidate : offers(i))
         {
-            std::vector<size_t> const pack = PackOf(mobs, i, with);
-            if (guarded(pack))
+            if (rejected.count({mobs[i].id, candidate.key}) || !InReach(candidate, mobs[i], with))
                 continue;
-            for (Candidate const& candidate : offered[mobs[i].id])
+            std::vector<size_t> joined = pack;
+            bool joinable = true;
+            for (size_t j : Crowding(candidate, mobs, i, pack, with, true))
             {
-                if (rejected.count({mobs[i].id, candidate.key}) || !InReach(candidate, mobs[i], with))
+                if (std::find(joined.begin(), joined.end(), j) != joined.end())
                     continue;
-                std::vector<size_t> joined = pack;
-                bool joinable = true;
-                for (size_t j : Crowding(candidate, mobs, i, pack, with, true))
+                if (std::find(pack.begin(), pack.end(), j) != pack.end() || !mobs[j].target)
                 {
-                    if (std::find(joined.begin(), joined.end(), j) != joined.end())
-                        continue;
-                    if (std::find(pack.begin(), pack.end(), j) != pack.end() || !mobs[j].target)
-                    {
-                        joinable = false;
-                        break;
-                    }
-                    std::vector<size_t> const other = PackOf(mobs, j, with);
-                    if (guarded(other))
-                    {
-                        joinable = false;
-                        break;
-                    }
-                    for (size_t k : other)
-                        if (std::find(joined.begin(), joined.end(), k) == joined.end())
-                            joined.push_back(k);
+                    joinable = false;
+                    break;
                 }
-                if (!joinable || joined.size() == pack.size() || joined.size() > with.maxJoined ||
-                    !Crowding(candidate, mobs, i, joined, with).empty() || !lineOfSight(candidate.spot, mobs[i]))
-                    continue;
-                Plan plan = make(i, joined, candidate);
-                plan.joined = true;
-                plan.loose = with.loose;
-                return plan;
+                std::vector<size_t> const other = PackOf(mobs, j, with);
+                if (guarded(other))
+                {
+                    joinable = false;
+                    break;
+                }
+                for (size_t k : other)
+                    if (std::find(joined.begin(), joined.end(), k) == joined.end())
+                        joined.push_back(k);
             }
+            float const weight = joinable ? Fighting(mobs, joined, i, with, true) : 0.0f;
+            if (!joinable || joined.size() == pack.size() || weight > with.maxFighting ||
+                !Crowding(candidate, mobs, i, joined, with).empty() || !lineOfSight(candidate.spot, mobs[i]))
+                continue;
+            Plan plan = MakePlan(mobs, i, joined, candidate, with, true);
+            plan.joined = true;
+            plan.loose = with.loose;
+            return Pull{plan, weight};
         }
         return std::nullopt;
     };
-    if (std::optional<Plan> plan = join(rules))
+    // The first fight along the route that a pass can plan, pulled through whichever of its own units leaves the least
+    // fighting at once: the Stockade's facing cell rooms (staging, Dec 13), pulled through one room's Vicious Thug,
+    // held only the other room's, and the healer died; pulled through a Petty Criminal, both Thugs were held.
+    auto const pass = [&](Rules const& with, bool joining, std::vector<uint64_t>* failed) -> std::optional<Plan>
+    {
+        auto const attempt = [&](size_t i) { return joining ? together(i, with) : alone(i, with); };
+        for (size_t i : order)
+        {
+            std::optional<Pull> first = attempt(i);
+            if (!first)
+            {
+                if (failed)
+                    failed->push_back(mobs[i].id);
+                continue;
+            }
+            Pull best = *first;
+            for (uint64_t id : first->first.pack)
+                for (size_t k : order)
+                    if (k != i && mobs[k].id == id)
+                        if (std::optional<Pull> other = attempt(k); other && other->second < best.second - 0.01f)
+                            best = *other;
+            return best.first;
+        }
+        return std::nullopt;
+    };
+
+    if (std::optional<Plan> plan = pass(rules, false, unplannable))
+        return plan;
+    if (!rules.joinPacks)
+        return std::nullopt;
+    if (std::optional<Plan> plan = pass(rules, true, nullptr))
         return plan;
     // Still nothing: tight tunnels (the Deadmines, Wailing Caverns, staging Dec 13) left most packs alone, and the
     // route then met them as unplanned fights, several packs at a time. Loose rules let the walk pass the pulled
@@ -477,22 +598,20 @@ inline std::optional<Plan> Choose(std::vector<Mob> const& mobs, std::vector<Poin
     // comes alone.
     Rules loose = rules;
     loose.loose = true;
-    for (size_t i : order)
-    {
-        std::vector<size_t> const pack = PackOf(mobs, i, loose);
-        if (guarded(pack) || pack.size() > loose.maxJoined)
-            continue;
-        for (Candidate const& candidate : offered[mobs[i].id])
-        {
-            if (rejected.count({mobs[i].id, candidate.key}) || !Isolated(candidate, mobs, i, pack, loose) ||
-                !lineOfSight(candidate.spot, mobs[i]))
-                continue;
-            Plan plan = make(i, pack, candidate);
-            plan.loose = true;
-            return plan;
-        }
-    }
-    return join(loose);
+    if (std::optional<Plan> plan = pass(loose, false, nullptr))
+        return plan;
+    if (std::optional<Plan> plan = pass(loose, true, nullptr))
+        return plan;
+    // Last, before units are left alone: the walk keeps from units of known aggro radius only a yard more than that
+    // radius. Units left alone beside the route are met later anyway, as unplanned fights.
+    if (rules.tightMargin >= rules.aggroMargin)
+        return std::nullopt;
+    Rules tight = loose;
+    tight.aggroMargin = rules.tightMargin;
+    std::optional<Plan> plan = pass(tight, false, nullptr);
+    if (plan)
+        plan->tight = true;
+    return plan;
 }
 
 // Party vitals in percent; mana is negative for members without mana.

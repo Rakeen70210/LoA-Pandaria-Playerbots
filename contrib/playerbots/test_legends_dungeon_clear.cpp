@@ -685,13 +685,18 @@ int main()
         held[1].avoid = avoided;
         assert(!Choose(held, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
     }
-    // Never more than five units in a joined pull.
+    // A joined pull never brings more than four elites' worth to fight at once (an elite 1, any other unit half).
     std::vector<Mob> crowd = lock;
     for (uint64_t k = 0; k < 4; ++k)
         crowd.push_back({80 + k, {55.0f + 2.0f * float(k + 1), 20.0f, -9.0f}, true, false});
     for (size_t k = 2; k < crowd.size(); ++k)
         PlanFromSurface(crowd[k], 0.0f);
+    for (Mob& mob : crowd)
+        mob.elite = true;
     assert(!Choose(crowd, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
+    for (Mob& mob : crowd)
+        mob.elite = false;
+    assert(Choose(crowd, corridor, joining, Straight(corridor, {0, 0, 0}, wide), pastA, {}));
 
     // Loose pulls (the Deadmines and Wailing Caverns tunnels, staging Dec 13), only with joinPacks: the walk may pass the
     // pulled pack's own units down to packWalk. The only spots in sight lie past the pack, 14 yards off the walk.
@@ -717,6 +722,18 @@ int main()
     assert(plan && plan->loose && plan->target == 95 && plan->pack.size() == 1);
     for (Point const& q : plan->pull.walk)
         assert(Distance2d(q, low[1].pos) >= 19.0f - 0.01f);
+    assert(!plan->tight);
+    // A unit 20 yards off the walk with an aggro radius of 17: the loose rules (21 yards) leave the target alone, the
+    // last, tight try keeps only a yard more than the radius (the Stockade's facing cell rooms, staging Dec 13).
+    low[1].aggro = 17.0f;
+    plan = Choose(low, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->loose && plan->tight && plan->target == 95);
+    for (Point const& q : plan->pull.walk)
+        assert(Distance2d(q, low[1].pos) >= 18.0f - 0.01f);
+    Rules noTight = joining;
+    noTight.tightMargin = noTight.aggroMargin;
+    assert(!Choose(low, corridor, noTight, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    low[1].aggro = 15.0f;
     // An avoided unit keeps its full distance even with its aggro radius known.
     low[1].avoid = true;
     assert(!Choose(low, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
@@ -727,15 +744,97 @@ int main()
     Rules looseRules = wide;
     looseRules.loose = true;
     assert(PackOf(chain, 0, wide).size() == 3 && PackOf(chain, 0, looseRules).size() == 2 && PackOf(chain, 1, looseRules).size() == 3);
-    // A chained pack larger than a joined pull is never pulled whole (the Stockade's riot); the loose rules pull the
+    // A chained pack of more than four elites is never pulled whole (the Stockade's riot); the loose rules pull the
     // target and its own neighbours.
     std::vector<Mob> riot;
     for (uint64_t k = 0; k < 7; ++k)
         riot.push_back({110 + k, {40.0f + 7.0f * float(k), 10.0f, 0.0f}, true, false});
+    for (Mob& mob : riot)
+        mob.elite = true;
     assert(PackOf(riot, 0, wide).size() == 7);
     assert(!Choose(riot, corridor, wide, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
     plan = Choose(riot, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
     assert(plan && plan->loose && plan->target == 110 && plan->pack.size() == 2);
+
+    // Crowd control (the Stockade's riot, staging Dec 13): seven units within the assistance radius of the target, three
+    // of them elites: 3 + 4 halves = 5, too much at once; with three casters able to hold the elites, 2.
+    std::vector<Mob> brawl;
+    for (uint64_t k = 0; k < 7; ++k)
+        brawl.push_back({120 + k, {45.0f + 1.5f * float(k), 10.0f + (k % 2 ? 2.0f : -2.0f), 0.0f}, true, false});
+    for (size_t k : {1, 3, 5})
+        brawl[k].elite = true;
+    assert(PackOf(brawl, 0, looseRules).size() == 7 && Near(Fighting(brawl, PackOf(brawl, 0, looseRules), 0, looseRules), 5.0f));
+    assert(!Choose(brawl, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    for (size_t k : {1, 3, 5})
+        brawl[k].ccBy = 0b111;
+    std::vector<std::pair<size_t, size_t>> held = CrowdControlFor(brawl, PackOf(brawl, 0, looseRules), 0, looseRules);
+    assert(held.size() == 3 && held[0] == std::make_pair(size_t(1), size_t(0)) && held[1] == std::make_pair(size_t(3), size_t(1)) &&
+        held[2] == std::make_pair(size_t(5), size_t(2)));
+    plan = Choose(brawl, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->target == 120 && plan->pack.size() == 7 && plan->crowdControl.size() == 3);
+    for (auto const& [id, caster] : plan->crowdControl)
+        assert(id != plan->target && caster < 3);
+    // The party waits closer behind the tank, so the casters reach the held units in time.
+    assert(Near(Distance(plan->party, Along(plan->pull.walk, Length(plan->pull.walk) - wide.holdBack)), 0.0f) && wide.holdBack < wide.partyBack);
+    // Two casters: 3 at once; one: 4, still a pull; none: no pull.
+    for (size_t k : {1, 3, 5})
+        brawl[k].ccBy = 0b11;
+    plan = Choose(brawl, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->crowdControl.size() == 2);
+    for (size_t k : {1, 3, 5})
+        brawl[k].ccBy = 0b1;
+    plan = Choose(brawl, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {});
+    assert(plan && plan->crowdControl.size() == 1);
+    for (size_t k : {1, 3, 5})
+        brawl[k].ccBy = 0;
+    assert(!Choose(brawl, corridor, joining, Straight(corridor, {0, 0, 0}, wide), Clear, {}));
+    // Two cell rooms facing each other across the corridor (the Stockade's entrance hall): every spot in sight of one is
+    // inside the other's margin, so they are pulled together. Each holds an elite and three weaker units: 2 + 6 halves
+    // = 5, too much, unless crowd control holds an elite (in a joined pull, any unit of the joined packs).
+    std::vector<Mob> facing{{140, {50.0f, 20.0f, 0.0f}, true, false}, {141, {52.0f, 22.0f, 0.0f}, true, false},
+        {142, {53.0f, 19.0f, 0.0f}, true, false}, {143, {51.0f, 24.0f, 0.0f}, true, false},
+        {144, {51.0f, -18.0f, 0.0f}, true, false}, {145, {53.0f, -20.0f, 0.0f}, true, false},
+        {146, {50.0f, -21.0f, 0.0f}, true, false}, {147, {54.0f, -17.0f, 0.0f}, true, false}};
+    facing[0].elite = facing[4].elite = true;
+    auto const doorway = [](Point const& spot, Mob const& mob) { return spot.x >= 44.0f && spot.x <= 56.0f && mob.pos.y > 0.0f; };
+    assert(!Choose(facing, corridor, joining, Straight(corridor, {0, 0, 0}, wide), doorway, {}));
+    facing[0].ccBy = facing[4].ccBy = 0b11;
+    plan = Choose(facing, corridor, joining, Straight(corridor, {0, 0, 0}, wide), doorway, {});
+    // Pulled through a weaker unit of the first room, so that both elites are held: 6 halves = 3.
+    assert(plan && plan->joined && plan->pack.size() == 8 && plan->target != 140 && plan->target != 144 &&
+        plan->crowdControl.size() == 2);
+    // With one caster, whichever target holds the other room's elite: 1 + 6 halves = 4.
+    facing[0].ccBy = facing[4].ccBy = 0b1;
+    plan = Choose(facing, corridor, joining, Straight(corridor, {0, 0, 0}, wide), doorway, {});
+    assert(plan && plan->joined && plan->crowdControl.size() == 1);
+    // Never the pull target, never a unit that is not elite or that nobody can hold, never one only chained to the
+    // target (it does not come), and nothing in a pack with a single elite.
+    for (size_t k : {1, 3, 5})
+        brawl[k].ccBy = 0b111;
+    brawl[0].elite = true;
+    brawl[0].ccBy = 0b111;
+    held = CrowdControlFor(brawl, PackOf(brawl, 0, looseRules), 0, looseRules);
+    assert(held.size() == 3 && std::none_of(held.begin(), held.end(), [](auto const& h) { return h.first == 0; }));
+    std::vector<Mob> single = brawl;
+    for (Mob& mob : single)
+        mob.elite = false;
+    single[2].elite = true;
+    single[2].ccBy = 0b1;
+    assert(CrowdControlFor(single, PackOf(single, 0, looseRules), 0, looseRules).empty());
+    std::vector<Mob> chained{{130, {40.0f, 10.0f, 0.0f}, true, false}, {131, {48.0f, 10.0f, 0.0f}, true, false},
+        {132, {56.0f, 10.0f, 0.0f}, true, false}};
+    for (Mob& mob : chained)
+    {
+        mob.elite = true;
+        mob.ccBy = 0b11;
+    }
+    held = CrowdControlFor(chained, PackOf(chained, 0, wide), 0, wide);
+    assert(PackOf(chained, 0, wide).size() == 3 && held.size() == 1 && held[0].first == 1);
+    // Crowd control by class: Polymorph for mages on beasts, humanoids and critters; openers that hit break it.
+    assert(CrowdControls(8).size() == 1 && CrowdControls(8)[0].spell == 118 && CrowdControls(8)[0].types == 0b11000001);
+    for (uint8_t c : {1, 2, 3, 4, 5, 6, 7, 9, 10, 11})
+        assert(CrowdControls(c).empty());
+    assert(Openers(1)[0].damages && !Openers(1)[1].damages && Openers(2)[0].damages && !Openers(2)[1].damages);
 
     // After a fight.
     Vitals tankAlive{true, true, false, false, 80, -1};
