@@ -3922,6 +3922,92 @@ bool PlayerbotAI::CanCastSpell(std::string const name, Unit* target, Item* itemT
     return CanCastSpell(_aiObjectContext->GetValue<uint32>("spell id", name)->Get(), target, true, itemTarget);
 }
 
+namespace
+{
+// An enemy held by crowd control someone else cast that breaks on damage (Polymorph, Sap, Repentance, Shackle Undead...).
+// The same test as AttackersValue's: a creature's own ambience aura (a sleep, a stun pose) does not count.
+bool HeldByOthers(Unit* unit)
+{
+    static AuraType const types[] = {SPELL_AURA_MOD_CONFUSE, SPELL_AURA_MOD_STUN, SPELL_AURA_TRANSFORM};
+    for (AuraType type : types)
+        for (AuraEffect const* effect : unit->GetAuraEffectsByType(type))
+        {
+            if (effect->GetCasterGUID() == unit->GetGUID())
+                continue;
+            SpellInfo const* info = effect->GetSpellInfo();
+            if (info->Id == 19503 || info->HasAttribute(SPELL_ATTR0_BREAKABLE_BY_DAMAGE) ||
+                info->HasAuraInterruptFlag(AURA_INTERRUPT_FLAG_TAKE_DAMAGE) ||
+                ((info->ProcFlags & TAKEN_HIT_PROC_FLAG_MASK) && info->ProcCharges == 1))
+                return true;
+        }
+    return false;
+}
+}
+
+// Beyond AC (#985 RespectCrowdControl): bots already leave held enemies alone as targets (AttackersValue), but their area
+// spells still hit them. Staging, the Stockade (Dec 13): with two Rowdy Troublemakers held by Polymorph, the tank's Thunder
+// Clap broke both at once and the freed elites killed it. A hostile spell whose area, cone, chain or ground effect would
+// reach a held enemy in combat with the bot or its group is not cast; the held unit's own group decides when it breaks.
+bool PlayerbotAI::WouldBreakCrowdControl(SpellInfo const* spellInfo, Unit* target, Position const* dest)
+{
+    if (!sPlayerbotAIConfig->respectCrowdControl || !spellInfo || spellInfo->IsPositive())
+        return false;
+    struct Splash
+    {
+        Position center;
+        float radius;
+    };
+    std::vector<Splash> splashes;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+    {
+        SpellEffectInfo const& effect = spellInfo->Effects[i];
+        if (!effect.IsEffect())
+            continue;
+        if (effect.IsTargetingArea() || effect.IsPersistenAura())
+        {
+            SpellImplicitTargetInfo const& implicit = effect.TargetA.IsArea() || !effect.TargetB.IsArea() ? effect.TargetA : effect.TargetB;
+            Position center = bot->GetPosition();
+            switch (implicit.GetReferenceType())
+            {
+                case TARGET_REFERENCE_TYPE_TARGET:
+                    if (target)
+                        center = target->GetPosition();
+                    break;
+                case TARGET_REFERENCE_TYPE_DEST:
+                case TARGET_REFERENCE_TYPE_SRC:
+                    if (dest)
+                        center = *dest;
+                    else if (target)
+                        center = target->GetPosition();
+                    break;
+                default:
+                    break;
+            }
+            splashes.push_back({center, effect.CalcRadius(bot)});
+        }
+        else if (effect.ChainTarget > 1 && target)
+            splashes.push_back({target->GetPosition(), 10.0f});  // chain jumps (Cleave, Chain Lightning) to units close by
+    }
+    if (splashes.empty())
+        return false;
+    std::vector<Player*> members{bot};
+    if (Group* group = bot->GetGroup())
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* member = ref->GetSource(); member && member != bot && member->IsInMap(bot))
+                members.push_back(member);
+    for (Player* member : members)
+        for (auto const& [guid, ref] : member->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* other = ref->GetOther(member);
+            if (!other || other == target || !other->IsAlive() || !other->IsInMap(bot) || !HeldByOthers(other))
+                continue;
+            for (Splash const& splash : splashes)
+                if (other->GetExactDist2d(splash.center.GetPositionX(), splash.center.GetPositionY()) <= splash.radius + other->GetObjectSize())
+                    return true;
+        }
+    return false;
+}
+
 bool PlayerbotAI::CanCastSpell(uint32 spellid, Unit* target, bool checkHasSpell, Item* itemTarget, Item* castItem)
 {
     // Phase 1.1 diagnostic (issue #59). Every rejection used to be silent (the TC_LOG_DEBUG calls
@@ -3967,6 +4053,9 @@ bool PlayerbotAI::CanCastSpell(uint32 spellid, Unit* target, bool checkHasSpell,
     // CanCastVehicleSpell (#581).
     if (!target->IsInWorld())
         return false;
+
+    if (WouldBreakCrowdControl(sSpellMgr->GetSpellInfo(spellid), target, nullptr))
+        return castFailed("breaks-cc");
 
     if (Pet* pet = bot->GetPet())
         if (pet->HasSpell(spellid))
@@ -4119,6 +4208,10 @@ bool PlayerbotAI::CanCastSpell(uint32 spellid, float x, float y, float z, uint8 
     Item* itemTarget)
 {
     if (!spellid)
+        return false;
+
+    Position const dest(x, y, z);
+    if (WouldBreakCrowdControl(sSpellMgr->GetSpellInfo(spellid), nullptr, &dest))
         return false;
 
     Pet* pet = bot->GetPet();

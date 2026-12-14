@@ -297,6 +297,9 @@ public:
     bool CanCastSpell(uint32 spellid, GameObject* goTarget, uint8 effectMask, bool checkHasSpell = true);
     bool CanCastSpell(uint32 spellid, float x, float y, float z, uint8 effectMask, bool checkHasSpell = true,
         Item* itemTarget = nullptr);
+    // AiPlayerbot.RespectCrowdControl: would this hostile spell also hit (area, cone, chain or ground effect) an enemy
+    // held by someone else's break-on-damage crowd control, in combat with the bot or its group?
+    bool WouldBreakCrowdControl(SpellInfo const* spellInfo, Unit* target, Position const* dest);
     bool HasAura(uint32 spellId, Unit const* player);
 
     int32 GetNearGroupMemberCount(float dis = sPlayerbotAIConfig->sightDistance);
