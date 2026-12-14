@@ -3,7 +3,7 @@
  "map": 34,
  "difficulty": 1,
  "name": "Stormwind Stockade (Normal)",
- "min_level": 20,
+ "min_level": 27,
  "segments": [
   {
    "name": "the entrance hall",

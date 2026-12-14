@@ -412,7 +412,7 @@ void TestRouteRows()
     // The Stockade: the north cells and Hogger's room must be cleared before Hogger; Hogger, Lord Overheat and Randolph
     // Moloch are fought by the boss's death (no instance data).
     Route const& stocks = shipped.routes[3];
-    assert(stocks.id == 7 && stocks.map == 34 && stocks.difficulty == 1 && stocks.minLevel == 20 && stocks.segments.size() == 8);
+    assert(stocks.id == 7 && stocks.map == 34 && stocks.difficulty == 1 && stocks.minLevel == 27 && stocks.segments.size() == 8);
     assert(stocks.name == "Stormwind Stockade (Normal)" && CompletesDungeon(stocks));
     assert(!stocks.segments[0].clear && stocks.segments[1].clear && stocks.segments[2].clear && stocks.segments[2].name == "Hogger's room");
     assert(stocks.segments[2].avoid.empty() && stocks.segments[2].corridor == 30.0f);

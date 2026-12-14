@@ -465,10 +465,11 @@ INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
 -- worldserver with crowd control (Polymorph holds) and the tank holding its ground on this
 -- route (LegendsBots.DungeonClear.HoldPullSpot, default 34:1). Staging: three clears in a
 -- row with no deaths at level 27 in quest gear (the dungeon-finder range is 20-30, target
--- 24); at 24 the entrance hall cleared about half the time and the north cells did not.
+-- 24); at 24 the entrance hall cleared about half the time and the north cells did not,
+-- so the route's minimum level is 27, the level it was proven at.
 -- Source: contrib/playerbots/dungeon-routes/34-1-stormwind-stockade.json (fixed pull lists).
 INSERT INTO `legends_dungeon_route` (`id`, `map`, `difficulty`, `name`, `min_level`, `enabled`) VALUES
-(7, 34, 1, 'Stormwind Stockade (Normal)', 20, 1);
+(7, 34, 1, 'Stormwind Stockade (Normal)', 27, 1);
 INSERT INTO `legends_dungeon_segment` (`route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, `tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`, `clear`) VALUES
 (7, 0, 'the entrance hall', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
 (7, 1, 'the north cells to Hogger', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
