@@ -53,12 +53,24 @@ LegendsBots.DungeonRoutes = 0
 # Routes Dungeon Clear may run (reloadable): map:difficulty pairs separated by commas
 # or spaces, or * for every loaded route. 574:1 is Utgarde Keep (Normal), the whole
 # dungeon; 389:1 is Ragefire Chasm (Normal), shipped but not yet tried in a client;
-# 48:1 is Blackfathom Deeps (Normal) to Aku'mai, shipped, staging only so far.
+# 48:1 is Blackfathom Deeps (Normal) to Aku'mai, shipped, staging only so far; 34:1 is
+# the Stormwind Stockade (Normal), the whole dungeon, shipped, staging only so far (level 27).
 LegendsBots.DungeonClear.Routes = 574:1
 
 # Crowd control in Dungeon Clear pulls (reloadable), default on. In a pack with two or
 # more elites, the tank marks elites next to the pull target with raid icons (moon,
 # square, ...) and each mage in the party holds its icon's unit with Polymorph; the
-# held units are fought one at a time after the rest. Off: no marks, and packs with
-# more than five units are not pulled.
+# held units are fought one at a time after the rest. Off: no marks; a pull still
+# brings at most four elites' worth of units (an elite counts 1, any other unit half).
 LegendsBots.DungeonClear.CrowdControl = 1
+
+# Routes whose tank holds its ground (reloadable), map:difficulty pairs like
+# LegendsBots.DungeonClear.Routes; default 34:1, the Stockade, where cell rooms face each
+# other across narrow corridors. From the opener to the end of the fight, in route paths,
+# the tank does not Charge or walk to its target (playerbots' combat "stay" strategy)
+# while it has no target or its target is in melee range, and while the way to a target
+# out of reach passes an idle hostile unit inside that unit's aggro radius plus 4 yards,
+# for at most 12 seconds of such waiting per fight. Casters holding a unit with crowd
+# control, and the tank breaking a hold, do not walk past idle units either. Other
+# routes: the tank closes in as before. "" for none.
+LegendsBots.DungeonClear.HoldPullSpot = 34:1

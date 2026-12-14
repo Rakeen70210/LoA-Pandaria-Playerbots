@@ -458,3 +458,90 @@ INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
 (3, 11, 4814, 'pull'),
 (3, 11, 4825, 'pull'),
 (3, 11, 4832, 'avoid');
+
+-- Stormwind Stockade (Normal), the whole dungeon: the entrance hall's riot, the north cells,
+-- Hogger's room, Hogger, the south cells, Lord Overheat, the east hall and Randolph Moloch.
+-- Shipped switched off: add 34:1 to LegendsBots.DungeonClear.Routes to run it. Needs a
+-- worldserver with crowd control (Polymorph holds) and the tank holding its ground on this
+-- route (LegendsBots.DungeonClear.HoldPullSpot, default 34:1). Staging: three clears in a
+-- row with no deaths at level 27 in quest gear (the dungeon-finder range is 20-30, target
+-- 24); at 24 the entrance hall cleared about half the time and the north cells did not.
+-- Source: contrib/playerbots/dungeon-routes/34-1-stormwind-stockade.json (fixed pull lists).
+INSERT INTO `legends_dungeon_route` (`id`, `map`, `difficulty`, `name`, `min_level`, `enabled`) VALUES
+(7, 34, 1, 'Stormwind Stockade (Normal)', 20, 1);
+INSERT INTO `legends_dungeon_segment` (`route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, `tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`, `clear`) VALUES
+(7, 0, 'the entrance hall', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(7, 1, 'the north cells to Hogger', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+(7, 2, 'Hogger\'s room', 'path', 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+(7, 3, 'Hogger', 'boss', 0, 46254, 144.4, 92.7, -33.8, 136.8, 60.5, -33.5, 29, 0, 0, 0),
+(7, 4, 'the south cells to Lord Overheat', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(7, 5, 'Lord Overheat', 'boss', 0, 46264, 113.2, -93, -33.6, 120, -68, -33.8, 29, 0, 0, 0),
+(7, 6, 'the east hall to Randolph Moloch', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+(7, 7, 'Randolph Moloch', 'boss', 0, 46383, 146.7, 1.2, -25.5, 128, 3, -24.8, 29, 0, 0, 0);
+INSERT INTO `legends_dungeon_point` (`route`, `segment`, `point`, `x`, `y`, `z`) VALUES
+(7, 0, 0, 49, 0.5, -16.4),
+(7, 0, 1, 90, 2.9, -24.9),
+(7, 0, 2, 122.7, 4.8, -24.5),
+(7, 0, 3, 125.1, 5.3, -24.5),
+(7, 1, 0, 125.1, 5.3, -24.5),
+(7, 1, 1, 131, 33, -33),
+(7, 1, 2, 136.8, 60.5, -33.5),
+(7, 1, 3, 140.5, 76, -33.6),
+(7, 2, 0, 140.5, 76, -33.6),
+(7, 2, 1, 144.4, 92.7, -33.8),
+(7, 4, 0, 144.4, 92.7, -33.8),
+(7, 4, 1, 136.8, 60.5, -33.5),
+(7, 4, 2, 133.1, 39.7, -33.8),
+(7, 4, 3, 128, -42.7, -33.8),
+(7, 4, 4, 120, -68, -33.8),
+(7, 4, 5, 116, -80, -33.8),
+(7, 6, 0, 113.2, -93, -33.6),
+(7, 6, 1, 128, -64, -33.8),
+(7, 6, 2, 130.5, -34, -33.1),
+(7, 6, 3, 133.1, -4, -25),
+(7, 6, 4, 133.9, -3.2, -25),
+(7, 6, 5, 140, -1.5, -25.3);
+INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
+(7, 0, 46375, 'pull'),
+(7, 0, 46379, 'pull'),
+(7, 0, 46381, 'pull'),
+(7, 0, 46382, 'pull'),
+(7, 1, 46248, 'pull'),
+(7, 1, 46249, 'pull'),
+(7, 1, 46250, 'pull'),
+(7, 1, 46251, 'pull'),
+(7, 1, 46252, 'pull'),
+(7, 1, 46375, 'pull'),
+(7, 1, 46379, 'pull'),
+(7, 1, 46381, 'pull'),
+(7, 1, 46382, 'pull'),
+(7, 1, 46254, 'avoid'),
+(7, 2, 46248, 'pull'),
+(7, 2, 46249, 'pull'),
+(7, 2, 46250, 'pull'),
+(7, 2, 46251, 'pull'),
+(7, 2, 46252, 'pull'),
+(7, 4, 46248, 'pull'),
+(7, 4, 46249, 'pull'),
+(7, 4, 46250, 'pull'),
+(7, 4, 46251, 'pull'),
+(7, 4, 46252, 'pull'),
+(7, 4, 46260, 'pull'),
+(7, 4, 46261, 'pull'),
+(7, 4, 46262, 'pull'),
+(7, 4, 46263, 'pull'),
+(7, 4, 46375, 'pull'),
+(7, 4, 46379, 'pull'),
+(7, 4, 46381, 'pull'),
+(7, 4, 46382, 'pull'),
+(7, 4, 46264, 'avoid'),
+(7, 6, 46260, 'pull'),
+(7, 6, 46261, 'pull'),
+(7, 6, 46262, 'pull'),
+(7, 6, 46263, 'pull'),
+(7, 6, 46375, 'pull'),
+(7, 6, 46379, 'pull'),
+(7, 6, 46381, 'pull'),
+(7, 6, 46382, 'pull'),
+(7, 6, 46264, 'avoid'),
+(7, 6, 46383, 'avoid');

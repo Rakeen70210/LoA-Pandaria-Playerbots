@@ -360,10 +360,10 @@ void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRo
 
 void TestRouteRows()
 {
-    // The shipped rows: three clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
-    // (Normal), and Blackfathom Deeps (Normal) to Aku'mai, as accepted on staging.
+    // The shipped rows: four clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
+    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Stormwind Stockade (Normal), as accepted on staging.
     Assembly const shipped = ShippedRoutes();
-    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 3);
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 4);
     Route const& uk = shipped.routes.front();
     assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
     assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
@@ -409,6 +409,21 @@ void TestRouteRows()
     Segment const& portal = bfd.segments[10];
     assert(portal.kind == SegmentKind::Wait && portal.door == 21117 && portal.timeout == 180);
     assert(bfd.segments[12].pullRange == 35.0f);
+    // The Stockade: the north cells and Hogger's room must be cleared before Hogger; Hogger, Lord Overheat and Randolph
+    // Moloch are fought by the boss's death (no instance data).
+    Route const& stocks = shipped.routes[3];
+    assert(stocks.id == 7 && stocks.map == 34 && stocks.difficulty == 1 && stocks.minLevel == 20 && stocks.segments.size() == 8);
+    assert(stocks.name == "Stormwind Stockade (Normal)" && CompletesDungeon(stocks));
+    assert(!stocks.segments[0].clear && stocks.segments[1].clear && stocks.segments[2].clear && stocks.segments[2].name == "Hogger's room");
+    assert(stocks.segments[2].avoid.empty() && stocks.segments[2].corridor == 30.0f);
+    bosses.clear();
+    for (Segment const& segment : stocks.segments)
+        if (segment.kind == SegmentKind::Boss)
+        {
+            bosses.push_back(segment.boss);
+            assert(segment.encounterData == 0);
+        }
+    assert((bosses == std::vector<uint32_t>{46254, 46264, 46383}));
     assert(Defeated(keleseth.name) == "Prince Keleseth is defeated.");
     assert(Defeated(twins.name) == "Skarvald the Constructor and Dalronn the Controller are defeated.");
 

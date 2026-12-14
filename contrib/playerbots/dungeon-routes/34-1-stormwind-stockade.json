@@ -80,7 +80,35 @@
     46381,
     46382
    ],
-   "fixed": true
+   "fixed": true,
+   "clear": true
+  },
+  {
+   "name": "Hogger's room",
+   "kind": "path",
+   "corridor": 30,
+   "anchors": [
+    [
+     140.5,
+     76.0,
+     -33.6
+    ],
+    [
+     144.4,
+     92.7,
+     -33.8
+    ]
+   ],
+   "pull": [
+    46248,
+    46249,
+    46250,
+    46251,
+    46252
+   ],
+   "avoid": [],
+   "fixed": true,
+   "clear": true
   },
   {
    "name": "Hogger",
