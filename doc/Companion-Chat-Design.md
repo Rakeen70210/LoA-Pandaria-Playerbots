@@ -1,8 +1,52 @@
 # Companion chat (companion item 3): design
 
-Status: proposal, Dec 15. Revised the same day: memory is a persistent shared history per binding
-(experiences plus conversation) with compaction (§4), and each companion has its own personality (§3).
-Nothing here is built yet, apart from the feasibility spikes below.
+Status: built and staging-tested on branch `companion-chat`, Dec 15; not deployed, all switches default
+off. Sections 1 to 7 are the design as agreed; the implementation notes below record where the build
+differs and what staging covered.
+
+## Implementation (Dec 15)
+
+- **Core and playerbots:** `ChatTextHandlers::Conversation` claims (`src/server/game/Chat/ChatTextHandlers.h`).
+  A claimed line skips `PlayerbotAI::HandleCommand` and gets no canned random-talk reply
+  (`AiPlayerbot.RandomBotTalk` replies such as "wazzup" were seen next to companion answers on staging).
+  The module claims every real player's line to a summoned companion while chat is on, except its owner's
+  playerbots commands. `Channel::HasMember` is a new read-only accessor.
+- **World side:** `Companion/Talk.h` (intake, addressing, sanitiser, limiter) and `Companion/Journal.h`
+  (visit roll-up, hourly cap, close calls) are pure and tested by `test_legends_companion_chat.cpp`;
+  `Companion/ChatRuntime.h` holds the hooks, queue, scenes, delivery and journal.
+- **Tables** (`CompanionChat` migration, registered last): `legends_companion_chat` (queue),
+  `legends_companion_persona`, `legends_companion_journal`, `legends_companion_seen` (firsts, kept when
+  journal rows are compacted), `legends_companion_chat_line` and `legends_companion_chat_summary`.
+  Chat lines replace the `chat_turn` table of §4: the world writes one per delivered answer, with speaker,
+  channel and a private flag, only while the binding epoch exists. Whispers are shown again only to
+  whoever whispered. The summary has two parts: `journey` (used whoever speaks) and `personal` (only when
+  the owner speaks); strangers' whispers are never folded in. `forget` deletes the chat tables' rows of
+  the epoch whenever the tables exist, also with the storage switch off.
+- **Bridge:** `contrib/companion-chat-bridge` calls pi's `ModelRuntime.completeSimple` directly (no agent
+  session, so there is no pi compaction to switch off). Claude Haiku 5.5, low reasoning. Personality cards
+  are written with thinking (about 10 s once per character), so a new companion's first answer takes about
+  11 s; later answers took 0.7 to 3 s. Message text is logged only with `LOA_CHAT_DEBUG_TEXT=1`.
+- **Staging (private realm, final world build `worldserver-cc4`):**
+  - Deterministic model through the real bridge loop and store, run as uid `nobody` with a least-privilege
+    DB user over the socket: 64 checks passed. Whisper, party and say answers; command whispers unchanged;
+    a 3+ word question starting with a command word answered; cooldown; silence when another player hears
+    an unaddressed line; strangers by name and by whisper, without the owner's whispers; a two-companion
+    scene in order with the second seeing the first; named companion only; bridge down: silent, row
+    removed, speaker not stuck; `forget` during an in-flight call drops the answer and erases the epoch;
+    journal restarts; one level-up entry and none for the catch-up raise; chat switched off and on;
+    release erases history and keeps the personality; no canned replies.
+  - Compaction with a low threshold: 20 checks passed (summary sections, folded rows deleted, stranger
+    prompt holds the journey but not the personal part).
+  - Real model (sign-in token on stdin only): 27 checks passed, cost about $0.003 for 12 calls. It recalled
+    where the journey began and a level-up it was never told about, the owner's name; declined an
+    injected `.gm on`; denied an invented Deadmines fight; did not tell a stranger the owner's name.
+  - Storage switched off after rows existed: `forget` still works (12 checks). Catch-up acceptance with
+    chat storage on and chat off: 67 checks passed.
+- **Not covered yet:** guild, channel, raid, instance and yell chat; journal entries from fights, bosses,
+  rares, deaths, duels, quests, dungeons and zone changes; history across a world restart; real-model
+  compaction at 80k (spike 2 measured recall at that size); the dedicated `loa-chat` user and service;
+  any live use. Companions reuse their favourite expressions in most lines, even after the prompt asked
+  them to vary.
 
 A bound companion answers its owner in game chat with short, in-character replies from a language
 model. Each companion has its own personality (§3). It keeps one shared history per binding (§4): what
