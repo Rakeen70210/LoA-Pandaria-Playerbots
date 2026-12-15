@@ -67,6 +67,13 @@ struct Milestone
     uint64 occurrence;
 };
 
+// An active (summoned) companion: its owner and binding.
+struct Pair
+{
+    ObjectGuid owner;
+    Binding binding;
+};
+
 class Runtime
 {
 public:
@@ -103,6 +110,13 @@ public:
         auto roles = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name='legends_companion_role'");
         HaveRoles = HaveStorage && Installed("CompanionRole") && roles && roles->Fetch()[0].GetUInt64() == 1;
+        auto chat = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            "AND table_name IN ('legends_companion_chat','legends_companion_persona','legends_companion_journal',"
+            "'legends_companion_seen','legends_companion_chat_line','legends_companion_chat_summary')");
+        // The tables stay when the storage switch is turned off (no-op uninstall), and their rows
+        // still hold the binding epoch in place, so `forget` clears them whenever they exist.
+        ChatTables = HaveStorage && chat && chat->Fetch()[0].GetUInt64() == 6;
+        HaveChatStorage = ChatTables && Installed("CompanionChat");
         {
             std::lock_guard<std::mutex> lock(EventsMutex);
             RecordMemory = Enabled && HaveMemory && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
@@ -283,6 +297,51 @@ public:
         }
     }
 
+    // The active pair `guid` belongs to, as owner or companion. Any thread.
+    std::optional<Pair> Pairing(ObjectGuid guid)
+    {
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        if (auto it = Active.find(guid); it != Active.end())
+            return Pair{it->first, it->second};
+        for (auto const& [owner, binding] : Active)
+            if (binding.bot == guid)
+                return Pair{owner, binding};
+        return {};
+    }
+
+    std::vector<Pair> Pairs()
+    {
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        std::vector<Pair> pairs;
+        pairs.reserve(Active.size());
+        for (auto const& [owner, binding] : Active)
+            pairs.push_back({owner, binding});
+        return pairs;
+    }
+
+    // A catch-up raise is not a level-up the pair lived through together. Any thread.
+    bool IsRaising(ObjectGuid guid)
+    {
+        std::lock_guard<std::mutex> lock(EventsMutex);
+        return guid == Raising;
+    }
+
+    // The companion chat tables (CompanionChat migration) are installed.
+    bool HaveChat() const { return HaveChatStorage; }
+
+    // The binding's chosen role while summoned. World thread.
+    Roles::Role ChosenRole(ObjectGuid owner) const
+    {
+        auto it = Cares.find(owner);
+        return it == Cares.end() ? Roles::Role::Any : it->second.role;
+    }
+
+    static Player* Managed(Player& owner, ObjectGuid bot)
+    {
+        auto* manager = GET_PLAYERBOT_MGR(&owner);
+        return manager ? manager->GetPlayerBot(bot) : nullptr;
+    }
+
 private:
     static bool Installed(std::string_view feature)
     {
@@ -312,12 +371,6 @@ private:
             return {};
         Field* fields = result->Fetch();
         return Binding{ObjectGuid(HighGuid::Player, fields[0].GetUInt32()), fields[1].GetUInt64(), fields[2].GetUInt64()};
-    }
-
-    static Player* Managed(Player& owner, ObjectGuid bot)
-    {
-        auto* manager = GET_PLAYERBOT_MGR(&owner);
-        return manager ? manager->GetPlayerBot(bot) : nullptr;
     }
 
     bool Bind(ChatHandler& chat, Player& owner, Roles::Choice const& choice)
@@ -845,6 +898,12 @@ private:
         auto tx = CharacterDatabase.BeginTransaction();
         tx->PAppend("DELETE FROM legends_companion_milestone WHERE generation=" UI64FMTD " AND memory_epoch=" UI64FMTD,
             binding.generation, binding.epoch);
+        // Chat history hangs off the epoch too; the epoch cannot move while rows reference it.
+        if (ChatTables)
+            for (char const* table : {"legends_companion_chat", "legends_companion_journal", "legends_companion_seen",
+                     "legends_companion_chat_line", "legends_companion_chat_summary"})
+                tx->PAppend("DELETE FROM %s WHERE generation=" UI64FMTD " AND memory_epoch=" UI64FMTD, table,
+                    binding.generation, binding.epoch);
         tx->PAppend("UPDATE legends_companion_binding SET memory_epoch=memory_epoch+1 WHERE owner_guid=%u AND generation=" UI64FMTD
             " AND memory_epoch=" UI64FMTD, owner.GetGUID().GetCounter(), binding.generation, binding.epoch);
         CharacterDatabase.DirectCommitTransaction(tx);
@@ -925,6 +984,8 @@ private:
     std::map<ObjectGuid, Guide::Session> Guides;
     bool HaveStorage = false;
     bool HaveMemory = false;
+    bool HaveChatStorage = false;
+    bool ChatTables = false;
     bool RecordMemory = false; // written by world thread with EventsMutex held
     uint64 NextToken = 0;
     Clock::time_point NextSweep{};

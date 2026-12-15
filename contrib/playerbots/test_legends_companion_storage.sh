@@ -39,9 +39,24 @@ must_fail() {
     grep -q "ERROR $error " "$work/expected-error" || { tail -5 "$work/expected-error" >&2; exit 1; }
 }
 install_schema() {
-    for migration in Companion CompanionMemory CompanionRole; do
+    for migration in Companion CompanionMemory CompanionRole CompanionChat; do
         "${client[@]}" companion_fixture < "$sql/$migration/install.sql"
     done
+}
+# One row in each companion chat table for a binding epoch.
+chat_rows() {
+    query "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($1,$2,2,'began');
+           INSERT INTO legends_companion_seen VALUES ($1,$2,2,12);
+           INSERT INTO legends_companion_chat_line(generation,memory_epoch,speaker_guid,speaker_name,owner_speaking,channel,private,text,reply)
+               VALUES ($1,$2,10,'Owner',1,'whisper',1,'hi','hello');
+           INSERT INTO legends_companion_chat_summary(generation,memory_epoch,journey,personal) VALUES ($1,$2,'j','p');
+           INSERT INTO legends_companion_chat(scene,seq,generation,memory_epoch,bot_guid,speaker_guid,speaker_name,owner_speaking,channel,private,text,context)
+               VALUES ($3,0,$1,$2,20,10,'Owner',1,'whisper',1,'hi','{}')"
+}
+chat_count() {
+    query 'SELECT (SELECT COUNT(*) FROM legends_companion_journal)+(SELECT COUNT(*) FROM legends_companion_seen)+
+           (SELECT COUNT(*) FROM legends_companion_chat_line)+(SELECT COUNT(*) FROM legends_companion_chat_summary)+
+           (SELECT COUNT(*) FROM legends_companion_chat)'
 }
 "${server[@]}" --initialize-insecure >"$work/init.log" 2>&1 || { tail -25 "$work/init.log" >&2; exit 1; }
 start
@@ -79,8 +94,20 @@ must_fail 3819 "$role ($((generation+1000)),0)"
 must_fail 3819 "UPDATE legends_companion_role SET role=4 WHERE generation=$generation"
 must_fail 1452 "$role ($((generation+1000)),2)"
 query "INSERT INTO legends_companion_role(generation,role) VALUES ($generation,3) ON DUPLICATE KEY UPDATE role=3"
+persona="INSERT INTO legends_companion_persona(bot_guid,card,seed) VALUES"
+must_fail 1452 "$persona (22,'card','seed')"
+query "$persona (20,'You are Twenty.','seed'); $persona (21,'You are Twentyone.','seed')"
+must_fail 1062 "$persona (20,'again','seed')"
+must_fail 3819 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,1,0,'x')"
+must_fail 3819 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,1,12,'x')"
+must_fail 1452 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,2,1,'x')"
+chat_rows "$generation" 1 100
+[[ $(chat_count) == 5 ]]
+must_fail 1062 "INSERT INTO legends_companion_chat(scene,seq,generation,memory_epoch,bot_guid,speaker_guid,speaker_name,owner_speaking,channel,private,text,context)
+    VALUES (100,0,$generation,1,20,10,'Owner',1,'say',0,'again','{}')"
+must_fail 3819 "UPDATE legends_companion_chat SET state=4"
 for _ in 1 2; do
-    for migration in CompanionRole CompanionMemory Companion; do
+    for migration in CompanionChat CompanionRole CompanionMemory Companion; do
         "${client[@]}" companion_fixture < "$sql/$migration/uninstall.sql"
     done
     install_schema
@@ -92,25 +119,49 @@ start
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 1 ]]
 [[ $(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20') == "$generation" ]]
 [[ $(query "SELECT role FROM legends_companion_role WHERE generation=$generation") == 3 ]]
+[[ $(chat_count) == 5 ]]
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_persona') == 2 ]]
+# Chat history holds the epoch in place: forget must delete it in the same transaction.
+must_fail 1451 "START TRANSACTION; DELETE FROM legends_companion_milestone WHERE generation=$generation;
+       UPDATE legends_companion_binding SET memory_epoch=memory_epoch+1 WHERE generation=$generation; COMMIT;"
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 1 ]]
 # A future forget operation must serialize on the binding and bump the epoch in
 # the same transaction as the delete. The old token must not admit late writes.
 query "START TRANSACTION; SELECT generation FROM legends_companion_binding WHERE generation=$generation FOR UPDATE;
        DELETE FROM legends_companion_milestone WHERE generation=$generation;
+       DELETE FROM legends_companion_chat WHERE generation=$generation AND memory_epoch=1;
+       DELETE FROM legends_companion_journal WHERE generation=$generation AND memory_epoch=1;
+       DELETE FROM legends_companion_seen WHERE generation=$generation AND memory_epoch=1;
+       DELETE FROM legends_companion_chat_line WHERE generation=$generation AND memory_epoch=1;
+       DELETE FROM legends_companion_chat_summary WHERE generation=$generation AND memory_epoch=1;
        UPDATE legends_companion_binding SET memory_epoch=memory_epoch+1 WHERE generation=$generation; COMMIT;" >/dev/null
+[[ $(chat_count) == 0 ]]
+# The bridge's guarded summary write admits nothing for a forgotten epoch.
+query "INSERT INTO legends_companion_chat_summary (generation,memory_epoch,journey,personal) SELECT generation,memory_epoch,'j','p'
+       FROM legends_companion_binding WHERE generation=$generation AND memory_epoch=1"
+[[ $(chat_count) == 0 ]]
+must_fail 1452 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,1,2,'stale')"
+chat_rows "$generation" 2 101
+[[ $(chat_count) == 5 ]]
 must_fail 1452 "$record ($generation,1,0,1,'stale-after-forget',10)"
 query "$record ($generation,2,0,2,'boss-a',21)"
 query "DELETE FROM legends_companion_binding WHERE owner_guid=$owner AND generation=$generation;
        INSERT INTO legends_companion_binding(owner_guid,bot_guid) VALUES ($next_owner,20)"
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_role') == 0 ]]
+[[ $(chat_count) == 0 ]]
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_persona') == 2 ]]
 new_generation=$(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20')
 [[ $new_generation -gt $generation ]]
 must_fail 1452 "$record ($generation,2,0,2,'stale-after-release',21)"
+chat_rows "$new_generation" 1 102
 query "$record ($new_generation,1,0,3,'death-a',0); $role ($new_generation,2); DELETE FROM characters WHERE guid=$next_owner"
+[[ $(chat_count) == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_binding') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_role') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_pool') == 2 ]]
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_persona') == 2 ]]
 query "INSERT INTO legends_companion_binding(owner_guid,bot_guid) VALUES ($owner,20)"
 soft_generation=$(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20')
 query "$record ($soft_generation,1,0,3,'death-b',0); $role ($soft_generation,1); UPDATE characters SET account=0,deleteDate=UNIX_TIMESTAMP() WHERE guid=$owner;
@@ -118,4 +169,6 @@ query "$record ($soft_generation,1,0,3,'death-b',0); $role ($soft_generation,1);
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_binding') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_role') == 0 ]]
-echo 'Companion storage: contention, caps, dedup, roles, reinstall, restart, forget, release/rebind, hard-delete and soft-delete/restore checks passed.'
+query 'DELETE FROM legends_companion_pool WHERE bot_guid=21'
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_persona') == 1 ]]
+echo 'Companion storage: contention, caps, dedup, roles, chat history, personalities, reinstall, restart, forget, release/rebind, hard-delete and soft-delete/restore checks passed.'
