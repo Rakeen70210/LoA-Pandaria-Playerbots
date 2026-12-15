@@ -18,6 +18,9 @@ public:
     void ClearEverything();
 
     void InitEquipment(bool incremental, bool second_chance = false);
+    /// Equipment slots (bit 1 << EQUIPMENT_SLOT_*) InitEquipment leaves untouched: no candidate is chosen and the item
+    /// worn there is neither replaced nor destroyed. LoA bound companions keep gear they earned (mod_legends_bots).
+    void SetKeptSlots(uint32 slotMask) { keptSlots = slotMask; }
     void InitBags(bool destroyOld = true);
     void InitPet();
     void InitTalentsTree(bool reset);
@@ -71,6 +74,7 @@ private:
     uint32 level;
     uint32 itemQuality;
     uint32 gearScoreLimit;
+    uint32 keptSlots = 0;
 protected:
     Player* bot;
     PlayerbotAI* botAI;

@@ -2921,6 +2921,10 @@ void BotFactory::InitEquipment(bool incremental, bool second_chance)
         if (slot == EQUIPMENT_SLOT_TABARD || slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_RANGED)
             continue;
 
+        // SetKeptSlots: the caller keeps what is worn here.
+        if (keptSlots & (1u << slot))
+            continue;
+
         if (level < 50 && (slot == EQUIPMENT_SLOT_TRINKET1 || slot == EQUIPMENT_SLOT_TRINKET2))
             continue;
 
@@ -3127,6 +3131,9 @@ void BotFactory::InitEquipment(bool incremental, bool second_chance)
         for (int32 slot : initSlotsOrder)
         {
             if (slot == EQUIPMENT_SLOT_TABARD || slot == EQUIPMENT_SLOT_BODY)
+                continue;
+
+            if (keptSlots & (1u << slot))
                 continue;
 
             if (level < 50 && (slot == EQUIPMENT_SLOT_TRINKET1 || slot == EQUIPMENT_SLOT_TRINKET2))
