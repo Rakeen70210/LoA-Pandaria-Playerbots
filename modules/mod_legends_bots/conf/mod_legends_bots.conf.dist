@@ -33,6 +33,19 @@ LegendsBots.CompanionMemoryStorage = 0
 LegendsBots.Companion = 0
 LegendsBots.CompanionMemory = 0
 
+# Bound-companion catch-up and talent upkeep. Reloadable, default off, both
+# require LegendsBots.Companion. Each runs once owner and companion are alive, out
+# of combat and on the same map, at most one companion per second.
+# CompanionCatchUp: a summoned companion below its owner's level is raised to it
+# (also when the owner levels while it is out), with spells, talents, glyphs, riding
+# and pet, and gear for empty or outleveled slots (worn item 10+ levels below; heirlooms
+# stay). Gear quality follows AiPlayerbot.AutoGearQualityLimit and is capped at the
+# owner's own gear score. A catch-up level is not recorded as a shared level-up.
+# CompanionUpkeep: spells, talents and glyphs on each summon and each of the
+# companion's own level-ups; no gear. Neither switch ever lowers a level.
+LegendsBots.CompanionCatchUp = 0
+LegendsBots.CompanionUpkeep = 0
+
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.
 LegendsBots.Guide = 0

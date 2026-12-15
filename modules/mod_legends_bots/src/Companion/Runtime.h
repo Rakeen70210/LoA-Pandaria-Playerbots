@@ -2,8 +2,10 @@
 #define LOA_LEGENDS_COMPANION_RUNTIME_H
 
 #include "../Guide/Runtime.h"
+#include "Upkeep.h"
 
 #include "AccountMgr.h"
+#include "BotFactory.h"
 #include "CharacterCache.h"
 #include "Chat.h"
 #include "Config.h"
@@ -11,13 +13,19 @@
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "Group.h"
+#include "Item.h"
+#include "Log.h"
 #include "ModuleContent.h"
 #include "ObjectAccessor.h"
+#include "PlayerbotAIConfig.h"
+#include "PlayerbotRepository.h"
 #include "Playerbots.h"
 #include "ScriptMgr.h"
 #include "ServiceBotAccount.h"
+#include "World.h"
 #include "WorldSession.h"
 
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <mutex>
@@ -63,6 +71,8 @@ public:
     {
         Enabled = enabled && sConfigMgr->GetBoolDefault("LegendsBots.Companion", false);
         GuideEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.Guide", false);
+        CatchUpEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionCatchUp", false);
+        UpkeepEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionUpkeep", false);
         bool const memory = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
         std::lock_guard<std::mutex> lock(EventsMutex);
         RecordMemory = memory && HaveMemory;
@@ -172,6 +182,7 @@ public:
             for (auto it = Pending.begin(); it != Pending.end(); )
                 it = it->second.expires <= now ? Pending.erase(it) : std::next(it);
             UpdateGuides(now);
+            Maintain();
             NextSweep = now + 1s;
         }
         // Active is modified only on the world thread; the lock publishes a
@@ -211,6 +222,9 @@ public:
             return;
         std::lock_guard<std::mutex> lock(EventsMutex);
         if (!RecordMemory || Events.size() >= 64)
+            return;
+        // A catch-up raise is not a level-up the pair lived through together.
+        if (kind == 1 && participant.GetGUID() == Raising)
             return;
         for (GroupReference* reference = group->GetFirstMember(); reference; reference = reference->next())
         {
@@ -329,6 +343,7 @@ private:
                 Pending.erase(it);
                 if (valid)
                 {
+                    Cares.insert_or_assign(guid, Care{});
                     std::lock_guard<std::mutex> lock(EventsMutex);
                     Active.insert_or_assign(guid, *rechecked);
                 }
@@ -426,9 +441,146 @@ private:
         }
     }
 
+    // Bound-companion catch-up and talent upkeep (Upkeep.h). World thread, after
+    // the map update, at most one companion per one-second sweep. Both members
+    // of the pair must be settled: alive, out of combat, on the same map, not
+    // travelling, and the companion still answers to its owner.
+    static bool Settled(Player& player)
+    {
+        return player.IsInWorld() && player.IsAlive() && !player.IsInCombat() && !player.IsBeingTeleported() &&
+            !player.HasUnitState(UNIT_STATE_IN_FLIGHT) && !player.GetSession()->PlayerLogout();
+    }
+
+    void Maintain()
+    {
+        if (!CatchUpEnabled && !UpkeepEnabled)
+            return;
+        uint32 const maxLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+        std::vector<std::pair<ObjectGuid, ObjectGuid>> pairs;
+        for (auto const& [guid, binding] : Active)
+            pairs.emplace_back(guid, binding.bot);
+        for (auto const& [guid, botGuid] : pairs)
+        {
+            Player* owner = Guides.count(guid) ? nullptr : ObjectAccessor::FindConnectedPlayer(guid);
+            Player* bot = owner ? Managed(*owner, botGuid) : nullptr;
+            auto* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+            auto care = Cares.find(guid);
+            if (!ai || ai->GetMaster() != owner || care == Cares.end() || !Settled(*owner) || !Settled(*bot) ||
+                !owner->IsInMap(bot))
+                continue;
+            Upkeep::State const state{std::min<uint32>(owner->GetLevel(), maxLevel), bot->GetLevel(),
+                care->second.maintained, care->second.attempted};
+            switch (Upkeep::Next(CatchUpEnabled, UpkeepEnabled, state))
+            {
+                case Upkeep::Step::CatchUp:
+                    care->second.attempted = state.owner;
+                    CatchUp(*owner, *bot, state.owner);
+                    break;
+                case Upkeep::Step::Upkeep:
+                {
+                    BotFactory factory(bot, bot->GetLevel());
+                    Learn(*bot, factory);
+                    TC_LOG_INFO("server.legends", "Companion %s (%u) upkeep at level %u for owner %u.", bot->GetName().c_str(),
+                        botGuid.GetCounter(), bot->GetLevel(), guid.GetCounter());
+                    break;
+                }
+                case Upkeep::Step::None:
+                    continue;
+            }
+            care->second.maintained = bot->GetLevel();
+            return;
+        }
+    }
+
+    // Spells, talents, glyphs, riding and pet for the current level. Idempotent:
+    // a chosen spec, talent tier or glyph stays. When the spec changes (first
+    // pick at level 10) the strategies are rebuilt for the new role.
+    static void Learn(Player& bot, BotFactory& factory)
+    {
+        auto const spec = bot.GetSpecialization();
+        factory.InitTalentsTree(false);
+        if (bot.GetSpecialization() != spec)
+            if (auto* ai = GET_PLAYERBOT_AI(&bot))
+            {
+                PlayerbotRepository::instance().Reset(ai);
+                ai->ResetStrategies(false);
+            }
+        factory.InitMountSpells();
+        factory.InitGlyphs(true);
+        factory.InitPet();
+    }
+
+    void CatchUp(Player& owner, Player& bot, uint32 target)
+    {
+        uint32 const before = bot.GetLevel();
+        {
+            std::lock_guard<std::mutex> lock(EventsMutex);
+            Raising = bot.GetGUID();
+        }
+        bot.GiveLevel(uint8(target)); // fires OnLevelChanged -> Record, which takes EventsMutex
+        {
+            std::lock_guard<std::mutex> lock(EventsMutex);
+            Raising.Clear();
+        }
+        if (bot.GetLevel() != target)
+        {
+            TC_LOG_INFO("server.legends", "Companion %s (%u) catch-up to level %u did not take (level %u).",
+                bot.GetName().c_str(), bot.GetGUID().GetCounter(), target, bot.GetLevel());
+            return;
+        }
+        bot.InitTalentForLevel();
+        bot.SetUInt32Value(PLAYER_FIELD_XP, 0);
+
+        // Gear no better than the owner's own, at the quality bot autogear allows.
+        uint32 gearScore = uint32(PlayerbotAI::GetMixedGearScore(&owner, true, false, 12) *
+            sPlayerbotAIConfig->autoInitEquipLevelLimitRatio);
+        gearScore = std::max<uint32>(gearScore, 1);
+        uint32 const quality = uint32(std::clamp<int32>(sPlayerbotAIConfig->autoGearQualityLimit,
+            ITEM_QUALITY_NORMAL, ITEM_QUALITY_EPIC));
+        BotFactory factory(&bot, target, quality, gearScore);
+        Learn(bot, factory);
+
+        uint32 worn = 0;
+        auto keptSlots = [&bot, target, &worn]()
+        {
+            uint32 mask = 0;
+            worn = 0;
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            {
+                Item* item = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+                ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+                worn += proto ? 1 : 0;
+                if (Upkeep::Keep({proto != nullptr, proto && proto->Quality == ITEM_QUALITY_HEIRLOOM,
+                        proto ? uint32(proto->RequiredLevel) : 0u}, target))
+                    mask |= 1u << slot;
+            }
+            return mask;
+        };
+        uint32 const kept = keptSlots();
+        uint32 const wornBefore = worn;
+        // InitEquipment draws candidates at random and can leave a slot without a
+        // pick; a second pass gives the slots still empty or outleveled another draw.
+        factory.SetKeptSlots(kept);
+        factory.InitEquipment(true);
+        factory.SetKeptSlots(keptSlots());
+        factory.InitEquipment(true);
+        uint32 const current = keptSlots();
+        uint32 const wornAfter = worn;
+
+        bot.SetFullHealth();
+        bot.SetPower(POWER_MANA, bot.GetMaxPower(POWER_MANA));
+        bot.SaveToDB(false);
+        TC_LOG_INFO("server.legends", "Companion %s (%u) caught up %u->%u for owner %u: spec %u, worn %u->%u, kept slots 0x%x, "
+            "current slots 0x%x, gear score cap %u, quality %u.", bot.GetName().c_str(), bot.GetGUID().GetCounter(), before,
+            target, owner.GetGUID().GetCounter(), uint32(bot.GetSpecialization()), wornBefore, wornAfter, kept, current,
+            gearScore, quality);
+        ChatHandler(owner.GetSession()).PSendSysMessage("Your companion %s caught up to level %u.", bot.GetName().c_str(), target);
+    }
+
     void RemoveActive(ObjectGuid owner)
     {
         EndGuide(owner);
+        Cares.erase(owner);
         std::lock_guard<std::mutex> lock(EventsMutex);
         Active.erase(owner);
     }
@@ -526,8 +678,18 @@ private:
         }
     }
 
+    struct Care
+    {
+        uint32 maintained = 0;
+        uint32 attempted = 0;
+    };
+
     bool Enabled = false;
     bool GuideEnabled = false;
+    bool CatchUpEnabled = false;
+    bool UpkeepEnabled = false;
+    std::map<ObjectGuid, Care> Cares; // world thread only, one entry per active summon
+    ObjectGuid Raising;              // EventsMutex
     std::map<ObjectGuid, Guide::Session> Guides;
     bool HaveStorage = false;
     bool HaveMemory = false;
