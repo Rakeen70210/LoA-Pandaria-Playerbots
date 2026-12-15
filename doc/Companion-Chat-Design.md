@@ -100,32 +100,67 @@ poll interval (500 ms, and the world only polls while a request is outstanding).
 
 ### World side (`mod_legends_bots`, C++)
 
-- **Intake (v1: owner whispers only).** The owner whispers to their summoned companion. A whisper that
-  playerbots would run as a command stays a command. Playerbots tries the whole text, then shorter
-  prefixes cut at spaces, against its 120 chat trigger names. Anything else becomes conversation.
-  Exception: a whisper of three or more words ending in `?` is conversation, so that "who are you?" or
-  "tell me about Halfhill?" are not swallowed by the `who`/`tell` commands. The check has no side effects
-  and runs in the `ChatTextHandlers::Directed` matcher. A conversation whisper is consumed and never
-  reaches the playerbots command parser.
+- **Hearing (decided Dec 15: any chat).** A summoned companion hears what a player in its position would
+  hear: whispers to it; party, raid and instance chat of its group; say and emote within say range; yell
+  within yell range; guild and officer chat if it is in the guild; channels it has joined. Messages are
+  not consumed or re-broadcast: everyone sees them as usual. The module observes them through the
+  existing `PlayerScript::OnChat` hooks (whisper, group, guild, channel, and say/yell/emote through
+  `Player::Say`/`Yell`/`TextEmote`).
+- **Commands stay commands.** Playerbots handles player chat in one place,
+  `PlayerbotAI::HandleCommand`. A small core registry, `ChatTextHandlers::Conversation`, lets the module
+  claim a message for a companion there, so the command parser skips it. The claim has no side effects:
+  a companion claims a message only if it is conversation. A message from the owner is a command if
+  playerbots would run it: the whole text or a shorter word prefix matches one of its 120 chat trigger
+  names, or it starts with a playerbots prefix (`@`, `#w`/`#p`/`#r`/`#g`, the command prefix), or it
+  contains an item link. Exception (agreed Dec 15): three or more words ending in `?` are conversation,
+  so "who are you?" is not run as `who`. Messages from anyone else are never commands for a companion
+  (playerbots already ignores non-owners on reserved accounts).
+- **Who answers (addressing):**
+  1. A whisper: the whispered companion.
+  2. Named: every companion whose name appears as a word in the message ("Compapriest, how's the
+     tea?"), in order of mention.
+  3. A group address: "everyone", "everybody", "guys", "folks", "y'all", "companions" anywhere, or
+     "all", "team", "party", "both" at the start or end. This reaches the companions in the speaker's
+     party or raid, or within say range for say. In yell, guild and channels only names count.
+  4. Unaddressed: the owner's own companion answers when no other real player hears the message, for
+     example a party of the owner and bots, or say with no other player in range.
+  5. Otherwise nobody answers. A companion never answers a bot, so companions cannot set each other
+     off.
+  Anyone may talk to a companion this way, not only its owner (switch
+  `LegendsBots.CompanionChat.Strangers`, default on), with per-speaker limits.
+- **Several companions at once (scenes):** one message that several companions answer becomes a scene
+  with at most 3 responders (`LegendsBots.CompanionChat.SceneSize`). Responders are ordered by the rules
+  above, with the owner's companion first among equals. They answer one after another: each one's prompt
+  includes the replies already given in the scene, so the second can react to the first instead of
+  repeating it. The world spaces deliveries by a short typing delay. If one responder fails or times out,
+  it stays silent and the scene goes on. There are no further bot-to-bot rounds.
+- **Privacy between speakers:** history lines from whispers with the owner are private. They go into the
+  prompt only when the owner is the speaker. When a stranger speaks, the prompt holds the personality,
+  the journal and earlier public lines only. When the owner speaks in a shared channel, the prompt notes
+  who else can read the reply, and tells the companion not to bring up private things the owner did not
+  raise.
 - **Snapshot (world thread):** companion name, race, class, gender, level, specialization, role; owner
   name, race, class, level; zone, subzone, area; time of day; combat state and health of both; party
   members (class and level only). This is live state only. Persistent memory is read by the bridge.
 - **Journal (world thread):** records the companion's experiences while it is summoned, see §4. This
   runs whenever the journal switch is on, whether or not anyone is chatting, so the history is there when
   the owner first talks.
-- **Queue row:** `id`, `generation`, `memory_epoch`, `owner_guid`, `bot_guid`, `text` (at most 200
-  characters, control characters and `|` removed), `context` (JSON), `state`, `reply`, `created_at`.
-- **Delivery (world thread):** recheck that the owner is online, the companion is summoned and still
-  bound with the same generation and epoch, and the request is younger than the timeout. Sanitise again:
+- **Queue row:** `id`, `scene`, `seq`, `generation`, `memory_epoch`, `bot_guid`, `speaker_guid`,
+  `speaker_name`, `channel` (type plus channel name), `private` (owner whisper), `text` (at most 255
+  bytes, control characters and `|` removed), `context` (JSON), `state`, `reply`, `created_at`.
+- **Delivery (world thread):** in the same channel the message came in on (whisper back, party, raid,
+  instance, say, yell, guild, channel), in scene order. Recheck that the speaker is still there, the
+  companion is summoned and still bound with the same generation and epoch, and the request is younger
+  than the timeout. Sanitise again:
   strip `|` escapes and newlines, drop a leading `.`, `!` or the playerbots command prefix, cap at 255
   bytes on a UTF-8 boundary. Then whisper from the companion to the owner and delete the row.
-- **Limits:** one request in flight per owner; a 3 s cooldown; an hourly cap per owner; a global
-  in-flight cap of 32; a 20 s timeout. On timeout or a missing bridge, the companion either stays silent
-  or sends one fixed line, set by config.
+- **Limits:** one scene in flight per speaker; a 3 s cooldown per speaker; an hourly cap per speaker;
+  a global in-flight cap of 32; a 20 s timeout. On timeout or a missing bridge, the companion stays
+  silent (decided Dec 15).
 - **Switches:** `LegendsBots.CompanionChatStorage` (migration for queue, persona, journal, turns and
   summary; default off), `LegendsBots.CompanionJournal` (records experiences; reloadable, default off)
   and `LegendsBots.CompanionChat` (conversation; reloadable, default off), plus
-  `LegendsBots.CompanionChat.CooldownMs`, `.HourlyLimit`, `.TimeoutMs`, `.Fallback`. With the chat switch
+  `LegendsBots.CompanionChat.CooldownMs`, `.HourlyLimit`, `.TimeoutMs`, `.SceneSize`, `.Strangers`. With the chat switch
   off, whispers behave exactly as today. The journal can run on its own, so a history builds up before
   chat is switched on.
 
@@ -230,8 +265,7 @@ no player-written text goes into the journal.
   model never has to guess them.
 - **Columns:** `id`, `generation`, `memory_epoch`, `occurred_at`, `zone_id`, `kind`, `subject_id`, `text`
   VARCHAR(255) (server-written), `weight` (how notable). Foreign key to the binding, ON DELETE CASCADE.
-- **Other real players:** see decision 6. Proposed default: the owner and bots by name; other players by
-  race and class only ("a dwarf hunter joined us for the Deadmines").
+- **Other players and bots:** recorded by name (decision 6).
 - The existing 64-slot `legends_companion_milestone` table stays as it is, because status and the
   milestone hooks use it. The journal is separate and richer.
 
@@ -303,7 +337,8 @@ recall policy is tuned for agent sessions, not for game relationships with an er
 - Model output is plain text, sent as a whisper from the bot. A bot's outgoing whisper is not parsed as a
   command by anything. Output is sanitised again on the world side (no link, texture or colour escapes;
   no command prefix; length cap).
-- Only the owner can converse in v1. Other players' whispers to a companion behave as today.
+- Anyone can talk to a companion (switch `Strangers`), but only its owner's messages can be commands,
+  and private whisper history is used only when the owner is speaking.
 - Prompt injection can only change what the companion says. The system prompt tells it to answer
   attempts in character, and the sanitiser removes anything that looks like a command or a link.
 - Game facts: the prompt forbids inventing quest, NPC or drop details and points to `.legends sage`.
@@ -338,13 +373,14 @@ recall policy is tuned for agent sessions, not for game relationships with an er
 
 1. ~~Credential~~ Decided Dec 15: a Claude sign-in token through pi for now (its own sign-in for the
    bridge), an API key later.
-2. Channels: owner whispers only (v1), or also party chat when the owner names the companion.
-3. Command collisions: known command words win, with the "3+ words ending in ?" exception. Is this
-   acceptable, or should conversation need a marker?
+2. ~~Channels~~ Decided Dec 15: any chat, and several companions can answer one message (scenes).
+3. ~~Command collisions~~ Agreed Dec 15: known command words win, except 3+ words ending in `?`.
 4. Direction agreed Dec 15: one persistent shared history per binding (experiences plus conversation),
    in the characters DB, compacted at 80k reported tokens. This reverses the port plan's "no
-   transcripts" rule for owner↔companion whispers. Still open: whether the 80k threshold is right.
-5. Fallback on timeout: silence or a fixed line.
-6. Other real players in the journal: by name, or by race and class only (proposed).
-7. Personality: generated once by the model from a random trait draw, kept with the character across
-   bindings, editable by operators only (proposed).
+   transcripts" rule for owner↔companion whispers. 80k threshold agreed.
+5. ~~Fallback~~ Decided Dec 15: stay silent.
+6. ~~Other players~~ Decided Dec 15: any player or bot is recorded by name.
+7. ~~Personality~~ Agreed Dec 15: generated once from a random trait draw, kept with the character,
+   editable by operators only.
+8. Open: one owner can bind only one companion today (`uq_legends_binding_owner`). Scenes work with
+   companions of different owners in one party; several companions per owner would be a separate change.
