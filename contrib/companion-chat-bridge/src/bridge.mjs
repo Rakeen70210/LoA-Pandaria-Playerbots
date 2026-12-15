@@ -40,17 +40,86 @@ function parseContext(text) {
     }
 }
 
-export function createBridge({ store, model, config, log = () => {}, random = Math.random, now = () => new Date() }) {
+// Web lookups per owner per hour.
+export class WebLimit {
+    constructor(hourly, clock = () => Date.now()) {
+        this.hourly = hourly;
+        this.clock = clock;
+        this.used = new Map();
+    }
+    recent(owner) {
+        const since = this.clock() - 3600000;
+        const times = (this.used.get(String(owner)) ?? []).filter((t) => t > since);
+        this.used.set(String(owner), times);
+        return times;
+    }
+    allow(owner) {
+        return this.recent(owner).length < this.hourly;
+    }
+    note(owner) {
+        this.recent(owner).push(this.clock());
+    }
+}
+
+export function createBridge({ store, model, config, web = null, log = () => {}, random = Math.random, now = () => new Date(),
+    clock = () => Date.now() }) {
     const busy = new Set(); // binding keys with a scene or compaction in progress
     const running = new Set();
     const budget = new Budget(config.budget, now);
+    const lookups = { enabled: false, timeoutMs: 4000, rounds: 3, ...(config.lookups ?? {}) };
+    const webConfig = { enabled: false, hourly: 0, minRemainingMs: 9000, timeoutMs: 12000, ...(config.web ?? {}) };
+    const webLimit = new WebLimit(webConfig.hourly, clock);
     const key = (row) => `${row.generation}:${row.memory_epoch}`;
 
-    async function call(system, user, maxTokens, reasoning) {
+    async function call(system, input, maxTokens, reasoning, extra = {}) {
         if (!budget.allow()) throw Object.assign(new Error("daily budget reached"), { budget: true });
-        const result = await model.complete(system, user, { maxTokens, timeoutMs: config.requestTimeoutMs, reasoning });
+        const result = await model.complete(system, input, { maxTokens, timeoutMs: config.requestTimeoutMs, reasoning, ...extra });
         budget.add(result.usage);
         return result;
+    }
+
+    // Tools for this answer: realm lookups when the world offers them for the owner, then web search.
+    function toolsFor(row, context, ownerGuid, ownerName) {
+        if (!row.owner_speaking || !lookups.enabled || context.lookups !== true) return [];
+        const tools = [P.realmTool(ownerName)];
+        if (web && webConfig.enabled && webLimit.allow(ownerGuid)) tools.push(P.WEB_TOOL);
+        return tools;
+    }
+
+    async function useTool(request, row, ownerGuid, deadline, looked) {
+        const args = request.arguments ?? {};
+        const started = clock();
+        if (request.name === "realm_lookup") {
+            const about = String(args.about ?? "");
+            const name = String(args.name ?? "").replace(/[\u0000-\u001f|]/g, " ").trim().slice(0, 100);
+            if (!P.LOOKUP_KINDS.includes(about)) return "Unknown kind of lookup.";
+            const wait = Math.min(lookups.timeoutMs, deadline - clock() - 2000);
+            const found = wait > 0 ? await store.lookup(row.id, about, name, wait) : null;
+            looked.push(about);
+            log({ event: "lookup", scene: String(row.scene), seq: row.seq, about, ms: clock() - started,
+                state: found ? found.state : "timeout", chars: found?.result?.length ?? 0,
+                ...(config.debugText ? { name, result: found?.result } : {}) });
+            return found ? found.result || "Nothing found." : "The realm's data did not answer in time.";
+        }
+        if (request.name === "web_lookup") {
+            const query = String(args.query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+            const wait = Math.min(webConfig.timeoutMs, deadline - clock() - 2500);
+            if (!web || !query || wait < 1000 || !webLimit.allow(ownerGuid)) return "No time to find out more; answer from what you know.";
+            if (!budget.allow()) throw Object.assign(new Error("daily budget reached"), { budget: true });
+            webLimit.note(ownerGuid);
+            looked.push("web");
+            try {
+                const found = await web.lookup(query, { signal: AbortSignal.timeout(wait) });
+                budget.add(found.usage);
+                log({ event: "web", scene: String(row.scene), seq: row.seq, ms: clock() - started, searches: found.searches,
+                    cost: found.usage.cost.total, ...(config.debugText ? { query, note: found.note } : {}) });
+                return found.note;
+            } catch (error) {
+                log({ event: "web-failed", scene: String(row.scene), seq: row.seq, ms: clock() - started, error: error.message });
+                return "Could not find out; answer from what you know.";
+            }
+        }
+        return "Unknown tool.";
     }
 
     async function persona(companion, bot) {
@@ -78,8 +147,11 @@ export function createBridge({ store, model, config, log = () => {}, random = Ma
         return P.fallbackPersona(companion);
     }
 
-    async function answer(row, sceneReplies) {
+    async function answer(row, sceneReplies, claimedAt) {
         const context = parseContext(row.context);
+        // The world's own limit for this answer counts from when the scene was queued (about when it was claimed).
+        const within = Number(context.within) || 0;
+        const deadline = within ? claimedAt + within - 1500 : clock() + (config.answerMs ?? 17000);
         const companion = context.companion ?? { name: "Companion", race: "", class: "" };
         const ownerName = context.owner?.name ?? "your companion";
         const ownerGuid = await store.owner(row.generation, row.memory_epoch);
@@ -89,16 +161,52 @@ export function createBridge({ store, model, config, log = () => {}, random = Ma
         const speaker = { guid: row.speaker_guid };
         const items = P.timeline(history, speaker);
         const ownerSpeaking = !!row.owner_speaking;
-        const system = P.systemPrompt({ companion, owner: ownerName, persona: card, summary: history.summary, items, ownerSpeaking });
+        const tools = toolsFor(row, context, ownerGuid, ownerName);
+        const rules = tools.length ? P.lookupRules({ owner: ownerName, web: tools.some((t) => t.name === "web_lookup") }) : "";
+        const system = P.systemPrompt({ companion, owner: ownerName, persona: card, summary: history.summary, items, ownerSpeaking,
+            lookups: rules });
         const user = P.userPrompt({ row, context, items, sceneReplies, ownerName });
-        const started = Date.now();
-        const result = await call(system, user, 1000);
+        const started = clock();
+        const looked = [];
+        let unused = null;
+        let input = user;
+        let first = null;
+        let result;
+        let cost = 0;
+        const everOffered = new Set();
+        for (let round = 0; ; round++) {
+            const remaining = deadline - clock();
+            if (remaining < 1000) throw new Error("no time left to answer");
+            // The web only while there is time for it; no tools after the last round. Tools offered once stay
+            // defined (the conversation refers to them), but are not offered again.
+            const offered = round < lookups.rounds ? tools.filter((t) => t.name !== "web_lookup" || remaining >= webConfig.minRemainingMs) : [];
+            offered.forEach((t) => everOffered.add(t.name));
+            const defined = tools.filter((t) => everOffered.has(t.name));
+            const extra = defined.length ? { tools: defined, toolChoice: offered.length ? "auto" : "none" } : {};
+            result = await call(system, input, 1000, undefined, { ...extra, timeoutMs: Math.min(config.requestTimeoutMs, remaining) });
+            first ??= result;
+            cost += result.usage?.cost?.total ?? 0;
+            const requests = result.toolCalls ?? [];
+            if (!requests.length || !offered.length) break;
+            const messages = typeof input === "string" ? [{ role: "user", content: input, timestamp: Date.now() }] : [...input];
+            messages.push(result.message);
+            for (const request of requests) {
+                const usable = offered.some((t) => t.name === request.name);
+                if (!usable) unused = [...(unused ?? []), request.name];
+                messages.push({ role: "toolResult", toolCallId: request.id, toolName: request.name, isError: false, timestamp: Date.now(),
+                    content: [{ type: "text", text: usable ? await useTool(request, row, ownerGuid, deadline, looked) :
+                        "Not available now; answer from what you know." }] });
+            }
+            input = messages;
+        }
         // Cut off at the token cap: keep whole sentences only.
         const reply = P.tidyReply(result.stopReason === "length" ? P.wholeSentences(result.text) : result.text);
-        const tokens = promptTokens(result.usage);
-        log({ event: "reply", scene: String(row.scene), seq: row.seq, ms: Date.now() - started, tokens, output: result.usage?.output ?? 0,
+        // The history's size, for compaction: the first call, before any looked-up facts.
+        const tokens = promptTokens(first.usage);
+        log({ event: "reply", scene: String(row.scene), seq: row.seq, ms: clock() - started, tokens, output: result.usage?.output ?? 0,
             ...(result.stopReason && result.stopReason !== "stop" ? { stop: result.stopReason } : {}),
-            cacheRead: result.usage?.cacheRead ?? 0, cost: result.usage?.cost?.total ?? 0, chars: reply.length,
+            cacheRead: first.usage?.cacheRead ?? 0, cost, chars: reply.length, ...(looked.length ? { looked } : {}),
+            ...(unused ? { unused } : {}),
             ...(config.debugText ? { text: row.text, reply } : {}) });
         return { reply, tokens, ownerGuid, companion, ownerName };
     }
@@ -130,9 +238,10 @@ export function createBridge({ store, model, config, log = () => {}, random = Ma
     async function scene(rows) {
         const replies = [];
         const compactions = [];
+        const claimedAt = clock();
         for (const row of rows) {
             try {
-                const answered = await answer(row, replies);
+                const answered = await answer(row, replies, claimedAt);
                 if (!answered || !answered.reply) {
                     await store.decline(row.id);
                     continue;
@@ -185,5 +294,5 @@ export function createBridge({ store, model, config, log = () => {}, random = Ma
         return started;
     }
 
-    return { poll, budget, idle: () => Promise.allSettled([...running]), running };
+    return { poll, budget, webLimit, idle: () => Promise.allSettled([...running]), running };
 }

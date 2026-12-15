@@ -118,10 +118,50 @@ function channelWords(channel) {
     return `says in ${channel} chat`;
 }
 
+// Realm lookups the bridge offers its model while answering the owner (doc: "Realm lookups").
+export const LOOKUP_KINDS = ["spell", "item", "npc", "quest", "zone", "my_quests", "next", "my_gear"];
+
+export function realmTool(owner) {
+    return {
+        name: "realm_lookup",
+        description: `Check facts in this realm's own game data. about: spell, item, npc, quest or zone, with its name; or my_quests ` +
+            `(${owner}'s quest log and progress), next (what ${owner} could do next: quests to turn in, nearest quests to take, ` +
+            `zones and dungeons for their level) or my_gear (${owner}'s gear, weakest slots and upgrades). Fast.`,
+        parameters: {
+            type: "object",
+            properties: {
+                about: { type: "string", enum: LOOKUP_KINDS },
+                name: { type: "string", description: "The name of the spell, item, NPC, quest or zone, as said" },
+            },
+            required: ["about"],
+        },
+    };
+}
+
+export const WEB_TOOL = {
+    name: "web_lookup",
+    description: "Search the web for Mists of Pandaria knowledge. Slow and costly: only after realm_lookup found nothing useful, " +
+        "or for what the realm's data cannot hold (lore you are unsure of, tactics, best gear lists), and only when you are unsure.",
+    parameters: {
+        type: "object",
+        properties: { query: { type: "string", description: "What to find out, in a few words" } },
+        required: ["query"],
+    },
+};
+
+export function lookupRules({ owner, web }) {
+    return fill(template("lookups"), { owner, web: web ? "- If you are unsure of an answer and realm_lookup cannot settle it " +
+        "(lore, tactics, talent or gear advice), call web_lookup instead of guessing or sending them to look elsewhere. Lore details " +
+        "(who is whose parent, who did what, when) are facts too: check them unless you are certain. Never use web_lookup when you " +
+        `already know, or for ${owner}'s own quests, gear or plans.\n` : "" });
+}
+
 // The cached part: rules, personality, summary and whole blocks of history.
-export function systemPrompt({ companion, owner, persona, summary, items, ownerSpeaking }) {
-    const parts = [fill(template("system"), { name: companion.name, race: companion.race, class: companion.class, owner }),
-        `[Who you are]\n${persona}`];
+export function systemPrompt({ companion, owner, persona, summary, items, ownerSpeaking, lookups = "" }) {
+    const parts = [fill(template("system"), { name: companion.name, race: companion.race, class: companion.class, owner })];
+    if (lookups)
+        parts.push(lookups);
+    parts.push(`[Who you are]\n${persona}`);
     const journey = summary?.journey?.trim();
     const personal = ownerSpeaking ? summary?.personal?.trim() : "";
     if (journey || personal)
@@ -190,7 +230,25 @@ export function wholeSentences(text) {
     return m ? m[0] : "";
 }
 
-// A reply as plain chat text; the world sanitises again before sending.
-export function tidyReply(text) {
-    return String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 600);
+// A reply as plain chat text that fits one chat line (255 bytes in the 5.4.8 client): whole sentences
+// when possible, else whole words. The world sanitises again before sending.
+export const MAX_REPLY_BYTES = 255;
+
+export function tidyReply(text, limit = MAX_REPLY_BYTES) {
+    const plain = String(text ?? "").replace(/\s+/g, " ").trim();
+    const bytes = (s) => Buffer.byteLength(s, "utf8");
+    if (bytes(plain) <= limit) return plain;
+    const sentences = plain.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [];
+    let kept = "";
+    for (const sentence of sentences) {
+        if (bytes(kept + sentence) > limit) break;
+        kept += sentence;
+    }
+    if (kept.trim()) return kept.trim();
+    let cut = "";
+    for (const word of plain.split(" ")) {
+        if (bytes(`${cut} ${word}`.trim()) > limit - 3) break;
+        cut = `${cut} ${word}`.trim();
+    }
+    return `${cut}...`;
 }

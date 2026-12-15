@@ -72,6 +72,26 @@ export async function createStore(config) {
                 conn.release();
             }
         },
+        // Ask the world for realm facts while answering chat row `chatId` (only while it is claimed).
+        // Waits up to `timeoutMs`; null when the row is gone or no answer came in time.
+        async lookup(chatId, kind, query, timeoutMs, pollMs = 100) {
+            const inserted = await q("INSERT INTO legends_companion_lookup (chat_id,kind,query) SELECT id,?,? FROM legends_companion_chat " +
+                "WHERE id=? AND state=1", [kind, query, chatId]);
+            if (!inserted.affectedRows) return null;
+            const id = inserted.insertId;
+            const until = Date.now() + timeoutMs;
+            try {
+                while (Date.now() < until) {
+                    await new Promise((resolve) => setTimeout(resolve, pollMs));
+                    const [found] = await q("SELECT state,result FROM legends_companion_lookup WHERE id=?", [id]);
+                    if (!found) return null;
+                    if (Number(found.state) !== 0) return { state: Number(found.state), result: found.result ?? "" };
+                }
+                return null;
+            } finally {
+                await q("DELETE FROM legends_companion_lookup WHERE id=?", [id]).catch(() => {});
+            }
+        },
         close: () => pool.end(),
     };
 }

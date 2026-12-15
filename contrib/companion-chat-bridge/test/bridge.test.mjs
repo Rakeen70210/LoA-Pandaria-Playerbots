@@ -1,8 +1,9 @@
 // node --test test/   (no database or network: fake store and fake model)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Budget, createBridge } from "../src/bridge.mjs";
+import { Budget, createBridge, WebLimit } from "../src/bridge.mjs";
 import * as P from "../src/prompt.mjs";
+import { webCost } from "../src/web.mjs";
 
 const context = (over = {}) => JSON.stringify({
     companion: { name: "Compabot", race: "Human", class: "Warrior", gender: "male", level: 40, health: 100, combat: false, alive: true, spec: "Protection", role: "tank" },
@@ -39,6 +40,12 @@ function fakeStore({ rows = [], history = {}, personas = {}, owner = 2613 } = {}
         savePersona: async (bot, card, seed) => { state.personas[bot] ??= { card, seed, edited: 0 }; },
         history: async () => ({ summary: null, journal: [], lines: [], ...state.history }),
         compact: async (...args) => { state.compacted.push(args); return true; },
+        lookups: [],
+        async lookup(chatId, kind, query, timeoutMs) {
+            this.lookups.push({ chatId, kind, query, timeoutMs });
+            const answer = typeof this.facts === "function" ? this.facts(kind, query) : this.facts;
+            return answer === null ? null : { state: 1, result: answer ?? `${kind} facts for ${query}` };
+        },
     };
 }
 
@@ -50,7 +57,10 @@ function fakeModel(replies) {
             calls.push({ system, user, options });
             const next = await (typeof replies === "function" ? replies(system, user, calls.length) : replies.shift());
             if (next instanceof Error) throw next;
-            return { text: next?.text ?? next, stopReason: next?.stopReason ?? "stop", usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0001 }, ...(next?.usage ?? {}) } };
+            const toolCalls = next?.tools ?? [];
+            const message = { role: "assistant", content: [...(next?.text ? [{ type: "text", text: next.text }] : []), ...toolCalls] };
+            return { text: next?.text ?? (toolCalls.length ? "" : next), toolCalls, message, stopReason: next?.stopReason ?? (toolCalls.length ? "toolUse" : "stop"),
+                usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0001 }, ...(next?.usage ?? {}) } };
         },
     };
 }
@@ -242,4 +252,174 @@ test("a reply cut off at the token cap keeps whole sentences; a cut-off personal
     assert.deepEqual(store.state.replies.map((r) => r.text), ["Fine, thanks."]);
     assert.ok(logs.some((e) => e.event === "persona-failed" && /cut off/.test(e.error)));
     assert.equal(P.wholeSentences("No sentence end"), "");
+});
+
+// ---- Realm lookups and web search ----------------------------------------------------------------
+
+const ask = (about, name, id = "t1") => ({ type: "toolCall", id, name: "realm_lookup", arguments: { about, ...(name ? { name } : {}) } });
+const search = (query, id = "w1") => ({ type: "toolCall", id, name: "web_lookup", arguments: { query } });
+const lookupConfig = { ...config, answerMs: 17000, lookups: { enabled: true, timeoutMs: 4000, rounds: 2 },
+    web: { enabled: true, hourly: 1, minRemainingMs: 9000, timeoutMs: 12000 } };
+const offered = (call) => (call.options.tools ?? []).map((t) => t.name);
+
+function fakeWeb(note = "Ice Block lasts 10 sec.", fail = false) {
+    const queries = [];
+    return { queries, async lookup(query) {
+        queries.push(query);
+        if (fail) throw new Error("HTTP 529");
+        return { note, searches: 1, usage: { input: 15000, output: 300, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0125 } } };
+    } };
+}
+
+test("the owner's companion checks realm facts first, and the fact goes back to the model", async () => {
+    const store = fakeStore({ rows: [row({ text: "what is the cooldown on Ice Block?", context: context({ lookups: true }) })], personas: persona });
+    store.facts = "Ice Block, a Mage spell: instant, 5 min cooldown, lasts 10 sec.";
+    const model = fakeModel([{ tools: [ask("spell", "Ice Block")] }, "Five minutes, and it holds you for ten seconds."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb() });
+    await bridge.poll();
+    await bridge.idle();
+    assert.deepEqual(store.lookups.map((l) => [l.chatId, l.kind, l.query]), [[1, "spell", "Ice Block"]]);
+    assert.deepEqual(offered(model.calls[0]), ["realm_lookup", "web_lookup"]);
+    assert.equal(model.calls[0].options.toolChoice, "auto");
+    assert.match(model.calls[0].system, /call realm_lookup first, even when you think you know/);
+    assert.match(model.calls[0].system, /call web_lookup instead of guessing/);
+    const turn = model.calls[1].user;
+    assert.ok(Array.isArray(turn));
+    assert.equal(turn.at(-1).role, "toolResult");
+    assert.match(turn.at(-1).content[0].text, /5 min cooldown/);
+    assert.deepEqual(store.state.replies.map((r) => r.text), ["Five minutes, and it holds you for ten seconds."]);
+    // Compaction counts the history, not the looked-up facts: the first call's prompt.
+    assert.equal(store.state.replies[0].tokens, 100);
+});
+
+test("strangers, and a world with lookups off, get no tools", async () => {
+    for (const over of [{ owner_speaking: 0, speaker_guid: 2615, speaker_name: "Compawitness", private: 0, channel: "say",
+        context: context({ lookups: false, speaker: { name: "Compawitness" }, channel: "say" }) }, { context: context({ lookups: false }) },
+    { context: context() }]) {
+        const store = fakeStore({ rows: [row(over)], personas: persona });
+        const model = fakeModel(["Hard to say."]);
+        const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb() });
+        await bridge.poll();
+        await bridge.idle();
+        assert.equal(model.calls[0].options.tools, undefined);
+        assert.doesNotMatch(model.calls[0].system, /realm_lookup/);
+        assert.equal(store.state.replies.length, 1);
+    }
+    // A stranger whose context claims lookups still gets none: only owner lines are offered tools.
+    const store = fakeStore({ rows: [row({ owner_speaking: 0, context: context({ lookups: true }) })], personas: persona });
+    const model = fakeModel(["Hard to say."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb() });
+    await bridge.poll();
+    await bridge.idle();
+    assert.equal(model.calls.length, 1);
+    assert.equal(model.calls[0].options.tools, undefined);
+});
+
+test("web search only after the realm, capped per owner per hour, and its cost counts", async () => {
+    let now = 1_000_000;
+    const rows = [row({ id: 1, scene: "1", context: context({ lookups: true }) }), row({ id: 2, scene: "2", context: context({ lookups: true }) })];
+    const store = fakeStore({ rows, personas: persona });
+    store.facts = "Nothing found.";
+    const web = fakeWeb("The Shado-Pan dailies start at the Shado-Pan Garrison in Townlong Steppes.");
+    const model = fakeModel([{ tools: [ask("quest", "Shado-Pan dailies")] }, { tools: [search("Shado-Pan dailies unlock")] }, "Head to the Garrison in Townlong Steppes.",
+        "Not sure, boss."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, web, clock: () => now });
+    for (let i = 0; i < 2; i++) { // one scene per binding at a time
+        await bridge.poll();
+        await bridge.idle();
+    }
+    assert.deepEqual(web.queries, ["Shado-Pan dailies unlock"]);
+    assert.match(model.calls[2].user.at(-1).content[0].text, /Shado-Pan Garrison/);
+    assert.ok(bridge.budget.used.cost >= 0.0125);
+    // Second answer within the hour: the web is not offered any more.
+    assert.deepEqual(offered(model.calls[3]), ["realm_lookup"]);
+    assert.doesNotMatch(model.calls[3].system, /web_lookup/);
+    now += 3600001;
+    assert.ok(bridge.webLimit.allow(2613));
+});
+
+test("after the last round the model must answer, and unknown or unoffered requests are refused", async () => {
+    const store = fakeStore({ rows: [row({ context: context({ lookups: true }) })], personas: persona });
+    const model = fakeModel([{ tools: [ask("weather")] }, { tools: [ask("next", "", "t2"), search("x", "w2")] }, "Let's head out."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, web: null });
+    await bridge.poll();
+    await bridge.idle();
+    assert.equal(store.lookups.length, 1); // "weather" never reached the world; the unoffered web call was refused
+    assert.equal(store.lookups[0].kind, "next");
+    assert.match(model.calls[1].user.at(-1).content[0].text, /Unknown kind of lookup/);
+    assert.match(model.calls[2].user.at(-1).content[0].text, /Not available now/);
+    assert.equal(model.calls[1].options.toolChoice, "auto");
+    assert.equal(model.calls[2].options.toolChoice, "none");
+    assert.deepEqual(offered(model.calls[2]), ["realm_lookup"]);
+    assert.deepEqual(store.state.replies.map((r) => r.text), ["Let's head out."]);
+});
+
+test("a failed web search or a silent realm still gets an answer", async () => {
+    const store = fakeStore({ rows: [row({ context: context({ lookups: true }) })], personas: persona });
+    store.facts = null;
+    const model = fakeModel([{ tools: [ask("npc", "Gina Mudclaw"), search("Gina Mudclaw location")] }, "Somewhere in Halfhill, I reckon."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb("", true) });
+    await bridge.poll();
+    await bridge.idle();
+    const results = model.calls[1].user.filter((m) => m.role === "toolResult").map((m) => m.content[0].text);
+    assert.deepEqual(results, ["The realm's data did not answer in time.", "Could not find out; answer from what you know."]);
+    assert.equal(store.state.replies.length, 1);
+});
+
+test("the world's time limit for the answer bounds lookups", async () => {
+    let now = 5_000_000;
+    const store = fakeStore({ rows: [row({ context: context({ lookups: true, within: 4000 }) })], personas: persona });
+    const model = fakeModel(() => { now += 1000; return "Quick answer."; });
+    const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb(), clock: () => now });
+    await bridge.poll();
+    await bridge.idle();
+    // 4 s from the claim, less a margin: too little for the web.
+    assert.deepEqual(offered(model.calls[0]), ["realm_lookup"]);
+    assert.ok(model.calls[0].options.timeoutMs <= 2500);
+});
+
+test("web cost uses the catalogue rates, the higher tier above its threshold, and the search fee", () => {
+    const rates = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, tiers: [{ inputTokensAbove: 100000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }] };
+    assert.equal(webCost(rates, { input: 10000, output: 1000, cacheRead: 0, cacheWrite: 0 }, 2, 0.01).toFixed(6), (0.001 + 0.0005 + 0.02).toFixed(6));
+    assert.equal(webCost(rates, { input: 200000, output: 0, cacheRead: 0, cacheWrite: 0 }, 0, 0.01).toFixed(6), (0.1).toFixed(6));
+    const limit = new WebLimit(2, () => 0);
+    limit.note(7); limit.note(7);
+    assert.equal(limit.allow(7), false);
+    assert.equal(limit.allow(8), true);
+});
+
+test("a reply fits one chat line: whole sentences, else whole words", () => {
+    const long = "Varian Wrynn is the King of Stormwind. ".repeat(10);
+    const fitted = P.tidyReply(long);
+    assert.ok(Buffer.byteLength(fitted) <= 255);
+    assert.match(fitted, /Stormwind\.$/);
+    const words = "word ".repeat(100);
+    const cut = P.tidyReply(words);
+    assert.ok(Buffer.byteLength(cut) <= 255 && cut.endsWith("..."));
+    assert.equal(P.tidyReply("  short   and sweet. "), "short and sweet.");
+    const accented = "Café ".repeat(80);
+    assert.ok(Buffer.byteLength(P.tidyReply(accented)) <= 255);
+});
+
+test("asking for a tool not offered now gets one more call with tools off", async () => {
+    const store = fakeStore({ rows: [row({ context: context({ lookups: true }) })], personas: persona });
+    const model = fakeModel([{ tools: [ask("npc", "Hogger")] }, { tools: [search("Hogger drops")] }, "Huge Gnoll Claws, mostly."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, web: null });
+    await bridge.poll();
+    await bridge.idle();
+    assert.equal(model.calls.length, 3);
+    assert.equal(model.calls[2].options.toolChoice, "none");
+    assert.deepEqual(store.state.replies.map((r) => r.text), ["Huge Gnoll Claws, mostly."]);
+});
+
+test("a first answer with no personality yet uses the world's longer time", async () => {
+    let now = 9_000_000;
+    const store = fakeStore({ rows: [row({ context: context({ lookups: true, within: 40000 }) })] });
+    const model = fakeModel((system) => { now += system.startsWith("You write characters") ? 15000 : 1000;
+        return system.startsWith("You write characters") ? "You are Compabot, a farmhand. ".repeat(5) : "Ready."; });
+    const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb(), clock: () => now });
+    await bridge.poll();
+    await bridge.idle();
+    assert.deepEqual(store.state.replies.map((r) => r.text), ["Ready."]);
+    assert.deepEqual(offered(model.calls[1]), ["realm_lookup", "web_lookup"]);
 });

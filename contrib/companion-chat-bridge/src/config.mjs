@@ -28,6 +28,28 @@ export function loadConfig(env = process.env) {
         compactTokens: number("LOA_CHAT_COMPACT_TOKENS", 80000),
         keepTokens: number("LOA_CHAT_KEEP_TOKENS", 20000),
         budget: { tokens: number("LOA_CHAT_DAILY_TOKENS", 20000000), cost: number("LOA_CHAT_DAILY_COST", 5) },
+        // An answer, with any lookups, must be written within the time the world gives it (context "within",
+        // from LegendsBots.CompanionChat.TimeoutMs); this is only used when a row does not say.
+        answerMs: number("LOA_CHAT_ANSWER_MS", 17000),
+        // Realm lookups for the owner's questions, when the world offers them (LegendsBots.CompanionChat.Lookups).
+        lookups: {
+            enabled: env.LOA_CHAT_LOOKUPS !== "0",
+            timeoutMs: number("LOA_CHAT_LOOKUP_TIMEOUT_MS", 4000),
+            rounds: number("LOA_CHAT_TOOL_ROUNDS", 3),
+        },
+        // Web search, only after realm lookups and only when the companion is unsure; owner only.
+        web: {
+            enabled: env.LOA_CHAT_WEB_SEARCH !== "0",
+            hourly: number("LOA_CHAT_WEB_HOURLY", 10),
+            maxUses: number("LOA_CHAT_WEB_MAX_USES", 2),
+            domains: (env.LOA_CHAT_WEB_DOMAINS ?? "wowhead.com,icy-veins.com,warcraft.wiki.gg,wowpedia.fandom.com")
+                .split(",").map((d) => d.trim()).filter(Boolean),
+            searchCost: number("LOA_CHAT_WEB_SEARCH_COST", 0.01),
+            timeoutMs: number("LOA_CHAT_WEB_TIMEOUT_MS", 12000),
+            // Only offered while this much of the answer's time is left.
+            minRemainingMs: number("LOA_CHAT_WEB_MIN_REMAINING_MS", 9000),
+            userAgent: env.LOA_CHAT_WEB_USER_AGENT || "claude-cli/2.1.322",
+        },
         // Staging only: log message text.
         debugText: env.LOA_CHAT_DEBUG_TEXT === "1",
     };

@@ -6,9 +6,10 @@ table `legends_companion_chat`; this process claims them, asks the model for eac
 companion's answer in scene order, and writes the answers back. The world server
 delivers them and keeps them in the companion's history.
 
-It uses only pi's model runtime (`ModelRuntime.completeSimple`): no agent session,
-tools, extensions, skills, context files or session files. Model output is used as
-plain chat text only.
+It uses pi's model runtime (`ModelRuntime.completeSimple`) only: no agent session,
+extensions, skills, context files or session files, and no tools but its own two
+fact checks below (a realm lookup answered by the world server, and a web search
+made in a call of its own). Model output is used as plain chat text only.
 
 ## What it does
 
@@ -35,6 +36,31 @@ plain chat text only.
 - **Erasure:** the bridge reads the binding before each answer and only writes an
   answer to a row still waiting for it, so a release or `forget` during a model call
   drops the answer.
+- **Checking facts (owner only):** when the world offers lookups for a line
+  (`LegendsBots.CompanionChat.Lookups`, the owner speaking), the model gets a
+  `realm_lookup` tool: a spell, item, NPC, quest or zone by name, or the owner's quest
+  log, next steps and gear. The bridge writes a `legends_companion_lookup` row for the
+  chat row it is answering and waits up to `LOA_CHAT_LOOKUP_TIMEOUT_MS` (4000) for the
+  world's answer. The prompt (`prompts/lookups.md`) has it check game facts there first,
+  answer lore and advice from its own knowledge, and call `web_lookup` only when it is
+  unsure and the realm's data cannot settle it. At most `LOA_CHAT_TOOL_ROUNDS` (3)
+  rounds of tool calls per answer; after that it must answer.
+- **Web search:** `web_lookup` (`src/web.mjs`) makes one separate call to Anthropic's
+  server-side web search with the same model, limited to `LOA_CHAT_WEB_DOMAINS`
+  (wowhead.com, icy-veins.com, warcraft.wiki.gg, wowpedia.fandom.com) and
+  `LOA_CHAT_WEB_MAX_USES` (2) searches, and returns a short note; search results never
+  enter the companion's prompt or history. It is offered only while
+  `LOA_CHAT_WEB_MIN_REMAINING_MS` (9000) of the answer's time remain, at most
+  `LOA_CHAT_WEB_HOURLY` (10) times per owner per hour. Its tokens and
+  `LOA_CHAT_WEB_SEARCH_COST` ($0.01) per search count toward the daily budget. On
+  staging a searched answer took about 12 s and $0.013. `LOA_CHAT_WEB_SEARCH=0` turns
+  it off. pi's runtime has no server-side tools, so the bridge makes this request
+  itself with pi's credential; with a Claude sign-in it is sent as Claude Code
+  (`LOA_CHAT_WEB_USER_AGENT`, the version pi 1.10.0 sends), as pi does for its own
+  calls.
+- **Answer time:** each chat row's context says how long the world waits for it
+  (`within`); lookups and the web are fitted inside that. Answers are cut to one
+  255-byte chat line at a sentence end.
 
 ## Running
 
@@ -56,9 +82,10 @@ Connect through the Unix socket (MySQL 8's default `caching_sha2_password` needs
 secure channel). Other settings: `LOA_CHAT_PROVIDER` (`anthropic`), `LOA_CHAT_MODEL`
 (`claude-haiku-5-5`), `LOA_CHAT_REASONING` (`low`), `LOA_CHAT_CACHE` (`short`),
 `LOA_CHAT_POLL_MS` (500), `LOA_CHAT_REQUEST_TIMEOUT_MS` (12000). The world's
-`LegendsBots.CompanionChat.TimeoutMs` (20000) must leave room for the first answer of a
-new companion, which writes its personality first (about 10 s on staging; later answers
-took 0.7 to 2 s).
+The world gives a companion without a personality card twice
+`LegendsBots.CompanionChat.TimeoutMs` (20000) for its first answer, as the card is written
+first (11 to 14 s on staging); later answers took 1.7 to 4 s, or about 12 s with a web
+search.
 
 `LOA_CHAT_DEBUG_TEXT=1` logs each line and answer; use it on staging only.
 
@@ -88,9 +115,11 @@ GRANT SELECT, INSERT ON characters.legends_companion_persona TO 'loa_chat'@'loca
 GRANT SELECT, DELETE ON characters.legends_companion_journal TO 'loa_chat'@'localhost';
 GRANT SELECT, DELETE ON characters.legends_companion_chat_line TO 'loa_chat'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON characters.legends_companion_chat_summary TO 'loa_chat'@'localhost';
+GRANT SELECT, INSERT, DELETE ON characters.legends_companion_lookup TO 'loa_chat'@'localhost';
 ```
 
 ## Tests
 
-`npm test` runs the loop, prompts, compaction, personalities, budget and privacy rules
-against a fake store and model; no database or network.
+`npm test` runs the loop, prompts, compaction, personalities, budget, privacy rules,
+lookups and web search rules against a fake store, model and search; no database or
+network.
