@@ -48,6 +48,68 @@ differs and what staging covered.
   any live use. Companions reuse their favourite expressions in most lines, even after the prompt asked
   them to vary.
 
+## Realm lookups and web search (Dec 15, second build)
+
+Decided Dec 15: a companion answers from its own knowledge, checks game facts in the realm's own data
+first, and searches the web only when it is unsure and the realm's data cannot settle it.
+
+- **Who:** only a companion's owner. Strangers' lines get no tools, and the world refuses lookups for
+  any chat row whose speaker is not the binding's owner. Switch `LegendsBots.CompanionChat.Lookups`
+  (default on, reloadable, part of chat); the bridge has `LOA_CHAT_LOOKUPS` and `LOA_CHAT_WEB_SEARCH`.
+- **Realm lookups (world side, `Companion/Lookup.h` pure, `Companion/LookupRuntime.h`):** the bridge's
+  model calls `realm_lookup` with `about` = spell, item, npc, quest or zone (and a name), or my_quests,
+  next or my_gear. The bridge writes a `legends_companion_lookup` row tied to the claimed chat row; the
+  world polls asynchronously every 250 ms while scenes wait, answers on the world thread from loaded
+  data, and writes plain text back (at most 1,500 bytes, 3 s limit).
+  - Names: whole words, apostrophes and a possessive "'s" ignored, filler words allowed. Indexes of
+    items, creatures (names and titles), quests, spells and areas are built at startup (68-89 ms on the
+    staging data) and again after template reloads.
+  - spell: the owner's or companion's own spell first, then a class spell of the owner's class:
+    cast time, cooldown, duration, range, cost, level, whether the owner knows it.
+  - item: quality, slot, item level, level, stats, effects; versions of other item levels; whether the
+    owner has or can use it, and the gain over the worn item by the owner's specialization's stat weights
+    (playerbots' `StatsWeightCalculator`); the two nearest vendors; quest rewards; loot sources from
+    `creature_loot_template`, `gameobject_loot_template` and up to two levels of
+    `reference_loot_template` (one asynchronous world DB query), bosses and likeliest first.
+  - npc: of all creatures with the name or title ("innkeeper"), the spawn nearest the owner; level, rank,
+    reaction, services, quests the owner can take or turn in, place with map coordinates, distance and
+    direction, and notable drops.
+  - quest: level, zone, objectives with the owner's progress, what comes before, rewards, the owner's
+    standing (done, in the log, can take, or why not), who gives it and where it is turned in.
+  - zone: the level band most of its quests fall in and how many the owner has done or can take.
+  - my_quests: the quest log with progress, and quests ready to turn in with where.
+  - next: quests to turn in, the nearest quests the owner can take, zones with the most quests at their
+    level, and dungeons for their level (LFG dungeon data).
+  - my_gear: average item level, empty and weakest slots, upgrades in the bags and from quests in the log.
+  - Spawn places come from the loaded spawn data (nearest to the owner); only zone and area come from
+    the world DB, by spawn id.
+- **Web search (bridge, `src/web.mjs`):** `web_lookup` is one separate call to Anthropic's server-side
+  web search (`web_search_20260209`, at most 2 searches, limited to wowhead.com, icy-veins.com,
+  warcraft.wiki.gg and wowpedia.fandom.com), whose short note goes back to the companion; search results
+  never enter its prompt or history. pi's runtime has no server-side tools, so this request is made by
+  the bridge with pi's credential: with a Claude sign-in it is sent as Claude Code, as pi does for its
+  own calls. Offered only while 9 s of the answer's time remain, at most `LOA_CHAT_WEB_HOURLY` (10) per
+  owner per hour; its cost (tokens plus $0.01 per search) counts toward the daily budget.
+- **Answer time:** the world now tells the bridge how long each answer may take (`within` in the row's
+  context), and gives a companion without a personality card as long again for its first answer (the
+  card is written first: 11-14 s on staging). Answers are cut to one 255-byte chat line at a sentence end.
+  Facts may make an answer up to 250 characters. Compaction still counts the first call's prompt only.
+- **Staging (private realm, `worldserver-cl5`):**
+  - Deterministic model with "LOOKUP <about> <name>" lines: 75 checks passed. Every kind answered from
+    the realm's data in 104-310 ms; strangers and the switch off get no lookups; rows are removed.
+  - Real model (sign-in token on stdin only): 27 checks passed, about $0.017 for 11 answers including one
+    web search ($0.0126). Shield Wall: "3 minute cooldown ... until level 48" (the realm's data); the
+    innkeeper and the milk vendors at the inn with coordinates; Hogger's drops; the quest log and the
+    turn-in; next steps; the Shadewood Cloak upgrade in the bags. Lore (Varian Wrynn) from its own
+    knowledge; the level-45 protection talents through one web search (12.5 s). A stranger got no lookups.
+  - Regression on the same binary: fake model 64, compaction 20, catch-up acceptance 66 (all passed; the
+    count varies with the random gear draw).
+- **Seen on staging:** with the web offered, an earlier run got Varian Wrynn's father wrong without
+  checking; the prompt now counts lore details as facts to check unless certain. The model can still be
+  sure and wrong. With `TimeoutMs` 8000 the web is never offered (too little time).
+- **Not covered yet:** crafted items, item stats that scale with item level (shown by name only),
+  zones' dungeons, quests started by objects, lookups inside instances, and any live use.
+
 A bound companion answers its owner in game chat with short, in-character replies from a language
 model. Each companion has its own personality (§3). It keeps one shared history per binding (§4): what
 it did and saw while travelling with its owner, and what they said to each other. The model can only
