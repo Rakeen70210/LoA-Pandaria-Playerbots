@@ -1,10 +1,11 @@
 # Companion chat (companion item 3): design
 
-Status: proposal, Dec 15. Nothing here is built yet, apart from the feasibility spike below.
+Status: proposal, Dec 15 (revised the same day: memory is now a persistent chat per binding with
+compaction, see §3). Nothing here is built yet, apart from the feasibility spikes below.
 
 A bound companion answers its owner in game chat with short, in-character replies from a language
-model. It remembers what it has lived through with the owner and what the owner has told it. The
-model can only produce text. It never issues commands, moves the bot, or touches the game state.
+model. It keeps one persistent conversation per binding, so it remembers what it has talked about and
+lived through with that owner. The model can only produce text. It never issues commands, moves the bot, or touches the game state.
 
 ## 1. Feasibility spike (Dec 15)
 
@@ -42,6 +43,37 @@ Findings:
   against the same plan limits as your interactive pi. If a second process holds the same OAuth grant,
   it can rotate the refresh token underneath the first. **The service should use its own Anthropic
   Console API key.** The spike only borrowed the current short-lived access token through stdin.
+
+### Spike 2: a long persistent chat (`spike2.mjs`)
+
+The same isolated setup, with a synthetic shared history of 3,313 exchanges spread over 13 zones from
+Elwynn to the Valley of the Four Winds, placed in the cached prompt prefix. Three facts were planted at
+exchange 40, at the halfway point and at 80%. The API counted **142.5k input tokens**, although a
+4-characters-per-token estimate gave 90k: short chat lines with bracketed headers come to about 2.2
+characters per token. **The bridge must count tokens from the API's reported usage, not from text
+length.**
+
+| Owner whisper | Reply | Time | Cost |
+|---|---|---|---|
+| what do I want to grow on a farm someday? | "Green cabbages, you said. Day 3, Elwynn." (correct, exchange 40) | 2.3 s (cache write) | $0.089 |
+| where are we right now, and what level are you? | "Halfhill market, Valley of the Four Winds... I'm level 86, and you're 87." (current, not past) | 1.2 s | $0.0073 |
+| what did I promise you a while back? | "...take me to see the Timeless Isle once we hit 90." (correct) | 0.9 s | $0.0073 |
+| what's my real name? | "Sam, when it's just us. You told me that on Day 38 in Uldum." (correct) | 0.9 s | $0.0073 |
+| remember when we got lost in the Deadmines? | "I don't recall a Deadmines trip in our history... so I won't invent one." | 1.2 s | $0.0073 |
+
+Findings:
+
+- Recall was 4 of 4, with the right day and zone, and the model kept past places apart from `[Now]`.
+  The history was templated and repetitive, so the planted facts stood out more than they would in real
+  chat. Treat this as an upper bound on recall quality.
+- Latency is not a problem at this size: 2.3 s for the cache write and about 1 s once cached.
+- Haiku 5.5 is priced five times higher above 100k input tokens (input $0.50, cache write $0.625, cache
+  read $0.05 per million). This run was above that line. **Compaction must happen before 100k.**
+- Below 100k, a reply with about 95k tokens of history costs about $0.012 when the cache has to be
+  written (first whisper after 5 quiet minutes) and about $0.001 when it is read. A fresh short session
+  costs about $0.0001.
+- At about 45–80 tokens per exchange, 100k tokens holds roughly 1,200–2,200 exchanges, so most
+  companions will rarely compact.
 
 ## 2. Architecture
 
@@ -97,56 +129,82 @@ poll interval (500 ms, and the world only polls while a request is outstanding).
   - SDK full-control mode: no discovery, no extensions (so no mnemopi), no tools, in-memory sessions,
     no compaction, no session files.
   - Key in `/etc/loa-companion-chat/anthropic.key`, mode 0400, owned by `loa-chat`.
-  - MySQL account with SELECT/UPDATE/DELETE on the queue, SELECT/INSERT/UPDATE/DELETE on notes, and
-    SELECT on binding and milestones only.
-- **Loop:** claim pending rows (`UPDATE ... SET state=1 ... LIMIT n`). Load the binding's memory, build
-  the prompt, and call the model with concurrency 4 and a 12 s timeout. Write the reply only if the row
-  still exists.
+  - MySQL account with SELECT/UPDATE/DELETE on the queue, SELECT/INSERT/DELETE on the transcript and
+    summary tables, and SELECT on binding and milestones only.
+- **Loop:** claim pending rows (`UPDATE ... SET state=1 ... LIMIT n`). Load the binding's chat, build
+  the prompt, and call the model with concurrency 4 and a 12 s timeout. Write the reply and the new turn
+  only if the request row and the binding epoch still exist (see §3). Requests for one binding are
+  handled strictly in order.
 - **Prompt layers:**
   1. Static MoP system prompt (cached), in `prompts/system.md`.
   2. Persona card per companion: a few traits, speech style and a hometown by race. Generated
      deterministically from the companion GUID and editable in `personas.json`.
-  3. Live context from the queue row.
-  4. Memories: the last 5 milestones plus the top notes, see §3.
-  5. The last few exchanges, kept in bridge RAM only for 15 minutes per binding.
+  3. The binding's running summary, then its stored turns, oldest first (see §3). Each stored turn
+     keeps only its time, zone and the two lines of text.
+  4. The last 5 milestones.
+  5. Live context from the queue row, as `[Now]`, then the owner's whisper. Live state is never stored
+     in the history, so old states cannot be mistaken for the present.
+
+  Layers 1–3 form a stable prefix that the prompt cache can reuse; only the tail changes per reply.
 - **Budget:** a daily token and cost cap in the bridge. Above it, requests are declined, and the world
   side stays silent or sends the fallback line.
 - **Logs:** counts, latency and cost only. No message text unless a debug switch is set on staging.
 
 ## 3. Memory
 
-**Where:** the same characters database, next to the binding. No separate vector database, and not
-mnemopi.
+**Model:** one persistent conversation per binding. The chat is keyed to the binding
+(`generation`, `memory_epoch`), not to the bot's character GUID. Companions go back to the pool when
+released and can be bound by someone else. A chat keyed by bot GUID would carry the old owner's
+conversation to the new owner, which the companion privacy rules forbid. A new binding or a `forget`
+(new epoch) starts a new, empty chat.
+
+**Where:** the same characters database, next to the binding. No pi session files, no separate vector
+database, and not mnemopi.
 
 - `legends_companion_milestone` (exists): server-observed events (level-ups, boss kills, deaths).
   These are authoritative.
-- `legends_companion_note` (new): short facts the owner told the companion, or that happened in
-  conversation. For example: "Owner's farm grows Green Cabbages", "Owner promised to take you to the
-  Timeless Isle", "Owner dislikes the Jinyu".
-  - Columns: `id`, `generation`, `memory_epoch`, `kind` (owner fact, preference, promise, shared
-    moment), `text` VARCHAR(200), `importance` 1–5, `created_at`, `last_used_at`, `embedding` BLOB NULL.
-  - FULLTEXT index on `text`. Foreign key `(generation, memory_epoch)` to the binding with ON DELETE
-    CASCADE.
-  - At most 200 notes per binding; the lowest importance × recency is evicted first.
-- **Writing notes:** when a conversation goes quiet (5 minutes), the bridge asks the model to extract 0–3
-  durable notes as JSON. It inserts them with `INSERT ... SELECT ... FROM legends_companion_binding WHERE
-  generation=? AND memory_epoch=?`. A `forget` or release that happens during the call therefore drops
-  the write instead of resurrecting erased history.
-- **No transcripts:** raw chat is not stored. Queue rows are deleted on delivery, and a sweeper removes
-  any older than one minute. This keeps the port plan's "no transcript persistence" rule.
-- **Retrieval (v1):** score = relevance + importance + recency, with relevance from MySQL
-  `MATCH ... AGAINST` (InnoDB full text). The top 6 notes and the last 5 milestones go into the prompt.
-  At this scale (20 companions × at most 200 notes), that is enough and needs no extra service.
-- **Semantic search (v2, only if v1 recall proves weak):** the bridge computes local embeddings with
-  fastembed (`bge-small-en-v1.5`, 384 dimensions; the same ONNX runtime mnemopi already uses on this
-  machine). It stores them in the note row's `embedding` BLOB and computes cosine similarity in the bridge
-  over the binding's at most 200 rows. Nothing leaves the machine, and release still erases everything in
-  one cascade. The live MySQL is 8.0.46, which has no VECTOR type, and none is needed.
+- `legends_companion_chat_turn` (new): one row per delivered exchange.
+  - Columns: `id` (auto-increment), `generation`, `memory_epoch`, `created_at`, `zone_id`,
+    `owner_text` VARCHAR(255), `reply_text` VARCHAR(255), `tokens` (from API usage).
+  - Foreign key `(generation, memory_epoch)` to the binding, ON DELETE CASCADE, like milestones.
+- `legends_companion_chat_summary` (new): one row per binding epoch with the running summary text,
+  the id of the last turn it covers, and its token count.
+- **Writing turns:** the bridge inserts the turn only if the binding epoch still exists, with
+  `INSERT ... SELECT ... FROM legends_companion_binding WHERE generation=? AND memory_epoch=?`. A release
+  or `forget` during a model call therefore drops the write instead of bringing erased history back.
+- **Erasure:** release and owner deletion remove everything by cascade. `forget` already deletes
+  milestones and then raises the epoch in one transaction (`Companion/Runtime.h`). It must also delete
+  the turn and summary rows in that transaction. The epoch update would fail otherwise, because the
+  foreign keys do not cascade on update.
+
+**Compaction:**
+
+- Trigger on the token count the API reports for the last reply (input + cache read + cache write), not
+  on a text-length estimate. Default threshold 80k, configurable, so that one more long turn can never
+  cross the 100k price line.
+- Keep the most recent ~20k tokens of turns as they are. The older turns and the previous summary are
+  folded into a new summary in one model call, and the covered turn rows are then deleted.
+- The summary uses its own companion prompt, not pi's built-in one: pi's compaction prompt is written for
+  coding sessions (Goal, Progress, Key Decisions, Next Steps, files touched). The bridge runs the
+  summary call itself, so no pi compaction hook is needed.
+- Summary sections: who the owner is and what they asked to be called; things the owner told the
+  companion (facts, preferences, promises), carried forward word for word; the shared story so far, oldest
+  parts shortest; running jokes and the tone of the relationship.
+- Repeated compaction is a summary of a summary, so detail erodes over time. Carrying the "things the
+  owner told me" list forward unchanged protects the facts that matter most. If facts are still lost
+  after several compactions in staging, add the separate notes table from the first draft of this design
+  (a short fact list with importance, and full-text or local-embedding search).
+- pi's own compaction is switched off in the bridge's settings.
+
+**Privacy:** this stores the owner's actual chat with the companion. That reverses the port plan's "no
+transcript persistence" rule for this feature, and needs your decision. Mitigations: only owner↔companion
+whispers are stored; release, `forget` and owner deletion erase all of it; bridge logs carry no text; the
+bind message and README tell players that the companion remembers conversations.
 
 **Why not a vector database:** release, `forget` and owner deletion must erase a companion's memory
 atomically. They already do so through the binding's foreign key. A second store would need its own
-deletion sync, and an orphaned copy after `forget` would be a privacy bug. Four thousand rows do not need
-an approximate-nearest-neighbour index.
+deletion sync, and an orphaned copy after `forget` would be a privacy bug. With the whole recent chat in
+the prompt, nothing needs searching at this scale.
 
 **Why not mnemopi:** it holds your coding memory and runs inside your interactive pi. Its retention and
 recall policy is tuned for agent sessions, not for game relationships with an erase-on-release lifecycle.
@@ -169,11 +227,14 @@ recall policy is tuned for agent sessions, not for game relationships with an er
   length and character limits), output sanitiser (escapes, prefixes, UTF-8 cut), and limiter
   (cooldown, hourly cap, in-flight).
 - **Bridge tests** with pi's faux provider or a stub: claim and reply, row deleted mid-call, epoch change
-  drops the note write, budget cap, timeout.
+  drops the turn write, per-binding ordering, compaction at the threshold (summary written, covered turns
+  deleted, facts list carried forward), budget cap, timeout.
 - **Private staging acceptance (headless client):**
   - Whisper → reply within N s.
   - Command whispers (`follow`, `stay`, `who`, `co ?`) unchanged.
-  - Release and `forget` erase notes, including during an in-flight call.
+  - The chat persists across bridge and world restarts and re-summons.
+  - A rebind of the same bot to another owner starts an empty chat.
+  - Release and `forget` erase turns and summary, including during an in-flight call.
   - Bridge stopped → fallback or silence.
   - Switch off = today's behaviour.
   - Injection text sanitised.
@@ -186,5 +247,6 @@ recall policy is tuned for agent sessions, not for game relationships with an er
 2. Channels: owner whispers only (v1), or also party chat when the owner names the companion.
 3. Command collisions: known command words win, with the "3+ words ending in ?" exception. Is this
    acceptable, or should conversation need a marker?
-4. Notes memory as described (facts the owner tells the companion, erased on release and `forget`).
+4. Persistent chat per binding, stored in the characters DB (this reverses the port plan's "no
+   transcripts" rule for owner↔companion whispers), with compaction at 80k reported tokens.
 5. Fallback on timeout: silence or a fixed line.
