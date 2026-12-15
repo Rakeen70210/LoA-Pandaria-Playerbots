@@ -1,11 +1,13 @@
 # Companion chat (companion item 3): design
 
-Status: proposal, Dec 15 (revised the same day: memory is now a persistent chat per binding with
-compaction, see §3). Nothing here is built yet, apart from the feasibility spikes below.
+Status: proposal, Dec 15. Revised the same day: memory is a persistent shared history per binding
+(experiences plus conversation) with compaction (§4), and each companion has its own personality (§3).
+Nothing here is built yet, apart from the feasibility spikes below.
 
 A bound companion answers its owner in game chat with short, in-character replies from a language
-model. It keeps one persistent conversation per binding, so it remembers what it has talked about and
-lived through with that owner. The model can only produce text. It never issues commands, moves the bot, or touches the game state.
+model. Each companion has its own personality (§3). It keeps one shared history per binding (§4): what
+it did and saw while travelling with its owner, and what they said to each other. The model can only
+produce text. It never issues commands, moves the bot, or touches the game state.
 
 ## 1. Feasibility spike (Dec 15)
 
@@ -79,9 +81,10 @@ Findings:
 
 ```
  owner whisper ──> worldserver (mod_legends_bots, world thread)
-                     │ intake rules, limits, live context snapshot
+                     │ intake rules, limits, live context snapshot;
+                     │ journal of experiences (§4), written while the companion is summoned
                      ▼
-              characters DB: legends_companion_chat (queue)        legends_companion_note (memory)
+              characters DB: legends_companion_chat (queue)   persona, journal, chat turns, summary
                      ▲                                                     ▲
                      │ claim / reply                                       │ read / write (epoch-guarded)
               loa-companion-chat bridge (Node, pi SDK, own Unix user, no access to /root)
@@ -107,6 +110,9 @@ poll interval (500 ms, and the world only polls while a request is outstanding).
 - **Snapshot (world thread):** companion name, race, class, gender, level, specialization, role; owner
   name, race, class, level; zone, subzone, area; time of day; combat state and health of both; party
   members (class and level only). This is live state only. Persistent memory is read by the bridge.
+- **Journal (world thread):** records the companion's experiences while it is summoned, see §4. This
+  runs whenever the journal switch is on, whether or not anyone is chatting, so the history is there when
+  the owner first talks.
 - **Queue row:** `id`, `generation`, `memory_epoch`, `owner_guid`, `bot_guid`, `text` (at most 200
   characters, control characters and `|` removed), `context` (JSON), `state`, `reply`, `created_at`.
 - **Delivery (world thread):** recheck that the owner is online, the companion is summoned and still
@@ -116,9 +122,12 @@ poll interval (500 ms, and the world only polls while a request is outstanding).
 - **Limits:** one request in flight per owner; a 3 s cooldown; an hourly cap per owner; a global
   in-flight cap of 32; a 20 s timeout. On timeout or a missing bridge, the companion either stays silent
   or sends one fixed line, set by config.
-- **Switches:** `LegendsBots.CompanionChatStorage` (migration, default off) and `LegendsBots.CompanionChat`
-  (runtime, reloadable, default off), plus `LegendsBots.CompanionChat.CooldownMs`, `.HourlyLimit`,
-  `.TimeoutMs`, `.Fallback`. When off, whispers behave exactly as today.
+- **Switches:** `LegendsBots.CompanionChatStorage` (migration for queue, persona, journal, turns and
+  summary; default off), `LegendsBots.CompanionJournal` (records experiences; reloadable, default off)
+  and `LegendsBots.CompanionChat` (conversation; reloadable, default off), plus
+  `LegendsBots.CompanionChat.CooldownMs`, `.HourlyLimit`, `.TimeoutMs`, `.Fallback`. With the chat switch
+  off, whispers behave exactly as today. The journal can run on its own, so a history builds up before
+  chat is switched on.
 
 ### Bridge (`contrib/companion-chat-bridge/`, Node + pi SDK)
 
@@ -128,21 +137,27 @@ poll interval (500 ms, and the world only polls while a request is outstanding).
     npm install pinned to the same pi version; nothing is loaded from `/root`.
   - SDK full-control mode: no discovery, no extensions (so no mnemopi), no tools, in-memory sessions,
     no compaction, no session files.
-  - Key in `/etc/loa-companion-chat/anthropic.key`, mode 0400, owned by `loa-chat`.
-  - MySQL account with SELECT/UPDATE/DELETE on the queue, SELECT/INSERT/DELETE on the transcript and
-    summary tables, and SELECT on binding and milestones only.
+  - Credential (for now, your decision of Dec 15): a Claude sign-in through pi's Anthropic login, done
+    once inside the bridge's own agent directory. That makes it a separate sign-in from your interactive
+    pi, so one side refreshing its token cannot log the other out. On this path pi adds the "You are
+    Claude Code" line in front of the companion prompt; both spikes show the replies are unaffected.
+    Usage counts against your plan limits, so the bridge's daily budget cap matters. Moving to an
+    Anthropic API key later is a config change (key file `/etc/loa-companion-chat/anthropic.key`, mode
+    0400). Staging passes the current short-lived token on stdin, as the spikes did, and never writes
+    it to disk.
+  - MySQL account with SELECT/UPDATE/DELETE on the queue; SELECT/INSERT/DELETE on chat turns and the
+    summary; SELECT/INSERT on personas (UPDATE only for cards not marked edited); SELECT on binding,
+    journal and milestones.
 - **Loop:** claim pending rows (`UPDATE ... SET state=1 ... LIMIT n`). Load the binding's chat, build
   the prompt, and call the model with concurrency 4 and a 12 s timeout. Write the reply and the new turn
-  only if the request row and the binding epoch still exist (see §3). Requests for one binding are
+  only if the request row and the binding epoch still exist (see §4). Requests for one binding are
   handled strictly in order.
 - **Prompt layers:**
   1. Static MoP system prompt (cached), in `prompts/system.md`.
-  2. Persona card per companion: a few traits, speech style and a hometown by race. Generated
-     deterministically from the companion GUID and editable in `personas.json`.
-  3. The binding's running summary, then its stored turns, oldest first (see §3). Each stored turn
-     keeps only its time, zone and the two lines of text.
-  4. The last 5 milestones.
-  5. Live context from the queue row, as `[Now]`, then the owner's whisper. Live state is never stored
+  2. The companion's personality card (§3).
+  3. The binding's running summary, then its timeline, oldest first: journal entries and chat turns
+     merged by time (§4).
+  4. Live context from the queue row, as `[Now]`, then the owner's whisper. Live state is never stored
      in the history, so old states cannot be mistaken for the present.
 
   Layers 1–3 form a stable prefix that the prompt cache can reuse; only the tail changes per reply.
@@ -150,31 +165,100 @@ poll interval (500 ms, and the world only polls while a request is outstanding).
   side stays silent or sends the fallback line.
 - **Logs:** counts, latency and cost only. No message text unless a debug switch is set on staging.
 
-## 3. Memory
+## 3. Personality
 
-**Model:** one persistent conversation per binding. The chat is keyed to the binding
+Each companion is its own person. Its personality belongs to the character (bot GUID), not to the
+binding: it survives release and rebinding, as its level does. Its memories of a previous owner do not.
+
+- **What a card holds** (about 150–250 words, written in the second person to the model):
+  - a hometown and background that fit its race and class in the Mists of Pandaria era. Examples: a
+    pandaren from the Wandering Isle, a goblin from Kezan who lost everything in the Cataclysm, a
+    Forsaken who remembers a life in Lordaeron, a Gilnean who misses the old walls;
+  - 2–3 core traits;
+  - a speech style: formal or blunt, dialect touches, favourite expressions;
+  - likes and dislikes (food, places, kinds of foe), one quirk, and one value or fear;
+  - feelings about the factions and the war in Pandaria.
+  - Nothing about any owner.
+- **Generation:** once, the first time the companion is needed by the bridge. The bridge draws 2–3
+  traits, a speech style and a quirk at random from curated lists. It then asks the model to write the
+  card around that draw and the companion's name, race, class and gender. Models drift towards the same
+  few characters without a random seed (twenty dry-witted veterans), and the draw prevents that. The
+  card is stored and reused, never regenerated on its own.
+- **Table** `legends_companion_persona`: `bot_guid` (primary key; foreign key to
+  `legends_companion_pool`, ON DELETE CASCADE), `card` TEXT, `seed` (the trait draw), `created_at`,
+  `edited` (set when an operator changes the card; edited cards are never overwritten).
+- **Control:** operators can read and edit cards (SQL in v1, a GM command later). Players cannot in v1.
+- **Fixed versus growing:** the card stays fixed. How the companion feels about its owner (trust,
+  fondness, irritation, running jokes) grows out of the shared history and lives in the binding's
+  summary, so a new owner starts as a stranger.
+
+## 4. Shared history (memory)
+
+**What it is:** the companion's story of travelling with its owner. It covers what the companion did,
+what it saw, and what the two of them said. This is one timeline per binding, keyed to the binding
 (`generation`, `memory_epoch`), not to the bot's character GUID. Companions go back to the pool when
-released and can be bound by someone else. A chat keyed by bot GUID would carry the old owner's
-conversation to the new owner, which the companion privacy rules forbid. A new binding or a `forget`
-(new epoch) starts a new, empty chat.
+released and can be bound by someone else. A history keyed by bot GUID would carry the old owner's story
+to the new owner, which the companion privacy rules forbid. A new binding or a `forget` (new epoch)
+starts an empty history.
 
 **Where:** the same characters database, next to the binding. No pi session files, no separate vector
 database, and not mnemopi.
 
-- `legends_companion_milestone` (exists): server-observed events (level-ups, boss kills, deaths).
-  These are authoritative.
-- `legends_companion_chat_turn` (new): one row per delivered exchange.
+### Experiences: `legends_companion_journal` (new, written by the world server)
+
+Recorded only while the companion is summoned and with its owner. Entries are server-written facts;
+no player-written text goes into the journal.
+
+- **What it did and lived through** (existing `PlayerScript` hooks on the owner and the companion):
+  - zone and subzone changes (`OnUpdateZone`); map and instance changes (`OnMapChanged`,
+    `OnBindToInstance`);
+  - kills (`OnCreatureKill`): bosses, rares and elites one by one, ordinary kills counted;
+  - deaths and their killers (`OnPlayerKilledByCreature`, `OnPVPKill`);
+  - quests turned in (`OnQuestRewarded`); level-ups (`OnLevelChanged`);
+  - duels (`OnDuelEnd`); boats and zeppelins (`OnAddPassenger`);
+  - gear the companion put on (`OnEquipChanged`); reputation tiers reached (`OnReputationChange`);
+  - Dungeon Clear runs: start, bosses, wipes, finish.
+- **What it saw** (from the existing one-second companion sweep):
+  - a rare, rare elite or world boss in sight for the first time in this binding;
+  - first visit to a capital or a named landmark; flights taken;
+  - close calls: the owner or the companion below 15% health and surviving the fight;
+  - weather and time of day, attached to notable moments.
+- **Roll-up:** notable events get their own entry. Ordinary activity is folded into one entry per zone
+  visit or per 30 minutes, for example: "Westfall, 52 minutes: 41 kills, mostly Defias Thugs and Harvest
+  Watchers; 6 quests turned in; you died once, to Mr. Smite." There is a cap of about 20 entries per hour
+  of play. The world server resolves names (creatures, quests, zones, items) from its own data, so the
+  model never has to guess them.
+- **Columns:** `id`, `generation`, `memory_epoch`, `occurred_at`, `zone_id`, `kind`, `subject_id`, `text`
+  VARCHAR(255) (server-written), `weight` (how notable). Foreign key to the binding, ON DELETE CASCADE.
+- **Other real players:** see decision 6. Proposed default: the owner and bots by name; other players by
+  race and class only ("a dwarf hunter joined us for the Deadmines").
+- The existing 64-slot `legends_companion_milestone` table stays as it is, because status and the
+  milestone hooks use it. The journal is separate and richer.
+
+### Conversations: `legends_companion_chat_turn` (new, written by the bridge)
+
+- One row per delivered exchange.
   - Columns: `id` (auto-increment), `generation`, `memory_epoch`, `created_at`, `zone_id`,
     `owner_text` VARCHAR(255), `reply_text` VARCHAR(255), `tokens` (from API usage).
   - Foreign key `(generation, memory_epoch)` to the binding, ON DELETE CASCADE, like milestones.
+
+### Timeline and summary
+
 - `legends_companion_chat_summary` (new): one row per binding epoch with the running summary text,
-  the id of the last turn it covers, and its token count.
+  the last journal id and turn id it covers, and its token count.
+- **In the prompt:** after the summary, journal entries and chat turns are merged by time, oldest first:
+  `[Day 12 14:03, Westfall] We killed Hogger at the edge of Elwynn; you nearly died.` and then
+  `[Day 12 14:10, Westfall] Owner: ... / You: ...`. The timeline is append-only and sent in blocks, so
+  the prompt cache keeps hitting as it grows.
+- **Size:** the roll-up keeps experiences to roughly 1k tokens per hour of play, so with chat the
+  compaction threshold arrives after tens of hours of play together.
 - **Writing turns:** the bridge inserts the turn only if the binding epoch still exists, with
   `INSERT ... SELECT ... FROM legends_companion_binding WHERE generation=? AND memory_epoch=?`. A release
   or `forget` during a model call therefore drops the write instead of bringing erased history back.
-- **Erasure:** release and owner deletion remove everything by cascade. `forget` already deletes
-  milestones and then raises the epoch in one transaction (`Companion/Runtime.h`). It must also delete
-  the turn and summary rows in that transaction. The epoch update would fail otherwise, because the
+  The world writes journal rows only for the binding's current epoch.
+- **Erasure:** release and owner deletion remove the whole history by cascade (the personality stays
+  with the character). `forget` already deletes milestones and then raises the epoch in one transaction
+  (`Companion/Runtime.h`). It must also delete the journal, turn and summary rows in that transaction. The epoch update would fail otherwise, because the
   foreign keys do not cascade on update.
 
 **Compaction:**
@@ -182,21 +266,26 @@ database, and not mnemopi.
 - Trigger on the token count the API reports for the last reply (input + cache read + cache write), not
   on a text-length estimate. Default threshold 80k, configurable, so that one more long turn can never
   cross the 100k price line.
-- Keep the most recent ~20k tokens of turns as they are. The older turns and the previous summary are
-  folded into a new summary in one model call, and the covered turn rows are then deleted.
+- Keep the most recent ~20k tokens of the timeline as they are. The older journal entries and turns,
+  and the previous summary, are folded into a new summary in one model call. The covered rows are then
+  deleted.
 - The summary uses its own companion prompt, not pi's built-in one: pi's compaction prompt is written for
   coding sessions (Goal, Progress, Key Decisions, Next Steps, files touched). The bridge runs the
   summary call itself, so no pi compaction hook is needed.
-- Summary sections: who the owner is and what they asked to be called; things the owner told the
-  companion (facts, preferences, promises), carried forward word for word; the shared story so far, oldest
-  parts shortest; running jokes and the tone of the relationship.
+- Summary sections:
+  - who the owner is and what they asked to be called;
+  - things the owner told the companion (facts, preferences, promises), carried forward word for word;
+  - the journey so far, place by place: notable fights, deaths, close calls, firsts, oldest parts
+    shortest;
+  - running jokes, and how the companion feels about its owner now.
 - Repeated compaction is a summary of a summary, so detail erodes over time. Carrying the "things the
   owner told me" list forward unchanged protects the facts that matter most. If facts are still lost
   after several compactions in staging, add the separate notes table from the first draft of this design
   (a short fact list with importance, and full-text or local-embedding search).
 - pi's own compaction is switched off in the bridge's settings.
 
-**Privacy:** this stores the owner's actual chat with the companion. That reverses the port plan's "no
+**Privacy:** this stores the owner's actual chat with the companion and a record of where they went
+and what they did. That reverses the port plan's "no
 transcript persistence" rule for this feature, and needs your decision. Mitigations: only owner↔companion
 whispers are stored; release, `forget` and owner deletion erase all of it; bridge logs carry no text; the
 bind message and README tell players that the companion remembers conversations.
@@ -209,7 +298,7 @@ the prompt, nothing needs searching at this scale.
 **Why not mnemopi:** it holds your coding memory and runs inside your interactive pi. Its retention and
 recall policy is tuned for agent sessions, not for game relationships with an erase-on-release lifecycle.
 
-## 4. Safety
+## 5. Safety
 
 - Model output is plain text, sent as a whisper from the bot. A bot's outgoing whisper is not parsed as a
   command by anything. Output is sanitised again on the world side (no link, texture or colour escapes;
@@ -221,32 +310,41 @@ recall policy is tuned for agent sessions, not for game relationships with an er
   Later: give the bridge a read-only Sage lookup (world DB quest and NPC facts) as context, not as a
   model tool, so that answers are grounded without adding a tool round trip.
 
-## 5. Tests
+## 6. Tests
 
 - **C++ policy test (pure header):** intake classification (command vs conversation, the `?` rule,
   length and character limits), output sanitiser (escapes, prefixes, UTF-8 cut), and limiter
-  (cooldown, hourly cap, in-flight).
+  (cooldown, hourly cap, in-flight). Journal roll-up: notable versus counted events, zone-visit and
+  30-minute folding, hourly cap, first-sighting de-duplication, other players reduced to race and class.
 - **Bridge tests** with pi's faux provider or a stub: claim and reply, row deleted mid-call, epoch change
   drops the turn write, per-binding ordering, compaction at the threshold (summary written, covered turns
-  deleted, facts list carried forward), budget cap, timeout.
+  deleted, facts list carried forward), budget cap, timeout. Persona: generated once from the trait
+  draw, reused, edited cards never overwritten.
 - **Private staging acceptance (headless client):**
   - Whisper → reply within N s.
   - Command whispers (`follow`, `stay`, `who`, `co ?`) unchanged.
   - The chat persists across bridge and world restarts and re-summons.
-  - A rebind of the same bot to another owner starts an empty chat.
-  - Release and `forget` erase turns and summary, including during an in-flight call.
+  - A rebind of the same bot to another owner starts an empty history but keeps the same personality.
+  - Release and `forget` erase journal, turns and summary, including during an in-flight call.
+  - Journal: a fixture walk and fight (zone change, Hogger kill, quest turn-in, a death) produces the
+    expected entries; nothing is recorded while the companion is dismissed.
+  - The companion recalls a journal event it was never told about in chat.
   - Bridge stopped → fallback or silence.
   - Switch off = today's behaviour.
   - Injection text sanitised.
   - Real-model run with a handful of prompts, cost recorded.
 
-## 6. Open decisions
+## 7. Open decisions
 
-1. Credential: an Anthropic Console API key for the bridge (recommended), or a local model through
-   llama.cpp (pi already has a llama.cpp provider configured), or both, with local as the fallback.
+1. ~~Credential~~ Decided Dec 15: a Claude sign-in token through pi for now (its own sign-in for the
+   bridge), an API key later.
 2. Channels: owner whispers only (v1), or also party chat when the owner names the companion.
 3. Command collisions: known command words win, with the "3+ words ending in ?" exception. Is this
    acceptable, or should conversation need a marker?
-4. Persistent chat per binding, stored in the characters DB (this reverses the port plan's "no
-   transcripts" rule for owner↔companion whispers), with compaction at 80k reported tokens.
+4. Direction agreed Dec 15: one persistent shared history per binding (experiences plus conversation),
+   in the characters DB, compacted at 80k reported tokens. This reverses the port plan's "no
+   transcripts" rule for owner↔companion whispers. Still open: whether the 80k threshold is right.
 5. Fallback on timeout: silence or a fixed line.
+6. Other real players in the journal: by name, or by race and class only (proposed).
+7. Personality: generated once by the model from a random trait draw, kept with the character across
+   bindings, editable by operators only (proposed).
