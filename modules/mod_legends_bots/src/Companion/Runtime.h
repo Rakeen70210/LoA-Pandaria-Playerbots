@@ -112,10 +112,11 @@ public:
         HaveRoles = HaveStorage && Installed("CompanionRole") && roles && roles->Fetch()[0].GetUInt64() == 1;
         auto chat = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('legends_companion_chat','legends_companion_persona','legends_companion_journal',"
-            "'legends_companion_seen','legends_companion_chat_line','legends_companion_chat_summary')");
+            "'legends_companion_seen','legends_companion_chat_line','legends_companion_chat_summary',"
+            "'legends_companion_lookup')");
         // The tables stay when the storage switch is turned off (no-op uninstall), and their rows
         // still hold the binding epoch in place, so `forget` clears them whenever they exist.
-        ChatTables = HaveStorage && chat && chat->Fetch()[0].GetUInt64() == 6;
+        ChatTables = HaveStorage && chat && chat->Fetch()[0].GetUInt64() == 7;
         HaveChatStorage = ChatTables && Installed("CompanionChat");
         {
             std::lock_guard<std::mutex> lock(EventsMutex);

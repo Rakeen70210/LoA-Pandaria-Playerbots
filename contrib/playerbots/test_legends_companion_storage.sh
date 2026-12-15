@@ -51,12 +51,13 @@ chat_rows() {
                VALUES ($1,$2,10,'Owner',1,'whisper',1,'hi','hello');
            INSERT INTO legends_companion_chat_summary(generation,memory_epoch,journey,personal) VALUES ($1,$2,'j','p');
            INSERT INTO legends_companion_chat(scene,seq,generation,memory_epoch,bot_guid,speaker_guid,speaker_name,owner_speaking,channel,private,text,context)
-               VALUES ($3,0,$1,$2,20,10,'Owner',1,'whisper',1,'hi','{}')"
+               VALUES ($3,0,$1,$2,20,10,'Owner',1,'whisper',1,'hi','{}');
+           INSERT INTO legends_companion_lookup(chat_id,kind,query) VALUES (LAST_INSERT_ID(),'spell','Ice Block')"
 }
 chat_count() {
     query 'SELECT (SELECT COUNT(*) FROM legends_companion_journal)+(SELECT COUNT(*) FROM legends_companion_seen)+
            (SELECT COUNT(*) FROM legends_companion_chat_line)+(SELECT COUNT(*) FROM legends_companion_chat_summary)+
-           (SELECT COUNT(*) FROM legends_companion_chat)'
+           (SELECT COUNT(*) FROM legends_companion_chat)+(SELECT COUNT(*) FROM legends_companion_lookup)'
 }
 "${server[@]}" --initialize-insecure >"$work/init.log" 2>&1 || { tail -25 "$work/init.log" >&2; exit 1; }
 start
@@ -102,10 +103,12 @@ must_fail 3819 "INSERT INTO legends_companion_journal(generation,memory_epoch,ki
 must_fail 3819 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,1,12,'x')"
 must_fail 1452 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,2,1,'x')"
 chat_rows "$generation" 1 100
-[[ $(chat_count) == 5 ]]
+[[ $(chat_count) == 6 ]]
 must_fail 1062 "INSERT INTO legends_companion_chat(scene,seq,generation,memory_epoch,bot_guid,speaker_guid,speaker_name,owner_speaking,channel,private,text,context)
     VALUES (100,0,$generation,1,20,10,'Owner',1,'say',0,'again','{}')"
 must_fail 3819 "UPDATE legends_companion_chat SET state=4"
+must_fail 3819 "UPDATE legends_companion_lookup SET state=3"
+must_fail 1452 "INSERT INTO legends_companion_lookup(chat_id,kind) VALUES (999999,'next')"
 for _ in 1 2; do
     for migration in CompanionChat CompanionRole CompanionMemory Companion; do
         "${client[@]}" companion_fixture < "$sql/$migration/uninstall.sql"
@@ -119,7 +122,7 @@ start
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 1 ]]
 [[ $(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20') == "$generation" ]]
 [[ $(query "SELECT role FROM legends_companion_role WHERE generation=$generation") == 3 ]]
-[[ $(chat_count) == 5 ]]
+[[ $(chat_count) == 6 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_persona') == 2 ]]
 # Chat history holds the epoch in place: forget must delete it in the same transaction.
 must_fail 1451 "START TRANSACTION; DELETE FROM legends_companion_milestone WHERE generation=$generation;
@@ -142,7 +145,7 @@ query "INSERT INTO legends_companion_chat_summary (generation,memory_epoch,journ
 [[ $(chat_count) == 0 ]]
 must_fail 1452 "INSERT INTO legends_companion_journal(generation,memory_epoch,kind,text) VALUES ($generation,1,2,'stale')"
 chat_rows "$generation" 2 101
-[[ $(chat_count) == 5 ]]
+[[ $(chat_count) == 6 ]]
 must_fail 1452 "$record ($generation,1,0,1,'stale-after-forget',10)"
 query "$record ($generation,2,0,2,'boss-a',21)"
 query "DELETE FROM legends_companion_binding WHERE owner_guid=$owner AND generation=$generation;

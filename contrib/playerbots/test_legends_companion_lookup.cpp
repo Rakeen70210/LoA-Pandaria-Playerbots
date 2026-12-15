@@ -1,0 +1,86 @@
+// g++ -std=c++17 -Wall -Wextra -o /tmp/test_legends_companion_lookup contrib/playerbots/test_legends_companion_lookup.cpp
+#include "../../modules/mod_legends_bots/src/Companion/Lookup.h"
+
+#include <cassert>
+#include <cstdio>
+#include <string>
+
+namespace L = LegendsBots::Companion::Lookup;
+
+int main()
+{
+    // Kinds the bridge may send; only the first five need a name.
+    assert(L::ParseAsk("spell") == L::Ask::Spell);
+    assert(L::ParseAsk("my_gear") == L::Ask::MyGear);
+    assert(!L::ParseAsk("SPELL"));
+    assert(!L::ParseAsk("drop table"));
+    assert(L::NeedsName(L::Ask::Zone) && !L::NeedsName(L::Ask::Next));
+    assert(L::ValidQuery(L::Ask::Spell, "Ice Block"));
+    assert(!L::ValidQuery(L::Ask::Spell, "  "));
+    assert(!L::ValidQuery(L::Ask::Item, "|cff0070dd|Hitem:2589|h[Linen]|h|r"));
+    assert(!L::ValidQuery(L::Ask::Npc, "line\nbreak"));
+    assert(!L::ValidQuery(L::Ask::Quest, std::string(101, 'a')));
+    assert(L::ValidQuery(L::Ask::Next, ""));
+
+    // Names as people type them.
+    assert(L::Key("Kardris' Toxic Totem") == "kardris toxic totem");
+    assert(L::Key("kardris\xE2\x80\x99 toxic  totem") == "kardris toxic totem");
+    assert(L::Key("Gina Mudclaw <The Tillers Quartermaster>") == "gina mudclaw the tillers quartermaster");
+    assert(L::Key("Lor'themar") == "lorthemar");
+    assert(L::Key("Hogger's Claw") == "hogger claw");
+    assert(L::Key("Kardris\xE2\x80\x99s Totem") == "kardris totem");
+    assert(L::Key("Shado-Pan") == "shado pan");
+    auto const query = L::Words("the Tillers quartermaster");
+    assert(L::Score(query, "The Tillers Quartermaster") == 0u);
+    assert(L::Score(L::Words("tillers quartermaster"), "The Tillers Quartermaster").value() > 0u);
+    assert(!L::Score(L::Words("tillers vendor"), "The Tillers Quartermaster"));
+    assert(!L::Score(L::Words("the"), "The Tillers"));
+    // Closer names score lower (better).
+    auto const block = L::Words("ice block");
+    assert(*L::Score(block, "Ice Block") < *L::Score(block, "Glyph of Ice Block"));
+    assert(*L::Score(L::Words("where is hogger"), "Hogger") < *L::Score(L::Words("hogger"), "Hogger's Claw"));
+
+    // Numbers, distances, directions.
+    assert(L::Duration(0) == "none");
+    assert(L::Duration(1500) == "1.5 sec");
+    assert(L::Duration(10000) == "10 sec");
+    assert(L::Duration(300000) == "5 min");
+    assert(L::Duration(90000) == "1.5 min");
+    assert(L::Duration(3600000) == "1 hour");
+    assert(L::Duration(5400000) == "1.5 hours");
+    assert(std::string(L::Direction(0, 0, 10, 0)) == "north");
+    assert(std::string(L::Direction(0, 0, 0, 10)) == "west");
+    assert(std::string(L::Direction(0, 0, 0, -10)) == "east");
+    assert(std::string(L::Direction(0, 0, -10, -10)) == "south-east");
+    assert(std::string(L::Direction(0, 0, 10, 10)) == "north-west");
+    assert(L::Away(0, 0, 5, 5) == "right here");
+    assert(L::Away(0, 0, 41, 0) == "about 40 yards north");
+    assert(L::Away(0, 0, 0, -1234) == "about 1230 yards east");
+    assert(L::MapPoint(53.24f, 51.56f) == "53.2, 51.6");
+
+    // Quest level band ignores scaled quests and outliers.
+    assert(L::LevelBand({}) == "");
+    assert(L::LevelBand({-1, 0}) == "");
+    assert(L::LevelBand({87, 87, 87, 88, 88, 88, 87, 88, 60, 90}) == "87-88");
+    assert(L::LevelBand({10}) == "10");
+
+    assert(L::List({}) == "");
+    assert(L::List({"a"}) == "a");
+    assert(L::List({"a", "b"}) == "a and b");
+    assert(L::List({"a", "b", "c"}) == "a, b and c");
+    assert(L::List({"a", "b", "c", "d", "e"}) == "a, b, c and 2 more");
+
+    std::string const longText = "First sentence here. Second sentence is much longer than the first one is.";
+    assert(L::Clip(longText, 200) == longText);
+    assert(L::Clip(longText, 40) == "First sentence here. ...");
+    std::string const utf = "Caf\xC3\xA9 caf\xC3\xA9 caf\xC3\xA9 caf\xC3\xA9";
+    std::string const clipped = L::Clip(utf, 9);
+    assert(clipped.find("\xC3 ") == std::string::npos);
+
+    assert(L::Gain(112.0f, 100.0f) == "+12%");
+    assert(L::Gain(97.0f, 100.0f) == "-3%");
+    assert(L::Gain(50.0f, 0.0f) == "new");
+
+    std::puts("companion lookup policy: ok");
+    return 0;
+}

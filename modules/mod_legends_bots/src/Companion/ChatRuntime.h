@@ -17,6 +17,7 @@
 // world thread after the map update.
 
 #include "Journal.h"
+#include "LookupRuntime.h"
 #include "Runtime.h"
 #include "Talk.h"
 
@@ -45,7 +46,7 @@ namespace LegendsBots::Companion
 class Chat
 {
 public:
-    explicit Chat(Runtime& companions) : Companions(companions) { }
+    explicit Chat(Runtime& companions) : Companions(companions), Facts(companions) { }
 
     // World thread.
     void Configure(bool enabled)
@@ -62,14 +63,16 @@ public:
                 sConfigMgr->GetIntDefault("LegendsBots.CompanionChat.CooldownMs", 3000), 0, 600000)),
             uint32(std::clamp<int32>(sConfigMgr->GetIntDefault("LegendsBots.CompanionChat.HourlyLimit", 60), 1, 10000)),
             uint32(std::clamp<int32>(sConfigMgr->GetIntDefault("LegendsBots.CompanionChat.GlobalLimit", 32), 1, 1000))});
+        Facts.Configure(ChatSwitch);
         std::lock_guard<std::mutex> lock(InboxMutex);
         if (!ChatSwitch)
             Heard.clear();
         if (!JournalSwitch)
             Happenings.clear();
         char const* storage = Companions.HaveChat() ? "" : " (CompanionChat storage not installed: inactive)";
-        TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat %s, journal %s%s", ChatSwitch ? "enabled" : "disabled",
-            JournalSwitch ? "enabled" : "disabled", (ChatSwitch || JournalSwitch) ? storage : "");
+        TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat %s (realm lookups %s), journal %s%s",
+            ChatSwitch ? "enabled" : "disabled", Facts.On() ? "on" : "off", JournalSwitch ? "enabled" : "disabled",
+            (ChatSwitch || JournalSwitch) ? storage : "");
     }
 
     // World thread, after Runtime::Startup.
@@ -84,6 +87,8 @@ public:
             CharacterDatabase.DirectExecute("DELETE FROM legends_companion_chat"); // nobody waits for these any more
         TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat storage %s, %u chat trigger names",
             Companions.HaveChat() ? "installed" : "missing", uint32(Triggers.size()));
+        if (Companions.HaveChat())
+            Facts.Startup();
     }
 
     // Conversation claim (ChatTextHandlers::Conversation): true when a real player's
@@ -228,6 +233,8 @@ public:
             NextPoll = now + std::chrono::milliseconds(500);
             Poll(now);
         }
+        // Realm lookups for answers being written; their own poll and queries are asynchronous.
+        Facts.Update(!Scenes.empty() && Companions.HaveChat());
     }
 
 private:
@@ -484,9 +491,19 @@ private:
         scene.group = line.group;
         scene.guild = line.guild;
         scene.channel = line.channel;
-        scene.deadline = now + Timeout + std::chrono::milliseconds(Timeout.count() / 2) * (order.size() - 1);
         for (std::size_t index : order)
             scene.members.push_back(candidates[index]);
+        // Each answer's time from now: later companions wait for earlier ones, and a companion whose
+        // personality the bridge has not written yet gets as long again for that first.
+        std::vector<int64> within;
+        int64 extra = 0;
+        for (std::size_t seq = 0; seq < scene.members.size(); ++seq)
+        {
+            if (!HasPersona(scene.members[seq].pair.binding.bot.GetCounter()))
+                extra += Timeout.count();
+            within.push_back(Timeout.count() + Timeout.count() / 2 * int64(seq) + extra);
+        }
+        scene.deadline = now + std::chrono::milliseconds(within.back());
         uint64 const id = ++NextScene;
 
         std::vector<std::string> names;
@@ -507,7 +524,7 @@ private:
         for (std::size_t seq = 0; seq < scene.members.size(); ++seq)
         {
             Member const& member = scene.members[seq];
-            std::string context = Context(*speaker, member, label, audience, names, seq);
+            std::string context = Context(*speaker, member, label, audience, names, seq, within[seq]);
             CharacterDatabase.EscapeString(context);
             bool const owned = member.pair.owner == speaker->GetGUID();
             tx->PAppend("INSERT INTO legends_companion_chat (scene,seq,generation,memory_epoch,bot_guid,speaker_guid,"
@@ -522,6 +539,17 @@ private:
         CharacterDatabase.CommitTransaction(tx);
         Limits.Start(speaker->GetGUID().GetRawValue(), now);
         Scenes.emplace(id, std::move(scene));
+    }
+
+    // The bridge writes a companion's personality before its first answer; until then that takes longer.
+    bool HasPersona(uint32 bot)
+    {
+        if (Personas.count(bot))
+            return true;
+        if (!CharacterDatabase.PQuery("SELECT 1 FROM legends_companion_persona WHERE bot_guid=%u", bot))
+            return false;
+        Personas.insert(bot);
+        return true;
     }
 
     void Poll(Clock::time_point now)
@@ -698,7 +726,7 @@ private:
     }
 
     std::string Context(Player& speaker, Member const& member, std::string const& channel,
-        std::vector<std::string> const& audience, std::vector<std::string> const& scene, std::size_t position) const
+        std::vector<std::string> const& audience, std::vector<std::string> const& scene, std::size_t position, int64 within) const
     {
         Player* owner = ObjectAccessor::FindConnectedPlayer(member.pair.owner);
         Player* bot = owner ? Runtime::Managed(*owner, member.pair.binding.bot) : nullptr;
@@ -711,6 +739,9 @@ private:
             Json(Roles::RoleName(Companions.ChosenRole(member.pair.owner))));
         out += ",\"owner\":" + Person(*owner);
         out += ",\"speaker\":" + (speaker.GetGUID() == owner->GetGUID() ? std::string("\"owner\"") : Person(speaker));
+        out += ",\"lookups\":" + std::string(Facts.On() && speaker.GetGUID() == owner->GetGUID() ? "true" : "false");
+        // How long this answer may take from now before the scene gives up on it.
+        out += ",\"within\":" + std::to_string(within);
         out += ",\"channel\":" + Json(channel);
         out += ",\"audience\":[";
         for (std::size_t i = 0; i < audience.size(); ++i)
@@ -1014,6 +1045,7 @@ private:
     }
 
     Runtime& Companions;
+    Lookups Facts;                          // world thread
     std::atomic<bool> ChatSwitch{false};    // read by claims on other threads
     std::atomic<bool> JournalSwitch{false};
     std::atomic<bool> Strangers{true};
@@ -1024,6 +1056,7 @@ private:
     uint64 NextScene = 0;
     Clock::time_point NextPoll{};
     std::map<uint64, Scene> Scenes;     // world thread
+    std::unordered_set<uint32> Personas; // world thread: pool characters known to have a personality
     std::map<ObjectGuid, Trip> Trips;   // world thread, by owner
     std::mutex InboxMutex;
     std::deque<Line> Heard;             // InboxMutex

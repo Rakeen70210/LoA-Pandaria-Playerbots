@@ -89,8 +89,17 @@ LegendsBots.CompanionChat.CooldownMs = 3000
 LegendsBots.CompanionChat.HourlyLimit = 60
 # Scenes waiting for the bridge at once, realm-wide.
 LegendsBots.CompanionChat.GlobalLimit = 32
-# Give up on an answer after this long (plus half again for each later companion in a scene).
+# Give up on an answer after this long (plus half again for each later companion in a scene,
+# and as long again for a companion whose personality is not written yet). Web search in the
+# bridge needs about 9 s of it, so keep this at 20000 or more.
 LegendsBots.CompanionChat.TimeoutMs = 20000
+# Realm lookups: while answering its owner (never anyone else), a companion may ask the
+# realm's own data for facts: a spell, item, NPC, quest or zone by name (cooldowns, drops,
+# vendors, where someone stands, what a quest needs), and the owner's quest log, next
+# steps (nearest quests, zones and dungeons for their level) and gear upgrades by their
+# specialization's stat weights. Loot and spawn places come from world DB queries that
+# do not block the world. The bridge only falls back to web search after this.
+LegendsBots.CompanionChat.Lookups = 1
 
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.

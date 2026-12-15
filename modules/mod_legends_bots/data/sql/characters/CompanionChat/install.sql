@@ -113,3 +113,21 @@ CREATE TABLE IF NOT EXISTS `legends_companion_chat_summary` (
     CONSTRAINT `fk_legends_summary_binding` FOREIGN KEY (`generation`, `memory_epoch`)
         REFERENCES `legends_companion_binding` (`generation`, `memory_epoch`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Realm lookups: facts the bridge asks the world for while writing an answer to the
+-- owner (a spell, item, NPC, quest or zone by name, or the owner's quests, next steps
+-- and gear). Tied to the chat row being answered; gone when that row is.
+CREATE TABLE IF NOT EXISTS `legends_companion_lookup` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `chat_id` BIGINT UNSIGNED NOT NULL,
+    `kind` VARCHAR(16) NOT NULL COMMENT 'spell, item, npc, quest, zone, my_quests, next or my_gear',
+    `query` VARCHAR(100) NOT NULL DEFAULT '',
+    `state` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 pending, 1 answered, 2 refused',
+    `result` TEXT NULL,
+    `created_at` TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (`id`),
+    KEY `ix_legends_lookup_state` (`state`, `id`),
+    CONSTRAINT `ck_legends_lookup_state` CHECK (`state` <= 2),
+    CONSTRAINT `fk_legends_lookup_chat` FOREIGN KEY (`chat_id`)
+        REFERENCES `legends_companion_chat` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
