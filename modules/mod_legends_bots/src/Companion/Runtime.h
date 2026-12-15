@@ -2,6 +2,7 @@
 #define LOA_LEGENDS_COMPANION_RUNTIME_H
 
 #include "../Guide/Runtime.h"
+#include "Roles.h"
 #include "Upkeep.h"
 
 #include "AccountMgr.h"
@@ -11,24 +12,28 @@
 #include "Config.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
+#include "DBCStores.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "Item.h"
 #include "Log.h"
 #include "ModuleContent.h"
 #include "ObjectAccessor.h"
+#include "Opcodes.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotRepository.h"
 #include "Playerbots.h"
 #include "ScriptMgr.h"
 #include "ServiceBotAccount.h"
 #include "World.h"
+#include "WorldPacket.h"
 #include "WorldSession.h"
 
 #include <algorithm>
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <set>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -73,6 +78,7 @@ public:
         GuideEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.Guide", false);
         CatchUpEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionCatchUp", false);
         UpkeepEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionUpkeep", false);
+        RolesEnabled = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionRoles", false);
         bool const memory = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
         std::lock_guard<std::mutex> lock(EventsMutex);
         RecordMemory = memory && HaveMemory;
@@ -94,6 +100,9 @@ public:
             "AND table_name='legends_companion_milestone'");
         HaveMemory = HaveStorage && Installed("CompanionMemory") &&
             history && history->Fetch()[0].GetUInt64() == 1;
+        auto roles = CharacterDatabase.Query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            "AND table_name='legends_companion_role'");
+        HaveRoles = HaveStorage && Installed("CompanionRole") && roles && roles->Fetch()[0].GetUInt64() == 1;
         {
             std::lock_guard<std::mutex> lock(EventsMutex);
             RecordMemory = Enabled && HaveMemory && sConfigMgr->GetBoolDefault("LegendsBots.CompanionMemory", false);
@@ -111,10 +120,16 @@ public:
         if (verb == "guide" || verb.substr(0, 6) == "guide ")
             return GuideCommand(chat, *owner, verb.size() > 6 ? verb.substr(6) : std::string_view{});
 
-        if (verb != "bind" && verb != "status" && verb != "summon" && verb != "dismiss" &&
+        // Class and role choice (Roles.h) only when LegendsBots.CompanionRoles is on;
+        // otherwise the commands are exactly the plain ones.
+        bool const bindChoice = RolesEnabled && verb.substr(0, 5) == "bind ";
+        bool const roleVerb = RolesEnabled && (verb == "role" || verb.substr(0, 5) == "role ");
+        if (verb != "bind" && !bindChoice && !roleVerb && verb != "status" && verb != "summon" && verb != "dismiss" &&
             verb != "release" && verb != "release confirm" && verb != "memory" &&
             verb != "forget" && verb != "forget confirm")
-            return Reply(chat, "Usage: .legends companion bind|status|summon|dismiss|release|memory|forget");
+            return Reply(chat, RolesEnabled ?
+                "Usage: .legends companion bind [class] [tank|healer|damage]|status|summon|dismiss|role|release|memory|forget" :
+                "Usage: .legends companion bind|status|summon|dismiss|release|memory|forget");
 
         ObjectGuid const guid = owner->GetGUID();
         auto const now = Clock::now();
@@ -122,13 +137,27 @@ public:
             return Reply(chat, "Please wait before using another companion command.");
         Cooldowns.emplace(guid, now + 1s);
         auto binding = Find(*owner);
-        if (verb == "bind")
+        if (verb == "bind" || bindChoice)
         {
             if (binding)
                 return Reply(chat, "This character already has a bound companion.");
             if (!PlayerbotHolder::CanStartServiceBot(*owner))
                 return Reply(chat, "Bind outdoors, out of combat, solo or leading a normal party with space.");
-            return Bind(chat, *owner);
+            Roles::Choice choice;
+            if (bindChoice)
+            {
+                choice = Roles::Parse(verb.substr(5));
+                if (!choice.ok)
+                    return Reply(chat, "Usage: .legends companion bind [class] [tank|healer|damage]");
+                if (choice.role != Roles::Role::Any && !HaveRoles)
+                    return Reply(chat, "Choosing a companion role is unavailable.");
+                if (choice.cls && !Roles::CanFill(Specs(choice.cls), choice.role))
+                {
+                    chat.PSendSysMessage("A %s cannot be a %s.", Roles::ClassName(choice.cls), Roles::RoleName(choice.role));
+                    return true;
+                }
+            }
+            return Bind(chat, *owner, choice);
         }
         if (!binding)
             return Reply(chat, "No companion is bound to this character.");
@@ -137,10 +166,15 @@ public:
             std::string name;
             if (!sCharacterCache->GetCharacterNameByGuid(binding->bot, name))
                 return Reply(chat, "Your bound companion is unavailable.");
-            chat.PSendSysMessage("Companion: %s (%s).", name.c_str(), Managed(*owner, binding->bot) ? "active" :
+            Player* bot = Managed(*owner, binding->bot);
+            chat.PSendSysMessage("Companion: %s (%s).", name.c_str(), bot ? "active" :
                 Pending.count(guid) ? "summoning" : "dismissed");
+            if (RolesEnabled)
+                Describe(chat, *binding, bot);
             return true;
         }
+        if (roleVerb)
+            return RoleCommand(chat, *owner, *binding, verb.size() > 5 ? verb.substr(5) : std::string_view{});
         if (verb == "summon")
             return Summon(chat, *owner, *binding);
         if (verb == "dismiss" || verb == "release confirm")
@@ -286,13 +320,16 @@ private:
         return manager ? manager->GetPlayerBot(bot) : nullptr;
     }
 
-    bool Bind(ChatHandler& chat, Player& owner)
+    bool Bind(ChatHandler& chat, Player& owner, Roles::Choice const& choice)
     {
         // Visit the full pool in random order. Filtering faction and service-account
         // eligibility below makes the first eligible bot a random draw, without a
         // pre-filter limit that could hide eligible bots on a large mixed roster.
         // Unique indexes settle concurrent claims; a lost claim tries the next bot.
-        auto pool = CharacterDatabase.Query("SELECT c.guid,c.account,c.race FROM legends_companion_pool p "
+        // A class or role choice only narrows the same draw.
+        bool const chosen = choice.cls || choice.role != Roles::Role::Any;
+        std::set<uint8> free; // eligible classes, named when the choice finds none
+        auto pool = CharacterDatabase.Query("SELECT c.guid,c.account,c.race,c.class FROM legends_companion_pool p "
             "JOIN characters c ON c.guid=p.bot_guid LEFT JOIN legends_companion_binding b ON b.bot_guid=p.bot_guid "
             "WHERE b.bot_guid IS NULL AND c.account<>0 AND c.deleteDate IS NULL AND c.online=0 ORDER BY RAND()");
         if (pool)
@@ -301,21 +338,161 @@ private:
             {
                 Field* fields = pool->Fetch();
                 uint32 const bot = fields[0].GetUInt32();
+                uint8 const cls = fields[3].GetUInt8();
                 std::string account;
                 if (Player::TeamForRace(fields[2].GetUInt8()) != owner.GetTeam() ||
                     !AccountMgr::GetName(fields[1].GetUInt32(), account) || !ServiceBotAccount::IsReserved(account) ||
                     ObjectAccessor::FindConnectedPlayer(ObjectGuid(HighGuid::Player, bot)))
+                    continue;
+                free.insert(cls);
+                if (chosen && ((choice.cls && cls != choice.cls) || !Roles::CanFill(Specs(cls), choice.role)))
                     continue;
                 CharacterDatabase.DirectPExecute("INSERT IGNORE INTO legends_companion_binding(owner_guid,bot_guid) "
                     "SELECT o.guid,p.bot_guid FROM legends_companion_pool p JOIN characters c ON c.guid=p.bot_guid "
                     "JOIN characters o ON o.guid=%u WHERE o.account=%u AND o.deleteDate IS NULL AND p.bot_guid=%u "
                     "AND c.account=%u AND c.deleteDate IS NULL AND c.online=0",
                     owner.GetGUID().GetCounter(), owner.GetSession()->GetAccountId(), bot, fields[1].GetUInt32());
-                if (Find(owner))
+                auto const bound = Find(owner);
+                if (!bound)
+                    continue;
+                if (!chosen)
                     return Reply(chat, "Companion bound. Use .legends companion status or summon.");
+                std::string name;
+                sCharacterCache->GetCharacterNameByGuid(bound->bot, name);
+                if (choice.role != Roles::Role::Any && !SaveRole(owner, bound->generation, choice.role))
+                {
+                    chat.PSendSysMessage("Companion bound: %s, %s. Its role could not be saved; use .legends companion role.",
+                        name.c_str(), Roles::ClassName(cls));
+                    return true;
+                }
+                chat.PSendSysMessage("Companion bound: %s, %s, role %s. Use .legends companion status or summon.",
+                    name.c_str(), Roles::ClassName(cls), Roles::RoleName(choice.role));
+                return true;
             } while (pool->NextRow());
         }
-        return Reply(chat, "No eligible companion could be claimed.");
+        if (!chosen)
+            return Reply(chat, "No eligible companion could be claimed.");
+        std::string wanted = choice.cls ? Roles::ClassName(choice.cls) : "";
+        if (choice.role != Roles::Role::Any)
+            wanted += std::string(wanted.empty() ? "" : " ") + Roles::RoleName(choice.role);
+        std::string available;
+        for (uint8 cls : free)
+            available += std::string(available.empty() ? "" : ", ") + Roles::ClassName(cls);
+        chat.PSendSysMessage("No free %s companion for your faction. Free now: %s.", wanted.c_str(),
+            available.empty() ? "none" : available.c_str());
+        return true;
+    }
+
+    // The class's specializations with their roles and AiPlayerbot.RandomClassSpecProb weights.
+    static std::vector<Roles::Spec> Specs(uint8 cls)
+    {
+        std::vector<Roles::Spec> specs;
+        if (cls >= MAX_CLASSES)
+            return specs;
+        for (uint32 i = 0; i < sChrSpecializationStore.GetNumRows(); ++i)
+        {
+            ChrSpecializationEntry const* spec = sChrSpecializationStore.LookupEntry(i);
+            if (spec && spec->classId == cls && spec->TabPage < PlayerbotAIConfig::MAX_SPECNO)
+                specs.push_back({spec->TabPage, Roles::Role(Player::GetRoleForGroup(spec->Id)),
+                    sPlayerbotAIConfig->randomClassSpecProb[cls][spec->TabPage]});
+        }
+        return specs;
+    }
+
+    static char const* SpecName(uint32 specId)
+    {
+        ChrSpecializationEntry const* spec = specId ? sChrSpecializationStore.LookupEntry(specId) : nullptr;
+        return spec && spec->Name && *spec->Name ? spec->Name : "no specialization";
+    }
+
+    Roles::Role LoadRole(uint64 generation) const
+    {
+        if (!HaveRoles)
+            return Roles::Role::Any;
+        auto result = CharacterDatabase.PQuery("SELECT role FROM legends_companion_role WHERE generation=" UI64FMTD, generation);
+        uint8 const role = result ? result->Fetch()[0].GetUInt8() : 0;
+        return role <= uint8(Roles::Role::Tank) ? Roles::Role(role) : Roles::Role::Any;
+    }
+
+    // Any removes the row. The binding must still be the owner's.
+    bool SaveRole(Player& owner, uint64 generation, Roles::Role role)
+    {
+        if (role == Roles::Role::Any)
+            CharacterDatabase.DirectPExecute("DELETE FROM legends_companion_role WHERE generation=" UI64FMTD, generation);
+        else
+            CharacterDatabase.DirectPExecute("INSERT INTO legends_companion_role(generation,role) SELECT generation,%u "
+                "FROM legends_companion_binding WHERE generation=" UI64FMTD " AND owner_guid=%u ON DUPLICATE KEY UPDATE role=%u",
+                uint32(role), generation, owner.GetGUID().GetCounter(), uint32(role));
+        return LoadRole(generation) == role;
+    }
+
+    void Describe(ChatHandler& chat, Binding const& binding, Player* bot) const
+    {
+        CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByGuid(binding.bot);
+        if (!entry)
+            return;
+        auto const role = Roles::RoleName(LoadRole(binding.generation));
+        if (bot)
+            chat.PSendSysMessage("Level %u %s, %s, role %s.", uint32(bot->GetLevel()), Roles::ClassName(entry->Class),
+                SpecName(uint32(bot->GetSpecialization())), role);
+        else
+            chat.PSendSysMessage("Level %u %s, role %s.", StoredLevel(binding.bot, entry->Level), Roles::ClassName(entry->Class),
+                role);
+    }
+
+    // The character cache does not follow level changes; read an offline companion's saved level.
+    static uint32 StoredLevel(ObjectGuid bot, uint32 fallback)
+    {
+        auto result = CharacterDatabase.PQuery("SELECT level FROM characters WHERE guid=%u", bot.GetCounter());
+        return result ? uint32(result->Fetch()[0].GetUInt8()) : fallback;
+    }
+
+    bool RoleCommand(ChatHandler& chat, Player& owner, Binding const& binding, std::string_view text)
+    {
+        if (!HaveRoles)
+            return Reply(chat, "Choosing a companion role is unavailable.");
+        CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByGuid(binding.bot);
+        if (!entry)
+            return Reply(chat, "Your bound companion is unavailable.");
+        std::string word(text);
+        word.erase(0, word.find_first_not_of(' '));
+        word.erase(word.find_last_not_of(' ') + 1);
+        std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        if (word.empty())
+        {
+            chat.PSendSysMessage("Companion role: %s. Use .legends companion role tank|healer|damage|any.",
+                Roles::RoleName(LoadRole(binding.generation)));
+            return true;
+        }
+        Roles::Role role;
+        if (!Roles::ParseRole(word, role))
+            return Reply(chat, "Usage: .legends companion role tank|healer|damage|any");
+        if (!Roles::CanFill(Specs(entry->Class), role))
+        {
+            chat.PSendSysMessage("A %s cannot be a %s.", Roles::ClassName(entry->Class), Roles::RoleName(role));
+            return true;
+        }
+        if (!SaveRole(owner, binding.generation, role))
+            return Reply(chat, "The companion role could not be saved.");
+        if (auto care = Cares.find(owner.GetGUID()); care != Cares.end())
+        {
+            care->second.role = role;
+            care->second.roleTried = Roles::Role::Any;
+        }
+        Player* bot = Managed(owner, binding.bot);
+        uint32 const level = bot ? bot->GetLevel() : StoredLevel(binding.bot, entry->Level);
+        if (role == Roles::Role::Any)
+            return Reply(chat, "Companion role cleared. It keeps its current specialization.");
+        if (level < Roles::SpecLevel)
+            chat.PSendSysMessage("Companion role set to %s. It takes it up at level %u.", Roles::RoleName(role), Roles::SpecLevel);
+        else if (bot && Roles::Role(Player::GetRoleForGroup(uint32(bot->GetSpecialization()))) == role)
+            chat.PSendSysMessage("Companion role set to %s. Its specialization already plays it.", Roles::RoleName(role));
+        else if (bot)
+            chat.PSendSysMessage("Companion role set to %s. It switches once you are both out of combat.", Roles::RoleName(role));
+        else
+            chat.PSendSysMessage("Companion role set to %s. It switches when summoned, once you are both out of combat.",
+                Roles::RoleName(role));
+        return true;
     }
 
     bool Summon(ChatHandler& chat, Player& owner, Binding binding)
@@ -343,7 +520,9 @@ private:
                 Pending.erase(it);
                 if (valid)
                 {
-                    Cares.insert_or_assign(guid, Care{});
+                    Care care;
+                    care.role = LoadRole(rechecked->generation);
+                    Cares.insert_or_assign(guid, care);
                     std::lock_guard<std::mutex> lock(EventsMutex);
                     Active.insert_or_assign(guid, *rechecked);
                 }
@@ -453,7 +632,7 @@ private:
 
     void Maintain()
     {
-        if (!CatchUpEnabled && !UpkeepEnabled)
+        if (!CatchUpEnabled && !UpkeepEnabled && !RolesEnabled)
             return;
         uint32 const maxLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
         std::vector<std::pair<ObjectGuid, ObjectGuid>> pairs;
@@ -468,18 +647,39 @@ private:
             if (!ai || ai->GetMaster() != owner || care == Cares.end() || !Settled(*owner) || !Settled(*bot) ||
                 !owner->IsInMap(bot))
                 continue;
+            Roles::Role const role = RolesEnabled ? care->second.role : Roles::Role::Any;
+            Roles::Role const playing = Roles::Role(Player::GetRoleForGroup(uint32(bot->GetSpecialization())));
             Upkeep::State const state{std::min<uint32>(owner->GetLevel(), maxLevel), bot->GetLevel(),
-                care->second.maintained, care->second.attempted};
+                care->second.maintained, care->second.attempted,
+                Roles::NeedsSpec(role, playing, bot->GetLevel()) && care->second.roleTried != role};
             switch (Upkeep::Next(CatchUpEnabled, UpkeepEnabled, state))
             {
                 case Upkeep::Step::CatchUp:
                     care->second.attempted = state.owner;
-                    CatchUp(*owner, *bot, state.owner);
+                    CatchUp(*owner, *bot, state.owner, role);
                     break;
+                case Upkeep::Step::Respec:
+                {
+                    care->second.roleTried = role;
+                    uint32 const before = uint32(bot->GetSpecialization());
+                    BotFactory factory(bot, bot->GetLevel());
+                    Learn(*bot, factory, role);
+                    uint32 const after = uint32(bot->GetSpecialization());
+                    TC_LOG_INFO("server.legends", "Companion %s (%u) role %s at level %u for owner %u: spec %u->%u.",
+                        bot->GetName().c_str(), botGuid.GetCounter(), Roles::RoleName(role), bot->GetLevel(),
+                        guid.GetCounter(), before, after);
+                    if (after != before)
+                    {
+                        bot->SaveToDB(false);
+                        ChatHandler(owner->GetSession()).PSendSysMessage("Your companion %s now plays %s (%s).",
+                            bot->GetName().c_str(), SpecName(after), Roles::RoleName(role));
+                    }
+                    break;
+                }
                 case Upkeep::Step::Upkeep:
                 {
                     BotFactory factory(bot, bot->GetLevel());
-                    Learn(*bot, factory);
+                    Learn(*bot, factory, role);
                     TC_LOG_INFO("server.legends", "Companion %s (%u) upkeep at level %u for owner %u.", bot->GetName().c_str(),
                         botGuid.GetCounter(), bot->GetLevel(), guid.GetCounter());
                     break;
@@ -494,10 +694,11 @@ private:
 
     // Spells, talents, glyphs, riding and pet for the current level. Idempotent:
     // a chosen spec, talent tier or glyph stays. When the spec changes (first
-    // pick at level 10) the strategies are rebuilt for the new role.
-    static void Learn(Player& bot, BotFactory& factory)
+    // pick at level 10, or a chosen role) the strategies are rebuilt for it.
+    static void Learn(Player& bot, BotFactory& factory, Roles::Role role)
     {
         auto const spec = bot.GetSpecialization();
+        bool const respec = ApplyRole(bot, role) && spec != SPEC_NONE;
         factory.InitTalentsTree(false);
         if (bot.GetSpecialization() != spec)
             if (auto* ai = GET_PLAYERBOT_AI(&bot))
@@ -506,11 +707,38 @@ private:
                 ai->ResetStrategies(false);
             }
         factory.InitMountSpells();
-        factory.InitGlyphs(true);
+        factory.InitGlyphs(!respec); // the old specialization's glyphs go with it
         factory.InitPet();
     }
 
-    void CatchUp(Player& owner, Player& bot, uint32 target)
+    // Pick a specialization for the chosen role when the current one (or none)
+    // plays another. Talents are class-wide in 5.4.8 but the configured talent
+    // and glyph picks are per specialization, so a change resets them for
+    // InitTalentsTree and InitGlyphs to choose again. True when it changed.
+    static bool ApplyRole(Player& bot, Roles::Role role)
+    {
+        auto const playing = Roles::Role(Player::GetRoleForGroup(uint32(bot.GetSpecialization())));
+        if (!Roles::NeedsSpec(role, playing, bot.GetLevel()))
+            return false;
+        auto const specs = Specs(bot.GetClass());
+        unsigned const weight = Roles::Weight(specs, role);
+        int const tab = weight ? Roles::Pick(specs, role, urand(0, weight - 1)) : -1;
+        if (tab < 0)
+        {
+            TC_LOG_INFO("server.legends", "Companion %s (%u): no %s specialization for class %u.", bot.GetName().c_str(),
+                bot.GetGUID().GetCounter(), Roles::RoleName(role), uint32(bot.GetClass()));
+            return false;
+        }
+        if (bot.GetSpecialization() != SPEC_NONE)
+            bot.ResetTalents(true, true, true);
+        WorldPacket packet(CMSG_SET_PRIMARY_TALENT_TREE);
+        packet << uint32(tab);
+        bot.GetSession()->HandeSetTalentSpecialization(packet);
+        bot.ActivateSpec(0);
+        return Roles::Role(Player::GetRoleForGroup(uint32(bot.GetSpecialization()))) == role;
+    }
+
+    void CatchUp(Player& owner, Player& bot, uint32 target, Roles::Role role)
     {
         uint32 const before = bot.GetLevel();
         {
@@ -538,7 +766,7 @@ private:
         uint32 const quality = uint32(std::clamp<int32>(sPlayerbotAIConfig->autoGearQualityLimit,
             ITEM_QUALITY_NORMAL, ITEM_QUALITY_EPIC));
         BotFactory factory(&bot, target, quality, gearScore);
-        Learn(bot, factory);
+        Learn(bot, factory, role);
 
         uint32 worn = 0;
         auto keptSlots = [&bot, target, &worn]()
@@ -682,12 +910,16 @@ private:
     {
         uint32 maintained = 0;
         uint32 attempted = 0;
+        Roles::Role role = Roles::Role::Any;      // the binding's chosen role, loaded at summon
+        Roles::Role roleTried = Roles::Role::Any; // role this summon last tried to take up
     };
 
     bool Enabled = false;
     bool GuideEnabled = false;
     bool CatchUpEnabled = false;
     bool UpkeepEnabled = false;
+    bool RolesEnabled = false;
+    bool HaveRoles = false;
     std::map<ObjectGuid, Care> Cares; // world thread only, one entry per active summon
     ObjectGuid Raising;              // EventsMutex
     std::map<ObjectGuid, Guide::Session> Guides;

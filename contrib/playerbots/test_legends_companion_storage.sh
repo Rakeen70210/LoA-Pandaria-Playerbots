@@ -39,7 +39,7 @@ must_fail() {
     grep -q "ERROR $error " "$work/expected-error" || { tail -5 "$work/expected-error" >&2; exit 1; }
 }
 install_schema() {
-    for migration in Companion CompanionMemory; do
+    for migration in Companion CompanionMemory CompanionRole; do
         "${client[@]}" companion_fixture < "$sql/$migration/install.sql"
     done
 }
@@ -72,8 +72,15 @@ query "$record ($generation,1,0,1,'level-10',10)"
 must_fail 1062 "$record ($generation,1,1,1,'level-10',10)"
 must_fail 3819 "$record ($generation,1,64,1,'level-11',11)"
 must_fail 3819 "$record ($generation,1,1,4,'unsupported',0)"
+role="INSERT INTO legends_companion_role(generation,role) VALUES"
+query "$role ($generation,1)"
+must_fail 1062 "$role ($generation,3)"
+must_fail 3819 "$role ($((generation+1000)),0)"
+must_fail 3819 "UPDATE legends_companion_role SET role=4 WHERE generation=$generation"
+must_fail 1452 "$role ($((generation+1000)),2)"
+query "INSERT INTO legends_companion_role(generation,role) VALUES ($generation,3) ON DUPLICATE KEY UPDATE role=3"
 for _ in 1 2; do
-    for migration in CompanionMemory Companion; do
+    for migration in CompanionRole CompanionMemory Companion; do
         "${client[@]}" companion_fixture < "$sql/$migration/uninstall.sql"
     done
     install_schema
@@ -84,6 +91,7 @@ pid=''
 start
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 1 ]]
 [[ $(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20') == "$generation" ]]
+[[ $(query "SELECT role FROM legends_companion_role WHERE generation=$generation") == 3 ]]
 # A future forget operation must serialize on the binding and bump the epoch in
 # the same transaction as the delete. The old token must not admit late writes.
 query "START TRANSACTION; SELECT generation FROM legends_companion_binding WHERE generation=$generation FOR UPDATE;
@@ -94,17 +102,20 @@ query "$record ($generation,2,0,2,'boss-a',21)"
 query "DELETE FROM legends_companion_binding WHERE owner_guid=$owner AND generation=$generation;
        INSERT INTO legends_companion_binding(owner_guid,bot_guid) VALUES ($next_owner,20)"
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 0 ]]
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_role') == 0 ]]
 new_generation=$(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20')
 [[ $new_generation -gt $generation ]]
 must_fail 1452 "$record ($generation,2,0,2,'stale-after-release',21)"
-query "$record ($new_generation,1,0,3,'death-a',0); DELETE FROM characters WHERE guid=$next_owner"
+query "$record ($new_generation,1,0,3,'death-a',0); $role ($new_generation,2); DELETE FROM characters WHERE guid=$next_owner"
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_binding') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 0 ]]
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_role') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_pool') == 2 ]]
 query "INSERT INTO legends_companion_binding(owner_guid,bot_guid) VALUES ($owner,20)"
 soft_generation=$(query 'SELECT generation FROM legends_companion_binding WHERE bot_guid=20')
-query "$record ($soft_generation,1,0,3,'death-b',0); UPDATE characters SET account=0,deleteDate=UNIX_TIMESTAMP() WHERE guid=$owner;
+query "$record ($soft_generation,1,0,3,'death-b',0); $role ($soft_generation,1); UPDATE characters SET account=0,deleteDate=UNIX_TIMESTAMP() WHERE guid=$owner;
        UPDATE characters SET account=9,deleteDate=NULL WHERE guid=$owner"
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_binding') == 0 ]]
 [[ $(query 'SELECT COUNT(*) FROM legends_companion_milestone') == 0 ]]
-echo 'Companion storage: contention, caps, dedup, reinstall, restart, forget, release/rebind, hard-delete and soft-delete/restore checks passed.'
+[[ $(query 'SELECT COUNT(*) FROM legends_companion_role') == 0 ]]
+echo 'Companion storage: contention, caps, dedup, roles, reinstall, restart, forget, release/rebind, hard-delete and soft-delete/restore checks passed.'

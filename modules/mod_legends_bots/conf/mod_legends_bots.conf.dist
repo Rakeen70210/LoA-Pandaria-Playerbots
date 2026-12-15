@@ -24,8 +24,10 @@ LegendsBots.Conversation = 0
 
 # Character DB migrations (restart required). Turning these off preserves rows.
 # MySQL 8.0.29+ and the TRIGGER privilege are required for soft-delete cleanup.
+# CompanionRoleStorage adds the chosen-role table (needs CompanionStorage).
 LegendsBots.CompanionStorage = 0
 LegendsBots.CompanionMemoryStorage = 0
+LegendsBots.CompanionRoleStorage = 0
 
 # Runtime switches (reloadable), default off. Storage must have been loaded at
 # startup. Companions require LegendsBots.Enable and AiPlayerbot.Enabled; memory
@@ -45,6 +47,17 @@ LegendsBots.CompanionMemory = 0
 # companion's own level-ups; no gear. Neither switch ever lowers a level.
 LegendsBots.CompanionCatchUp = 0
 LegendsBots.CompanionUpkeep = 0
+
+# Class and role choice for bound companions. Reloadable, default off, requires
+# LegendsBots.Companion; roles also need CompanionRoleStorage loaded at startup.
+# `.legends companion bind [class] [tank|healer|damage]` claims a free companion of
+# that class, or of any class with a specialization for that role, and names the free
+# classes when none matches. `.legends companion role tank|healer|damage|any` changes
+# the role later. From level 10, once owner and companion are out of combat on the
+# same map, a companion whose specialization plays another role switches to one that
+# plays the chosen role (weighted by AiPlayerbot.RandomClassSpecProb) and relearns its
+# talents and glyphs. Gear is not changed. Off: the commands and status are unchanged.
+LegendsBots.CompanionRoles = 0
 
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.

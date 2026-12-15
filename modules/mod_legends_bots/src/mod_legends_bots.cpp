@@ -41,12 +41,15 @@ using namespace LegendsBots::Recruitment;
 LegendsBots::Companion::Runtime Companion;
 LegendsBots::DungeonClear::Runtime DungeonClear;
 
-// Both migrations preserve data when switched off.
+// The companion migrations preserve data when switched off.
 ModuleContentRegistrar const CompanionStorage({
     { "mod_legends_bots", "Companion", { "LegendsBots.CompanionStorage" }, false, ModuleContentDatabase::Characters },
     { "mod_legends_bots", "CompanionMemory", { "LegendsBots.CompanionStorage", "LegendsBots.CompanionMemoryStorage" }, false, ModuleContentDatabase::Characters },
-    // Last, so changing the routes never re-applies the companion migrations before it.
+    // After the two above, so changing the routes never re-applies the companion migrations before it.
     { "mod_legends_bots", "DungeonRoutes", { "LegendsBots.DungeonRoutes" }, false, ModuleContentDatabase::World },
+    // Last: switching roles on or off re-applies nothing else, and re-applying its
+    // CREATE TABLE IF NOT EXISTS (or no-op uninstall) after a route change is harmless.
+    { "mod_legends_bots", "CompanionRole", { "LegendsBots.CompanionStorage", "LegendsBots.CompanionRoleStorage" }, false, ModuleContentDatabase::Characters },
 });
 
 using Clock = std::chrono::steady_clock;

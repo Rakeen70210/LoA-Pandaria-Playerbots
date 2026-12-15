@@ -20,6 +20,7 @@ enum class Step
 {
     None,
     CatchUp,
+    Respec,
     Upkeep,
 };
 
@@ -29,15 +30,19 @@ struct State
     unsigned bot;        // the companion's level
     unsigned maintained; // companion level after this summon's last catch-up or upkeep; 0 = none yet
     unsigned attempted;  // owner level of this summon's last catch-up attempt; 0 = none yet
+    bool respec = false; // the chosen role needs another specialization, not yet tried this summon (Roles.h)
 };
 
 // One step per call. A catch-up is attempted once per owner level, so a raise
 // that did not take is not retried every second. Upkeep runs once per summon
-// and again whenever the companion's level changes.
+// and again whenever the companion's level changes. A catch-up takes up the
+// chosen role itself, so a respecialization waits for it.
 inline Step Next(bool catchUp, bool upkeep, State const& state)
 {
     if (catchUp && state.bot < state.owner && state.attempted != state.owner)
         return Step::CatchUp;
+    if (state.respec)
+        return Step::Respec;
     if (upkeep && state.bot != state.maintained)
         return Step::Upkeep;
     return Step::None;
