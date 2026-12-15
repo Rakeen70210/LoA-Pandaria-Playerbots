@@ -159,6 +159,8 @@ class Channel
         void SetPassword(std::string const& npassword) { _password = npassword; }
         void SetAnnounce(bool nannounce) { _announce = nannounce; }
         uint32 GetNumPlayers() const { return playersStore.size(); }
+        // LoA: read-only membership check for modules (IsOn is private).
+        bool HasMember(ObjectGuid who) const { return IsOn(who); }
         uint8 GetFlags() const { return _flags; }
         bool HasFlag(uint8 flag) const { return _flags & flag; }
 

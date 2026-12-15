@@ -1,4 +1,5 @@
 #include "PartyRecruitmentPolicy.h"
+#include "Companion/ChatRuntime.h"
 #include "Companion/Runtime.h"
 #include "DungeonClear/Runtime.h"
 #include "Conversation/LocalConversation.h"
@@ -39,14 +40,20 @@ namespace
 using namespace LegendsBots::Recruitment;
 
 LegendsBots::Companion::Runtime Companion;
+LegendsBots::Companion::Chat CompanionTalk(Companion);
 LegendsBots::DungeonClear::Runtime DungeonClear;
 
-// Both migrations preserve data when switched off.
+// The companion migrations preserve data when switched off.
 ModuleContentRegistrar const CompanionStorage({
     { "mod_legends_bots", "Companion", { "LegendsBots.CompanionStorage" }, false, ModuleContentDatabase::Characters },
     { "mod_legends_bots", "CompanionMemory", { "LegendsBots.CompanionStorage", "LegendsBots.CompanionMemoryStorage" }, false, ModuleContentDatabase::Characters },
-    // Last, so changing the routes never re-applies the companion migrations before it.
+    // After the two above, so changing the routes never re-applies the companion migrations before it.
     { "mod_legends_bots", "DungeonRoutes", { "LegendsBots.DungeonRoutes" }, false, ModuleContentDatabase::World },
+    // Last: switching roles on or off re-applies nothing else, and re-applying its
+    // CREATE TABLE IF NOT EXISTS (or no-op uninstall) after a route change is harmless.
+    { "mod_legends_bots", "CompanionRole", { "LegendsBots.CompanionStorage", "LegendsBots.CompanionRoleStorage" }, false, ModuleContentDatabase::Characters },
+    // Last for the same reason: chat queue, personalities and shared history.
+    { "mod_legends_bots", "CompanionChat", { "LegendsBots.CompanionStorage", "LegendsBots.CompanionChatStorage" }, false, ModuleContentDatabase::Characters },
 });
 
 using Clock = std::chrono::steady_clock;
@@ -494,6 +501,7 @@ public:
         std::lock_guard<std::mutex> lock(IntakeMutex);
         bool const moduleEnabled = sConfigMgr->GetBoolDefault("LegendsBots.Enable", false);
         Companion.Configure(moduleEnabled);
+        CompanionTalk.Configure(moduleEnabled);
         DungeonClear.Configure(moduleEnabled);
         bool const sageEnabled = moduleEnabled && sConfigMgr->GetBoolDefault("LegendsBots.Sage", false);
         SageFacts.Configure(sageEnabled);
@@ -520,6 +528,7 @@ public:
     {
         SageFacts.Refresh();
         Companion.Startup();
+        CompanionTalk.Startup();
     }
     void OnShutdown() override { PendingTalk.Clear(); }
 
@@ -529,6 +538,7 @@ public:
         DrainChatOrders();
         DrainTalk();
         Companion.Update();
+        CompanionTalk.Update();
         DungeonClear.Update();
         Request request;
         {
@@ -616,6 +626,11 @@ void RecruitFromChat(Player* player)
     LegendsRecruitmentCommands::HandleRecruit(&handler, nullptr);
 }
 
+bool ClaimCompanionTalk(Player* speaker, Player* bot, uint32_t type, std::string const& text)
+{
+    return CompanionTalk.Claim(speaker, bot, type, text);
+}
+
 ChatTextHandlers::Handler MatchRecruitmentChat(Player* player, std::string const& message)
 {
     if (message != "$lfg" || player->GetSession()->IsBot() || GET_PLAYERBOT_AI(player))
@@ -631,6 +646,9 @@ void AddSC_mod_legends_bots()
     new LegendsRecruitmentCommands();
     new LegendsOrderLifecycle();
     new LegendsBots::Companion::Events(Companion);
+    new LegendsBots::Companion::ChatEvents(CompanionTalk);
+    new LegendsBots::Companion::ChatGroupEvents(CompanionTalk);
+    ChatTextHandlers::Conversation::Register(&ClaimCompanionTalk);
     ChatTextHandlers::Register(&MatchRecruitmentChat);
     ChatTextHandlers::Directed::Register(&MatchChatOrder);
     ChatTextHandlers::Directed::Register(&MatchTalk);

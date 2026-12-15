@@ -1,6 +1,7 @@
 #ifndef LOA_CHAT_TEXT_HANDLERS_H
 #define LOA_CHAT_TEXT_HANDLERS_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,36 @@ inline Handler Find(Player* sender, Player* receiver, Group* group, std::string 
         if (Handler handler = matcher(sender, receiver, group, message))
             return handler;
     return nullptr;
+}
+}
+
+// Conversation claims: a module may claim a player's chat line to a bot as
+// conversation, so the bot's command parser leaves it alone and the bot sends
+// no canned chat reply to it. The line is still delivered as usual. Claims must
+// be pure, cheap and thread-safe: they run on the thread that hands the line to
+// the bot, which is a map thread for some chat.
+namespace Conversation
+{
+using Claim = bool (*)(Player* speaker, Player* bot, uint32_t type, std::string const& text);
+
+inline std::vector<Claim>& Claims()
+{
+    static std::vector<Claim> claims;
+    return claims;
+}
+
+// Register during script loading, before the realm starts accepting sessions.
+inline void Register(Claim claim)
+{
+    Claims().push_back(claim);
+}
+
+inline bool Claimed(Player* speaker, Player* bot, uint32_t type, std::string const& text)
+{
+    for (Claim claim : Claims())
+        if (claim(speaker, bot, type, text))
+            return true;
+    return false;
 }
 }
 }

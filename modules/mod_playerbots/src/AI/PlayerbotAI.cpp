@@ -16,6 +16,7 @@
 */
 
 #include "PlayerbotAI.h"
+#include "ChatTextHandlers.h"
 #include "ServiceBotAccount.h"
 #include "RBAC.h"
 #include "Timer.h"
@@ -400,6 +401,10 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const text, Player* fro
 {
     if (!bot || !fromPlayer ||
         (ServiceBotAccount::IsReserved(bot->GetSession()->GetAccountName()) && fromPlayer != master))
+        return;
+
+    // LoA: a line a module claimed as conversation with this bot is not a command.
+    if (ChatTextHandlers::Conversation::Claimed(fromPlayer, bot, type, text))
         return;
 
     std::string filtered = text;
@@ -2816,6 +2821,11 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
         // do not reply to self but always try to reply to real player
         if (guid1 != bot->GetGUID())
         {
+            // LoA: no canned reply to a line a module claimed as conversation with this bot (companion chat).
+            if (Player* speaker = ObjectAccessor::FindConnectedPlayer(guid1))
+                if (ChatTextHandlers::Conversation::Claimed(speaker, bot, msgtype, message))
+                    return;
+
             bool isFromFreeBot = false;
             sCharacterCache->GetCharacterNameByGuid(guid1, name);
             uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(guid1);

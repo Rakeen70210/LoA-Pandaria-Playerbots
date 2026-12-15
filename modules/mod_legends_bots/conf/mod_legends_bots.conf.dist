@@ -24,14 +24,82 @@ LegendsBots.Conversation = 0
 
 # Character DB migrations (restart required). Turning these off preserves rows.
 # MySQL 8.0.29+ and the TRIGGER privilege are required for soft-delete cleanup.
+# CompanionRoleStorage adds the chosen-role table (needs CompanionStorage).
+# CompanionChatStorage adds the companion chat queue, personalities and the shared
+# history tables: journal, chat lines and summary (needs CompanionStorage).
 LegendsBots.CompanionStorage = 0
 LegendsBots.CompanionMemoryStorage = 0
+LegendsBots.CompanionRoleStorage = 0
+LegendsBots.CompanionChatStorage = 0
 
 # Runtime switches (reloadable), default off. Storage must have been loaded at
 # startup. Companions require LegendsBots.Enable and AiPlayerbot.Enabled; memory
 # additionally requires Companion and CompanionMemoryStorage.
 LegendsBots.Companion = 0
 LegendsBots.CompanionMemory = 0
+
+# Bound-companion catch-up and talent upkeep. Reloadable, default off, both
+# require LegendsBots.Companion. Each runs once owner and companion are alive, out
+# of combat and on the same map, at most one companion per second.
+# CompanionCatchUp: a summoned companion below its owner's level is raised to it
+# (also when the owner levels while it is out), with spells, talents, glyphs, riding
+# and pet, and gear for empty or outleveled slots (worn item 10+ levels below; heirlooms
+# stay). Gear quality follows AiPlayerbot.AutoGearQualityLimit and is capped at the
+# owner's own gear score. A catch-up level is not recorded as a shared level-up.
+# CompanionUpkeep: spells, talents and glyphs on each summon and each of the
+# companion's own level-ups; no gear. Neither switch ever lowers a level.
+LegendsBots.CompanionCatchUp = 0
+LegendsBots.CompanionUpkeep = 0
+
+# Class and role choice for bound companions. Reloadable, default off, requires
+# LegendsBots.Companion; roles also need CompanionRoleStorage loaded at startup.
+# `.legends companion bind [class] [tank|healer|damage]` claims a free companion of
+# that class, or of any class with a specialization for that role, and names the free
+# classes when none matches. `.legends companion role tank|healer|damage|any` changes
+# the role later. From level 10, once owner and companion are out of combat on the
+# same map, a companion whose specialization plays another role switches to one that
+# plays the chosen role (weighted by AiPlayerbot.RandomClassSpecProb) and relearns its
+# talents and glyphs. Gear is not changed. Off: the commands and status are unchanged.
+LegendsBots.CompanionRoles = 0
+
+# Companion journal and chat (doc/Companion-Chat-Design.md). Reloadable, default off,
+# require LegendsBots.Companion and CompanionChatStorage loaded at startup.
+# CompanionJournal: while a companion is summoned and near its owner, what they live
+# through is written to its shared history: zone visits (kills, quests, deaths and
+# places folded into one line per visit or half hour), bosses, rares, deaths, level-ups,
+# duels, party changes, first visits, rare sightings and close calls (below 15% health
+# and survived). Players and bots are recorded by name. About 20 entries per hour.
+# CompanionChat: a summoned companion answers chat in character through the companion
+# chat bridge (contrib/companion-chat-bridge), in the channel it was spoken in: whispers
+# to it; its party, raid or instance chat; say, emote and yell in range; guild; channels
+# it is on. It answers when named, when the party or those nearby are addressed
+# ("everyone", "all", ...), or when its owner speaks and no other real player hears.
+# Several companions may answer one line, one after another (a scene). An owner's
+# playerbots commands stay commands, except lines of three or more words ending in "?".
+# While chat is on, a summoned companion sends no canned playerbots chat replies.
+# Without an answer in time the companion stays silent. Off: chat is unchanged.
+LegendsBots.CompanionJournal = 0
+LegendsBots.CompanionChat = 0
+# Others than the owner may talk to a companion (never give it commands).
+LegendsBots.CompanionChat.Strangers = 1
+# At most this many companions answer one line (1-5).
+LegendsBots.CompanionChat.SceneSize = 3
+# Per speaker: wait between lines that get an answer, and answers per hour.
+LegendsBots.CompanionChat.CooldownMs = 3000
+LegendsBots.CompanionChat.HourlyLimit = 60
+# Scenes waiting for the bridge at once, realm-wide.
+LegendsBots.CompanionChat.GlobalLimit = 32
+# Give up on an answer after this long (plus half again for each later companion in a scene,
+# and as long again for a companion whose personality is not written yet). Web search in the
+# bridge needs about 9 s of it, so keep this at 20000 or more.
+LegendsBots.CompanionChat.TimeoutMs = 20000
+# Realm lookups: while answering its owner (never anyone else), a companion may ask the
+# realm's own data for facts: a spell, item, NPC, quest or zone by name (cooldowns, drops,
+# vendors, where someone stands, what a quest needs), and the owner's quest log, next
+# steps (nearest quests, zones and dungeons for their level) and gear upgrades by their
+# specialization's stat weights. Loot and spawn places come from world DB queries that
+# do not block the world. The bridge only falls back to web search after this.
+LegendsBots.CompanionChat.Lookups = 1
 
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.
