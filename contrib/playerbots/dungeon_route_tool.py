@@ -26,7 +26,8 @@ Spec (JSON):
    "segments": [
      {"name": "...", "kind": "path", "corridor": 26, "anchors": [[x, y, z], ...],
       "avoid": [entry...], "exclude": [entry...], "pull": [entry...], "fixed": false, "min_pull": 0,
-      "clear": false (true: every pulled unit must die before the route goes on; nothing is left alone)},
+      "clear": false (true: every pulled unit must die before the route goes on; nothing is left alone),
+      "hold": false (true: the tank holds its ground in this section, as on LegendsBots.DungeonClear.HoldPullSpot routes)},
      (fixed: true keeps exactly the spec's pull and avoid lists, for segments already accepted)
      {"name": "...", "kind": "boss", "boss": entry, "tank": [x, y, z], "party": [x, y, z],
       "pull_range": 29, "encounter_data": id},
@@ -234,9 +235,10 @@ def write_sql(args, spec, units, title):
             '(%s);' % ', '.join(values)]
     waits = any(s['kind'] in ('interact', 'wait') for s in spec['segments'])
     clears = any(s.get('clear') for s in spec['segments'])
+    holds = any(s.get('hold') for s in spec['segments'])
     seg_columns = ['route', 'segment', 'name', 'kind', 'corridor', 'boss', 'tank_x', 'tank_y', 'tank_z', 'party_x',
                    'party_y', 'party_z', 'pull_range', 'encounter_data', 'min_pull'] + \
-        (['object', 'door', 'wait_value', 'timeout'] if waits else []) + (['clear'] if clears else [])
+        (['object', 'door', 'wait_value', 'timeout'] if waits else []) + (['clear'] if clears else []) + (['hold'] if holds else [])
     seg_rows, point_rows, unit_rows = [], [], []
     for index, segment in enumerate(spec['segments']):
         kind = segment['kind']
@@ -250,6 +252,8 @@ def write_sql(args, spec, units, title):
             row += [segment.get('object', 0), segment.get('door', 0), segment.get('wait_value', 3), segment.get('timeout', 0)]
         if clears:
             row += [1 if segment.get('clear') else 0]
+        if holds:
+            row += [1 if segment.get('hold') else 0]
         seg_rows.append('(%s)' % ', '.join(str(v) for v in row))
         if kind != 'path':
             continue

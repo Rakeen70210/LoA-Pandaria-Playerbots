@@ -22,7 +22,10 @@
 --                          0 keeps the planner's 19 yards. `clear` (path) = 1: every
 --                          listed unit must die before the route goes on (an event needs
 --                          them, like the Deadmines' Defias Watchers); nothing is left
---                          alone. A route whose last segment is
+--                          alone. `hold` (path) = 1: the tank holds its ground in this
+--                          section, as on the routes in LegendsBots.DungeonClear.HoldPullSpot
+--                          (crowded ground such as the Deadmines' Ironclad Cove dock).
+--                          A route whose last segment is
 --                          a boss runs the whole dungeon ("dungeon complete"); interact
 --                          and wait segments may follow that boss (an exit door).
 --                          kind 'interact': the tank uses game object `object` (a door,
@@ -81,6 +84,7 @@ CREATE TABLE `legends_dungeon_segment` (
     `wait_value` INT UNSIGNED NOT NULL DEFAULT 3,
     `timeout` INT UNSIGNED NOT NULL DEFAULT 0,
     `clear` INT UNSIGNED NOT NULL DEFAULT 0,
+    `hold` INT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (`route`, `segment`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -546,3 +550,4 @@ INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
 (7, 6, 46382, 'pull'),
 (7, 6, 46264, 'avoid'),
 (7, 6, 46383, 'avoid');
+

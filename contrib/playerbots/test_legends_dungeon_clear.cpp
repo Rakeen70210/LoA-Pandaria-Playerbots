@@ -133,7 +133,7 @@ Assembly ShippedRoutes()
             U(Get(r, "boss")), {F(Get(r, "tank_x")), F(Get(r, "tank_y")), F(Get(r, "tank_z"))},
             {F(Get(r, "party_x")), F(Get(r, "party_y")), F(Get(r, "party_z"))}, F(Get(r, "pull_range")),
             U(Get(r, "encounter_data")), F(Get(r, "min_pull")), U(Get(r, "object")), U(Get(r, "door")),
-            U(Get(r, "wait_value", "3")), U(Get(r, "timeout")), U(Get(r, "clear")) != 0});
+            U(Get(r, "wait_value", "3")), U(Get(r, "timeout")), U(Get(r, "clear")) != 0, U(Get(r, "hold")) != 0});
     std::vector<PointRow> points;
     for (Row const& r : Rows(sql, "legends_dungeon_point"))
         points.push_back({U(Get(r, "route")), U(Get(r, "segment")), U(Get(r, "point")), {F(Get(r, "x")), F(Get(r, "y")), F(Get(r, "z"))}});
@@ -311,6 +311,10 @@ void TestDrop(One const& one, RouteRow const& bad, std::vector<SegmentRow> const
     SegmentRow clearDrop = ledge;
     clearDrop.clear = true;
     assert(refused(clearDrop, "only a path segment can be one that must be cleared"));
+    // Only a path can hold its ground (a section marked `hold`).
+    SegmentRow holdDrop = ledge;
+    holdDrop.hold = true;
+    assert(refused(holdDrop, "only a path segment can hold its ground"));
     SegmentRow withDoor = ledge;
     withDoor.door = 186694;
     assert(refused(withDoor, "only interact and wait segments use an object, a door or a timeout"));

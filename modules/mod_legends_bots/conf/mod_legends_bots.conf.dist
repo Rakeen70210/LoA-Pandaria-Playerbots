@@ -140,5 +140,6 @@ LegendsBots.DungeonClear.CrowdControl = 1
 # out of reach passes an idle hostile unit inside that unit's aggro radius plus 4 yards,
 # for at most 12 seconds of such waiting per fight. Casters holding a unit with crowd
 # control, and the tank breaking a hold, do not walk past idle units either. Other
-# routes: the tank closes in as before. "" for none.
+# routes: the tank closes in as before, except in route sections marked `hold` (the
+# Deadmines' Ironclad Cove), which hold their ground whatever this lists. "" for none.
 LegendsBots.DungeonClear.HoldPullSpot = 34:1

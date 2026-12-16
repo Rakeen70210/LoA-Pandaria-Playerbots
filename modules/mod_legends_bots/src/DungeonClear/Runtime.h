@@ -217,14 +217,14 @@ public:
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, "
             "`tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`, `object`, `door`, `wait_value`, "
-            "`timeout`, `clear` FROM `legends_dungeon_segment`"))
+            "`timeout`, `clear`, `hold` FROM `legends_dungeon_segment`"))
             do
             {
                 Field* f = result->Fetch();
                 segments.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetString(), f[3].GetString(), f[4].GetFloat(),
                     f[5].GetUInt32(), {f[6].GetFloat(), f[7].GetFloat(), f[8].GetFloat()},
                     {f[9].GetFloat(), f[10].GetFloat(), f[11].GetFloat()}, f[12].GetFloat(), f[13].GetUInt32(), f[14].GetFloat(),
-                    f[15].GetUInt32(), f[16].GetUInt32(), f[17].GetUInt32(), f[18].GetUInt32(), f[19].GetUInt32() != 0});
+                    f[15].GetUInt32(), f[16].GetUInt32(), f[17].GetUInt32(), f[18].GetUInt32(), f[19].GetUInt32() != 0, f[20].GetUInt32() != 0});
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `point`, `x`, `y`, `z` FROM `legends_dungeon_point`"))
             do
@@ -486,6 +486,7 @@ private:
         Clock::time_point nextFightNote;  // debug (see Unstick)
         std::optional<Clock::time_point> hiddenSince;  // units fight the party from out of the tank's sight (see SeekHidden)
         std::optional<Clock::time_point> seekingUntil;  // the tank walks into sight of one of them
+        std::optional<Clock::time_point> seekRefusedSince;  // that walk would pass idle units (see SeekHidden)
 
         Member* Find(ObjectGuid guid)
         {
@@ -2234,15 +2235,22 @@ private:
     // In combat while nobody fights: no member has a target, attackers or a spell going. Seen in the Deadmines (staging,
     // Dec 13): tank and healer stayed in combat for minutes at full health, so the run never left the fight. After
     // 20 seconds the units still in combat with the party are logged; after 45, combat with those that attack nobody
-    // in the party is ended (a stuck creature keeps its combat even when it can never reach anyone).
+    // in the party is ended (a stuck creature keeps its combat even when it can never reach anyone). An attacker that
+    // can neither hit its victim in melee nor see it attacks nobody either: Blackfathom Deeps' moonshrine ruins (staging,
+    // Dec 15): a Barbed Crustacean in the water stopped 5 yards below the tank, out of its sight, and kept the party in
+    // combat for 17 minutes (its path up was incomplete, so the server never made it give up).
     void Unstick(Session& session, Clock::time_point now)
     {
         std::vector<Player*> members;
+        auto const outOfReach = [](Unit const* attacker, Unit const* victim)
+        {
+            return !attacker->IsWithinMeleeRange(victim) && !attacker->IsWithinLOSInMap(victim);
+        };
         // Attackers the party cannot fight back (the Deadmines' ship cannons, not selectable) do not count as a fight.
-        auto const fought = [](Player* player)
+        auto const fought = [&outOfReach](Player* player)
         {
             for (Unit* attacker : player->getAttackers())
-                if (player->IsValidAttackTarget(attacker))
+                if (player->IsValidAttackTarget(attacker) && !outOfReach(attacker, player))
                     return true;
             return false;
         };
@@ -2305,7 +2313,7 @@ private:
                     std::to_string(other->GetEntry()) + ", " + std::to_string(int(player->GetDistance(other))) + " yd, " +
                     (other->IsAlive() ? "alive" : "dead") + (other->ToCreature() && other->ToCreature()->IsInEvadeMode() ? ", evading" : "") +
                     ", target " + (victim ? victim->GetName() : std::string("none")) + ")";
-                if ((!partyMember(victim) || !player->IsValidAttackTarget(other)) && !held(other) &&
+                if ((!partyMember(victim) || !player->IsValidAttackTarget(other) || outOfReach(other, victim)) && !held(other) &&
                     std::find(stale.begin(), stale.end(), ref) == stale.end())
                     stale.push_back(ref);
             }
@@ -2409,11 +2417,22 @@ private:
     // fights it, and is no elite of the fight: the tank went for the Bunny, the Goblin Overseer was marked as the second
     // elite, and while its Polymorph had not landed it killed a mage (staging, Dec 14). A marked unit is no target for
     // the tank (FindNonCcTargetStrategy), so it turns to the rest (see Rescue).
+    // A planned fight keeps its planned crowd control, and units that were not in the planned pack but join within its
+    // first 15 seconds get the casters still free by the same rules. Staging, the Deadmines (Dec 15): in three runs out
+    // of three, a planned pull of a Defias Squallshaper and one Pirate on the Ironclad Cove's dock brought one to four
+    // more Defias elites while a mage stood free; one run lost the tank there.
     void HoldUnplanned(Session& session, Player& tank, Clock::time_point now)
     {
-        if (session.plannedFight || session.released || (!session.unplannedHolds && !session.marks.empty()) ||
-            now - session.since > (session.unplannedHolds ? 15s : 6s))
+        bool const planned = session.plannedFight && session.plan;
+        if (session.released || (session.plannedFight && !planned) ||
+            (!planned && !session.unplannedHolds && !session.marks.empty()) ||
+            now - session.since > (planned || session.unplannedHolds ? 15s : 6s))
             return;
+        auto const inPlan = [&session, planned](Creature const* unit)
+        {
+            return planned && std::find(session.plan->pack.begin(), session.plan->pack.end(), unit->GetGUID().GetRawValue()) !=
+                session.plan->pack.end();
+        };
         std::vector<Creature*> fighting;
         auto const add = [&](Unit* unit)
         {
@@ -2433,12 +2452,18 @@ private:
         size_t const civilians = std::count_if(fighting.begin(), fighting.end(), [](Creature const* unit) { return unit->IsCivilian(); });
         if (elites < 2 && !civilians)
             return;  // more may come; asked again next tick
-        if (session.unplannedHolds && elites + civilians <= session.unplannedCount)
+        // Units already held (polymorphed) fight no more, but still count: the fight is no smaller for it.
+        size_t const resting = std::count_if(session.holds.begin(), session.holds.end(), [&](std::pair<ObjectGuid, size_t> const& hold)
+        {
+            Creature const* unit = ObjectAccessor::GetCreature(tank, hold.first);
+            return unit && unit->IsAlive() && std::find(fighting.begin(), fighting.end(), unit) == fighting.end();
+        });
+        if (session.unplannedHolds && elites + civilians + resting <= session.unplannedCount)
             return;  // nobody new joined since the last choice
         bool const more = session.unplannedHolds;
         session.unplannedHolds = true;
-        session.unplannedCount = elites + civilians;
-        if (!more)
+        session.unplannedCount = elites + civilians + resting;
+        if (!more && !planned)
         {
             session.casters = Casters(session);
             session.holds.clear();
@@ -2451,7 +2476,7 @@ private:
         Unit const* const target = tank.GetVictim();
         std::vector<Creature*> order;
         for (Creature* unit : fighting)
-            if (!holding(unit) &&
+            if (!holding(unit) && !inPlan(unit) &&
                 (unit->IsCivilian() || (elites >= 2 && unit != target && unit->isElite() && !unit->IsDungeonBoss() && !unit->isWorldBoss())))
                 order.push_back(unit);
         std::stable_sort(order.begin(), order.end(), [&tank](Creature const* a, Creature const* b)
@@ -2464,8 +2489,8 @@ private:
                 return !aTank;
             return tank.GetDistance(a) > tank.GetDistance(b);
         });
-        size_t const most = elites ? elites - 1 : 0;  // one elite is always fought
         size_t held = 0;  // elites held (civilians do not count)
+        size_t asleep = 0;  // of those, the ones already held (not counted among `elites`, which are still fighting)
         uint32 used = 0;
         // Holds chosen before stay with their casters while their units live; later joiners get the casters left.
         session.holds.erase(std::remove_if(session.holds.begin(), session.holds.end(), [&tank](std::pair<ObjectGuid, size_t> const& hold)
@@ -2479,7 +2504,9 @@ private:
             Creature const* unit = ObjectAccessor::GetCreature(tank, guid);
             used |= c < 32 ? 1u << c : 0u;
             held += unit && !unit->IsCivilian() ? 1 : 0;
+            asleep += unit && !unit->IsCivilian() && std::find(fighting.begin(), fighting.end(), unit) == fighting.end() ? 1 : 0;
         }
+        size_t const most = elites + asleep ? elites + asleep - 1 : 0;  // one elite is always fought
         for (Creature* unit : order)
         {
             if (!unit->IsCivilian() && held >= most)
@@ -2498,8 +2525,9 @@ private:
         }
         if (session.holds.size() == before)
             return;
-        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: unplanned fight with %u elites and %u civilians; crowd control for %u%s",
-            session.leader.ToString().c_str(), uint32(elites), uint32(civilians), uint32(session.holds.size()), more ? " (more joined)" : "");
+        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s fight with %u elites and %u civilians; crowd control for %u%s",
+            session.leader.ToString().c_str(), planned ? "planned" : "unplanned", uint32(elites), uint32(civilians),
+            uint32(session.holds.size()), planned ? " (joined)" : more ? " (more joined)" : "");
         MarkHolds(session, tank);
     }
 
@@ -2689,10 +2717,13 @@ private:
     // (points the tank already stands closer than are not counted), or while there is nothing to close in on, and takes
     // it off when the way to a target out of melee range is clear. The target then comes,
     // or the party's ranged kill it. Rescue and the crowd-control breaks still move the tank. Only on the routes listed
-    // in LegendsBots.DungeonClear.HoldPullSpot (default the Stockade): elsewhere the tank closes in as before.
+    // in LegendsBots.DungeonClear.HoldPullSpot (default the Stockade), and in route sections marked `hold` (the Deadmines'
+    // Ironclad Cove: staging, Dec 15, the tank Charged a Defias Squallshaper on the dock in every run, next to more Defias
+    // elites, and the party following it woke the Pirates beside the ramp): elsewhere the tank closes in as before.
     bool HoldsGround(Session const& session) const
     {
-        return session.route && HoldRoutes.Allows(session.route->map, session.route->difficulty);
+        return session.route && (HoldRoutes.Allows(session.route->map, session.route->difficulty) ||
+            (session.segment < session.route->segments.size() && session.route->segments[session.segment].hold));
     }
 
     static Creature* Wakes(Player& tank, Unit const& to)
@@ -2785,6 +2816,7 @@ private:
                 session.guardTotal = {};  // a new fight starts with its own 12 seconds
                 session.hiddenSince.reset();
                 session.seekingUntil.reset();
+                session.seekRefusedSince.reset();
             }
             return TankStay(session, false, "no pull");
         }
@@ -2859,6 +2891,7 @@ private:
         if (!hidden)
         {
             session.hiddenSince.reset();
+            session.seekRefusedSince.reset();
             return;
         }
         if (!session.hiddenSince)
@@ -2875,6 +2908,24 @@ private:
                 session.leader.ToString().c_str(), hidden->GetName().c_str(), tank.GetName().c_str());
             return;
         }
+        // Not past idle units for the first 30 seconds (the unit may yet come, or the rest of the fight end): the Deadmines'
+        // Ironclad Cove (staging, Dec 15, with the hold): a Defias Squallshaper on the ship's deck fought the tank on the
+        // dock below, the walk into its sight went up onto the deck and two more Defias Pirates joined while the party was
+        // 40 yards behind; the tank died. After that the tank goes anyway, so the fight cannot stall.
+        if (Creature* idle = WalkWakes(tank, *seen))
+        {
+            if (!session.seekRefusedSince)
+                session.seekRefusedSince = now;
+            if (now - *session.seekRefusedSince < 30s)
+            {
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s fights from out of %s's sight; the walk into its sight passes %s/%u",
+                    session.leader.ToString().c_str(), hidden->GetName().c_str(), tank.GetName().c_str(), idle->GetName().c_str(),
+                    idle->GetSpawnId());
+                session.hiddenSince = now - 4s;  // asked again in 4 seconds
+                return;
+            }
+        }
+        session.seekRefusedSince.reset();
         session.seekingUntil = now + 6s;
         TankStay(session, false, "walking into sight of " + hidden->GetName());
         Launch(tank, *tankMember, *seen);
