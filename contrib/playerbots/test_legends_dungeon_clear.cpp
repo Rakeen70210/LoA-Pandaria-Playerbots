@@ -364,11 +364,11 @@ void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRo
 
 void TestRouteRows()
 {
-    // The shipped rows: five clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
-    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Deadmines (Normal) and Stormwind Stockade (Normal),
-    // as accepted on staging.
+    // The shipped rows: six clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
+    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Deadmines (Normal), Stormwind Stockade (Normal) and
+    // Gnomeregan (Normal), as accepted on staging.
     Assembly const shipped = ShippedRoutes();
-    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 5);
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 6);
     Route const& uk = shipped.routes.front();
     assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
     assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
@@ -446,6 +446,26 @@ void TestRouteRows()
             assert(segment.encounterData == 0);
         }
     assert((bosses == std::vector<uint32_t>{46254, 46264, 46383}));
+    // Gnomeregan: four bosses fought by their death (the instance script keeps no boss data), and the tank opens the
+    // Final Chamber door (a quick-open lock any player clicks) before Mekgineer Thermaplugg. Grubbis is not on it.
+    Route const& gnomeregan = shipped.routes[5];
+    assert(gnomeregan.id == 8 && gnomeregan.map == 90 && gnomeregan.difficulty == 1 && gnomeregan.minLevel == 28 &&
+        gnomeregan.segments.size() == 14);
+    assert(gnomeregan.name == "Gnomeregan (Normal)" && CompletesDungeon(gnomeregan));
+    Segment const& finalChamber = gnomeregan.segments[12];
+    assert(finalChamber.kind == SegmentKind::Interact && finalChamber.object == 142207 && finalChamber.door == 142207 &&
+        finalChamber.timeout == 40);
+    bosses.clear();
+    for (Segment const& segment : gnomeregan.segments)
+    {
+        assert(!segment.clear && !segment.hold && segment.minPull == 0.0f);
+        if (segment.kind == SegmentKind::Boss)
+        {
+            bosses.push_back(segment.boss);
+            assert(segment.encounterData == 0);
+        }
+    }
+    assert((bosses == std::vector<uint32_t>{7079, 6235, 6229, 7800}));
     assert(Defeated(keleseth.name) == "Prince Keleseth is defeated.");
     assert(Defeated(twins.name) == "Skarvald the Constructor and Dalronn the Controller are defeated.");
 

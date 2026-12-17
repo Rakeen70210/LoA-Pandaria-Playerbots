@@ -123,7 +123,8 @@ LegendsBots.DungeonRoutes = 0
 # dungeon; 389:1 is Ragefire Chasm (Normal), shipped but not yet tried in a client;
 # 48:1 is Blackfathom Deeps (Normal) to Aku'mai, shipped, staging only so far; 34:1 is
 # the Stormwind Stockade (Normal), the whole dungeon, shipped, staging only so far (level 27);
-# 36:1 is the Deadmines (Normal), the whole dungeon, shipped, staging only so far (level 18).
+# 36:1 is the Deadmines (Normal), the whole dungeon, shipped, staging only so far (level 18);
+# 90:1 is Gnomeregan (Normal), entrance to Thermaplugg, shipped, staging only so far (level 28).
 LegendsBots.DungeonClear.Routes = 574:1
 
 # Crowd control in Dungeon Clear pulls (reloadable), default on. In a pack with two or
