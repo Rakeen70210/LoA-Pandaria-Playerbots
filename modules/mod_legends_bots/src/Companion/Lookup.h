@@ -20,21 +20,26 @@
 
 namespace LegendsBots::Companion::Lookup
 {
-enum class Ask : uint8_t { Spell, Item, Npc, Quest, Zone, MyQuests, Next, MyGear, Me };
+// Bags to Unequip are actions on the companion itself (Act.h), on their own switch.
+enum class Ask : uint8_t { Spell, Item, Npc, Quest, Zone, MyQuests, Next, MyGear, Me, Bags, Respec, RespecConfirmed, Equip,
+    EquipConfirmed, Unequip };
 
 // The words the bridge sends in `kind`.
 inline std::optional<Ask> ParseAsk(std::string_view kind)
 {
     static constexpr std::pair<std::string_view, Ask> kinds[] = {{"spell", Ask::Spell}, {"item", Ask::Item},
         {"npc", Ask::Npc}, {"quest", Ask::Quest}, {"zone", Ask::Zone}, {"my_quests", Ask::MyQuests},
-        {"next", Ask::Next}, {"my_gear", Ask::MyGear}, {"me", Ask::Me}};
+        {"next", Ask::Next}, {"my_gear", Ask::MyGear}, {"me", Ask::Me}, {"bags", Ask::Bags}, {"respec", Ask::Respec},
+        {"respec_ok", Ask::RespecConfirmed}, {"equip", Ask::Equip}, {"equip_ok", Ask::EquipConfirmed}, {"unequip", Ask::Unequip}};
     for (auto const& [word, ask] : kinds)
         if (kind == word)
             return ask;
     return std::nullopt;
 }
 
-inline bool NeedsName(Ask ask) { return ask <= Ask::Zone; }
+inline bool NeedsName(Ask ask) { return ask <= Ask::Zone || ask >= Ask::Respec; }
+
+inline bool IsAction(Ask ask) { return ask >= Ask::Bags; }
 
 // Lower-case words of letters and digits. Apostrophes (straight or curly) join their word and
 // a possessive "'s" is dropped, so "Kardris' Toxic Totem", "kardris toxic totem", "Hogger's
@@ -249,6 +254,10 @@ inline std::string Gain(float better, float worse)
     if (worse <= 0.0f)
         return better > 0.0f ? "new" : "+0%";
     long const percent = std::lround((better - worse) * 100.0 / worse);
+    if (percent >= 200)
+        return "far better";
+    if (percent <= -75)
+        return "far worse";
     return (percent >= 0 ? "+" : "") + std::to_string(percent) + "%";
 }
 }

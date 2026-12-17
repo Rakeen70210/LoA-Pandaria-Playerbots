@@ -12,6 +12,7 @@
 // Only the companion's owner can cause lookups. Everything here runs on the world thread:
 // the poll and the world DB queries are asynchronous and their callbacks run from Update.
 
+#include "Act.h"
 #include "Lookup.h"
 #include "Runtime.h"
 
@@ -52,9 +53,13 @@ public:
     void Configure(bool chatEnabled)
     {
         Enabled = chatEnabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionChat.Lookups", true);
+        Acting = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionChat.Actions", false);
     }
 
     bool On() const { return Enabled; }
+
+    // The companion may act on itself from chat (bags, specialization, gear). Needs lookups.
+    bool ActionsOn() const { return Acting; }
 
     // World thread, after the world's templates are loaded.
     void Startup()
@@ -86,7 +91,7 @@ public:
         NextPoll = now + std::chrono::milliseconds(250);
         Polling = true;
         Queries.AddCallback(CharacterDatabase.AsyncQuery("SELECT l.id,l.kind,l.query,q.bot_guid,q.speaker_guid,q.owner_speaking,"
-            "q.generation,q.memory_epoch FROM legends_companion_lookup l JOIN legends_companion_chat q ON q.id=l.chat_id "
+            "q.generation,q.memory_epoch,l.chat_id FROM legends_companion_lookup l JOIN legends_companion_chat q ON q.id=l.chat_id "
             "WHERE l.state=0 ORDER BY l.id LIMIT 8").WithCallback([this](QueryResult result)
         {
             Polling = false;
@@ -96,7 +101,8 @@ public:
             {
                 Field* fields = result->Fetch();
                 Start(fields[0].GetUInt64(), fields[1].GetString(), fields[2].GetString(), fields[3].GetUInt32(),
-                    fields[4].GetUInt32(), fields[5].GetUInt8() != 0, fields[6].GetUInt64(), fields[7].GetUInt64());
+                    fields[4].GetUInt32(), fields[5].GetUInt8() != 0, fields[6].GetUInt64(), fields[7].GetUInt64(),
+                    fields[8].GetUInt64());
             } while (result->NextRow());
         }));
     }
@@ -147,7 +153,7 @@ private:
     // ---- Requests ---------------------------------------------------------------------------------
 
     void Start(uint64 id, std::string const& kind, std::string const& query, uint32 bot, uint32 speaker, bool ownerSpeaking,
-        uint64 generation, uint64 epoch)
+        uint64 generation, uint64 epoch, uint64 chat)
     {
         if (Jobs.count(id) || Recent.count(id))
             return;
@@ -161,6 +167,17 @@ private:
         if (!ownerSpeaking || !pair || pair->owner.GetCounter() != speaker || pair->binding.generation != generation ||
             pair->binding.epoch != epoch || !owner || !owner->IsInWorld())
             return Answer(id, 2, "Only the companion's owner can ask for realm facts.");
+        if (Lookup::IsAction(*ask))
+        {
+            if (!Acting)
+                return Answer(id, 2, "Not available now; answer from what you know.");
+            Player* bot = Runtime::Managed(*owner, pair->binding.bot);
+            std::string text = bot ? DoAction(*ask, *owner, *bot, pair->binding, query, chat) :
+                "You are not with " + owner->GetName() + " right now, so you cannot do that.";
+            TC_LOG_INFO("server.legends", "Companion action %s for owner %u: %s", kind.c_str(), owner->GetGUID().GetCounter(),
+                text.c_str());
+            return Answer(id, 1, text);
+        }
         Refresh();
         auto const now = Clock::now();
         Job& job = Jobs[id];
@@ -179,6 +196,7 @@ private:
             case Lookup::Ask::Next: NextSteps(job, *owner); break;
             case Lookup::Ask::MyGear: Gear(job, *owner); break;
             case Lookup::Ask::Me: Self(job, *owner); break;
+            default: break;
         }
         if (auto it = Jobs.find(id); it != Jobs.end() && !it->second.waiting)
             Complete(it->second);
@@ -1569,6 +1587,364 @@ private:
         job.text = text;
     }
 
+    // ---- Actions (Act.h) --------------------------------------------------------------------------
+
+    static int64 SteadyMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
+
+    struct ClassSpec
+    {
+        unsigned tab = 0;
+        std::string name;
+        Roles::Role role = Roles::Role::Any;
+    };
+
+    static std::vector<ClassSpec> SpecsOf(uint8 cls)
+    {
+        std::vector<ClassSpec> specs;
+        for (uint32 i = 0; i < sChrSpecializationStore.GetNumRows(); ++i)
+        {
+            ChrSpecializationEntry const* spec = sChrSpecializationStore.LookupEntry(i);
+            if (spec && spec->classId == cls && spec->TabPage < PlayerbotAIConfig::MAX_SPECNO && spec->Name && *spec->Name)
+                specs.push_back({spec->TabPage, spec->Name, Roles::Role(Player::GetRoleForGroup(spec->Id))});
+        }
+        std::sort(specs.begin(), specs.end(), [](ClassSpec const& a, ClassSpec const& b) { return a.tab < b.tab; });
+        return specs;
+    }
+
+    static std::string SpecList(std::vector<ClassSpec> const& specs)
+    {
+        std::vector<std::string> names;
+        for (auto const& spec : specs)
+            names.push_back(spec.name + " (" + Roles::RoleName(spec.role) + ")");
+        return Lookup::List(names, 4);
+    }
+
+    static std::string Busy(Player& bot)
+    {
+        if (!bot.IsAlive())
+            return "Not now: you are dead.";
+        if (bot.IsInCombat())
+            return "Not now: you are fighting. Ask again once the fight is over.";
+        return "Not now: you are on the move. Ask again once you have arrived.";
+    }
+
+    std::string DoAction(Lookup::Ask ask, Player& owner, Player& bot, Binding const& binding, std::string const& query, uint64 chat)
+    {
+        switch (ask)
+        {
+            case Lookup::Ask::Bags: return Bags(bot);
+            case Lookup::Ask::Respec: case Lookup::Ask::RespecConfirmed:
+                return Respec(owner, bot, binding, query, chat, ask == Lookup::Ask::RespecConfirmed);
+            case Lookup::Ask::Equip: case Lookup::Ask::EquipConfirmed:
+                return Equip(owner, bot, query, chat, ask == Lookup::Ask::EquipConfirmed);
+            case Lookup::Ask::Unequip: return Unequip(bot, query);
+            default: return "Not an action.";
+        }
+    }
+
+    // Remember what the companion asks its owner to confirm, and what to say about it.
+    std::string AskFirst(Player& owner, Player& bot, std::string const& kind, std::string const& target, uint64 chat,
+        std::string const& what, std::string const& call)
+    {
+        auto const it = Asks.find(bot.GetGUID().GetCounter());
+        bool const pending = it != Asks.end() && it->second.kind == kind && it->second.target == target && it->second.chat == chat;
+        Asks[bot.GetGUID().GetCounter()] = {kind, target, chat, SteadyMs()};
+        return std::string(pending ? "Not done: " + owner.GetName() + " has not answered yet. " : "Not done yet: ") + what +
+            " Ask " + owner.GetName() + " whether to go ahead. Only after they say yes in a later message, call companion_action " +
+            call + " with confirm true.";
+    }
+
+    std::string Respec(Player& owner, Player& bot, Binding const& binding, std::string const& query, uint64 chat, bool confirmed)
+    {
+        std::string const cls = ClassName(bot.GetClass());
+        if (bot.GetLevel() < Roles::SpecLevel)
+            return "You cannot choose a specialization before level " + std::to_string(Roles::SpecLevel) + "; you are level " +
+                std::to_string(bot.GetLevel()) + ".";
+        std::vector<ClassSpec> const specs = SpecsOf(bot.GetClass());
+        std::vector<std::string> names;
+        for (auto const& spec : specs)
+            names.push_back(spec.name);
+        int at = Act::MatchName(names, query);
+        if (at == -1)
+            if (int const word = Act::RoleWord(query))
+            {
+                std::vector<int> fit;
+                for (std::size_t i = 0; i < specs.size(); ++i)
+                    if (int(specs[i].role) == word)
+                        fit.push_back(int(i));
+                if (fit.empty())
+                    return "A " + cls + " cannot be a " + Roles::RoleName(Roles::Role(word)) + ". Your specializations: " +
+                        SpecList(specs) + ".";
+                if (fit.size() > 1)
+                {
+                    std::vector<std::string> options;
+                    for (int i : fit)
+                        options.push_back(specs[i].name);
+                    return "Which one? A " + cls + " can be a " + Roles::RoleName(Roles::Role(word)) + " as " +
+                        Lookup::List(options, 4) + ". Ask " + owner.GetName() + " which.";
+                }
+                at = fit.front();
+            }
+        if (at == -2)
+            return "Which one? Your specializations: " + SpecList(specs) + ". Ask " + owner.GetName() + " which.";
+        if (at < 0)
+            return "A " + cls + " has no specialization called " + Quoted(query) + ". Yours: " + SpecList(specs) + ".";
+        ClassSpec const& want = specs[at];
+        ChrSpecializationEntry const* current = bot.GetSpecialization() != SPEC_NONE ?
+            sChrSpecializationStore.LookupEntry(uint32(bot.GetSpecialization())) : nullptr;
+        if (current && current->TabPage == want.tab)
+            return "Nothing to do: you already play " + want.name + ".";
+        if (!Runtime::Ready(bot))
+            return Busy(bot);
+        Roles::Role const chosen = Companions.ChosenRole(owner.GetGUID());
+        bool const roleMoves = chosen != Roles::Role::Any && chosen != want.role;
+        std::string const target = Lookup::Key(want.name);
+        auto const asked = Asks.find(bot.GetGUID().GetCounter());
+        if (!confirmed || !Act::Confirms(asked == Asks.end() ? std::nullopt : std::optional<Act::Asked>(asked->second), "respec",
+            target, chat, SteadyMs()))
+            return AskFirst(owner, bot, "respec", target, chat, "switching to " + want.name + " (" + Roles::RoleName(want.role) +
+                ") resets your talents and glyphs" + (roleMoves ? std::string(", and your role changes from ") +
+                Roles::RoleName(chosen) + " to " + Roles::RoleName(want.role) : std::string()) + ".", "respec " + want.name);
+        Asks.erase(bot.GetGUID().GetCounter());
+        bool roleChanged = false;
+        std::string const failed = Companions.SwitchSpec(owner, bot, binding, want.tab, roleChanged);
+        if (!failed.empty())
+            return "Not done: " + failed;
+        std::vector<std::string> const filled = FillEmpty(bot);
+        return "Done: you now play " + want.name + " (" + Roles::RoleName(want.role) + "). Your talents and glyphs were chosen again "
+            "for it." + (roleChanged ? std::string(" Your role is ") + Roles::RoleName(want.role) + " now." : std::string()) +
+            (filled.empty() ? "" : " You also put on " + Lookup::List(filled, 4) + " from your bags.");
+    }
+
+    // After a specialization change some gear may come off (a second two-hander without Titan's Grip). Put
+    // carried gear into slots that are empty now; never swap out what is worn.
+    static std::vector<std::string> FillEmpty(Player& bot)
+    {
+        std::vector<std::string> filled;
+        for (Item* item : Carried(bot))
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            uint16 dest = 0;
+            if (proto->InventoryType == INVTYPE_NON_EQUIP || item->IsBag() || bot.CanUseItem(item) != EQUIP_ERR_OK ||
+                bot.CanEquipItem(NULL_SLOT, dest, item, false) != EQUIP_ERR_OK || bot.GetItemByPos(dest))
+                continue;
+            WorldPacket packet(CMSG_AUTOEQUIP_ITEM, 2);
+            packet << uint8(item->GetSlot()) << uint8(item->GetBagSlot());
+            bot.GetSession()->HandleAutoEquipItemOpcode(packet);
+            if (bot.GetItemByPos(dest) == item)
+                filled.push_back(Quoted(proto->Name1));
+        }
+        if (!filled.empty())
+            bot.SaveToDB(false);
+        return filled;
+    }
+
+    // Items in the companion's backpack and bags (not worn, not the bags themselves).
+    static std::vector<Item*> Carried(Player& bot)
+    {
+        std::vector<Item*> items;
+        for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
+            if (Item* item = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, i))
+                items.push_back(item);
+        for (uint8 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; ++i)
+            if (Bag* bag = bot.GetBagByPos(i))
+                for (uint32 j = 0; j < bag->GetBagSize(); ++j)
+                    if (Item* item = bag->GetItemByPos(uint8(j)))
+                        items.push_back(item);
+        return items;
+    }
+
+    // The best name match among `items`: one item, or several names to choose from.
+    static Item* Pick(std::vector<Item*> const& items, std::string const& query, std::vector<std::string>& choices)
+    {
+        std::vector<std::string> const words = Lookup::Words(query);
+        std::optional<uint32> best;
+        std::vector<Item*> found;
+        for (Item* item : items)
+            if (auto const score = Lookup::Score(words, item->GetTemplate()->Name1))
+            {
+                if (!best || *score < *best)
+                {
+                    best = score;
+                    found.clear();
+                }
+                if (*score == *best)
+                    found.push_back(item);
+            }
+        for (Item* item : found)
+            if (std::find(choices.begin(), choices.end(), Quoted(item->GetTemplate()->Name1)) == choices.end())
+                choices.push_back(Quoted(item->GetTemplate()->Name1));
+        return choices.size() == 1 ? found.front() : nullptr;
+    }
+
+    static std::string Wearable(Player& bot, std::vector<Item*> const& items)
+    {
+        std::vector<std::string> names;
+        for (Item* item : items)
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            if (proto->InventoryType != INVTYPE_NON_EQUIP && proto->InventoryType != INVTYPE_BAG && bot.CanUseItem(item) == EQUIP_ERR_OK &&
+                std::find(names.begin(), names.end(), Quoted(proto->Name1)) == names.end())
+                names.push_back(Quoted(proto->Name1));
+        }
+        return names.empty() ? "nothing in your bags can be worn" : "you could wear " + Lookup::List(names, 5);
+    }
+
+    std::string Equip(Player& owner, Player& bot, std::string const& query, uint64 chat, bool confirmed)
+    {
+        std::vector<Item*> const carried = Carried(bot);
+        std::vector<std::string> choices;
+        Item* item = Pick(carried, query, choices);
+        if (!item && choices.size() > 1)
+            return "Which one? In your bags: " + Lookup::List(choices, 4) + ". Ask " + owner.GetName() + " which.";
+        if (!item)
+        {
+            std::vector<Item*> worn;
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+                if (Item* on = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                    worn.push_back(on);
+            std::vector<std::string> wornChoices;
+            if (Item* on = Pick(worn, query, wornChoices))
+                return "Nothing to do: you already wear " + Quoted(on->GetTemplate()->Name1) + ".";
+            std::string const could = Wearable(bot, carried);
+            return "There is no " + Quoted(query) + " in your bags; " + could + ". To give you something, " + owner.GetName() +
+                " must trade it to you first.";
+        }
+        ItemTemplate const* proto = item->GetTemplate();
+        std::string const name = Quoted(proto->Name1);
+        if (proto->InventoryType == INVTYPE_NON_EQUIP)
+            return name + ": " + Act::EquipReason(EQUIP_ERR_NOT_EQUIPPABLE);
+        if (InventoryResult const use = bot.CanUseItem(item); use != EQUIP_ERR_OK)
+            return name + ": " + Act::EquipReason(use, proto->RequiredLevel);
+        if (!Runtime::Ready(bot))
+            return Busy(bot);
+        uint16 dest = 0;
+        if (InventoryResult const fit = bot.CanEquipItem(NULL_SLOT, dest, item, !item->IsBag()); fit != EQUIP_ERR_OK)
+            return name + ": " + Act::EquipReason(fit, proto->RequiredLevel);
+        uint8 const slot = uint8(dest & 0xFF);
+        Item* worn = bot.GetItemByPos(dest);
+        std::string compare, gain;
+        bool worse = false;
+        if (!item->IsBag())
+        {
+            StatsWeightCalculator weights(&bot);
+            float const score = weights.CalculateItem(proto->ItemId, item->GetItemRandomPropertyId(), slot);
+            float const wornScore = worn ? weights.CalculateItem(worn->GetEntry(), worn->GetItemRandomPropertyId(), slot) : 0.0f;
+            worse = worn && score < wornScore * 0.98f;
+            gain = Lookup::Gain(score, wornScore);
+            compare = worn ? gain + " versus " + Quoted(worn->GetTemplate()->Name1) :
+                std::string("the ") + SlotName(slot) + " slot was empty";
+        }
+        std::string const target = Lookup::Key(proto->Name1);
+        if (worse)
+        {
+            auto const asked = Asks.find(bot.GetGUID().GetCounter());
+            if (!confirmed || !Act::Confirms(asked == Asks.end() ? std::nullopt : std::optional<Act::Asked>(asked->second), "equip",
+                target, chat, SteadyMs()))
+                return AskFirst(owner, bot, "equip", target, chat, name + " is weaker for you than the " + Quoted(worn->GetTemplate()->Name1) +
+                    " you wear (" + gain + ").", "equip " + name);
+        }
+        Asks.erase(bot.GetGUID().GetCounter());
+        std::string const wornName = worn ? Quoted(worn->GetTemplate()->Name1) : "";
+        WorldPacket packet(CMSG_AUTOEQUIP_ITEM, 2);
+        packet << uint8(item->GetSlot()) << uint8(item->GetBagSlot());
+        bot.GetSession()->HandleAutoEquipItemOpcode(packet);
+        if (bot.GetItemByPos(dest) != item)
+            return "Not done: " + name + " would not go on.";
+        bot.SaveToDB(false);
+        return "Done: you now wear " + name + (compare.empty() ? "" : " (" + compare + ")") + "." +
+            (wornName.empty() ? "" : " " + wornName + " went into your bags.");
+    }
+
+    std::string Unequip(Player& bot, std::string const& query)
+    {
+        Item* item = nullptr;
+        int const slotWord = Act::SlotWord(query);
+        if (slotWord >= 0)
+        {
+            uint8 const slot = uint8(slotWord);
+            Item* first = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            Item* second = slot == EQUIPMENT_SLOT_FINGER1 || slot == EQUIPMENT_SLOT_TRINKET1 ?
+                bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot + 1) : nullptr;
+            if (first && second)
+                return std::string("Which one? You wear ") + Quoted(first->GetTemplate()->Name1) + " and " +
+                    Quoted(second->GetTemplate()->Name1) + ".";
+            item = first ? first : second;
+            if (!item)
+                return std::string("Nothing to do: you wear nothing in your ") + SlotName(slot) + " slot.";
+        }
+        else
+        {
+            std::vector<Item*> worn;
+            for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+                if (Item* on = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                    worn.push_back(on);
+            std::vector<std::string> choices;
+            item = Pick(worn, query, choices);
+            if (!item && choices.size() > 1)
+                return "Which one? You wear " + Lookup::List(choices, 4) + ".";
+            if (!item)
+                return "You are not wearing anything called " + Quoted(query) + ".";
+        }
+        if (!Runtime::Ready(bot))
+            return Busy(bot);
+        std::string const name = Quoted(item->GetTemplate()->Name1);
+        char const* slotName = SlotName(item->GetSlot());
+        if (InventoryResult const off = bot.CanUnequipItem(item->GetPos(), true); off != EQUIP_ERR_OK)
+            return name + ": " + Act::EquipReason(off);
+        ItemPosCountVec dest;
+        if (bot.CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
+            return "Not done: your bags are full, so " + name + " has nowhere to go.";
+        bot.RemoveItem(item->GetBagSlot(), item->GetSlot(), true);
+        bot.StoreItem(dest, item, true);
+        bot.SaveToDB(false);
+        return "Done: " + name + " is off and in your bags. Your " + slotName + " slot is empty now.";
+    }
+
+    std::string Bags(Player& bot)
+    {
+        std::vector<Item*> const carried = Carried(bot);
+        uint32 free = 0, size = 0;
+        for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i, ++size)
+            free += bot.GetItemByPos(INVENTORY_SLOT_BAG_0, i) ? 0 : 1;
+        for (uint8 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; ++i)
+            if (Bag* bag = bot.GetBagByPos(i))
+            {
+                size += bag->GetBagSize();
+                free += bag->GetFreeSlots();
+            }
+        std::vector<std::string> wear, other;
+        std::map<std::string, uint32> counts;
+        std::vector<std::string> order;
+        for (Item* item : carried)
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            if (proto->InventoryType != INVTYPE_NON_EQUIP && proto->InventoryType != INVTYPE_BAG)
+            {
+                std::string line = Quoted(proto->Name1);
+                if (bot.CanUseItem(item) != EQUIP_ERR_OK)
+                    line += " (cannot use)";
+                else if (std::string const upgrade = Upgrade(bot, *proto); !upgrade.empty())
+                    line += " (" + upgrade + ")";
+                wear.push_back(line);
+                continue;
+            }
+            if (!counts.count(proto->Name1))
+                order.push_back(proto->Name1);
+            counts[proto->Name1] += item->GetCount();
+        }
+        for (auto const& name : order)
+            other.push_back(Quoted(name) + (counts[name] > 1 ? " x" + std::to_string(counts[name]) : ""));
+        uint32 const money = bot.GetMoney();
+        std::string text = "Your bags: " + std::to_string(size - free) + " of " + std::to_string(size) + " slots used.";
+        text += wear.empty() ? " Nothing to wear in them." : " Gear: " + Lookup::List(wear, 8) + ".";
+        if (!other.empty())
+            text += " Other things: " + Lookup::List(other, 12) + ".";
+        text += " Money: " + std::to_string(money / 10000) + " gold, " + std::to_string(money / 100 % 100) + " silver, " +
+            std::to_string(money % 100) + " copper.";
+        return text;
+    }
+
     void Gear(Job& job, Player& owner)
     {
         StatsWeightCalculator weights(&owner);
@@ -1663,6 +2039,8 @@ private:
 
     Runtime& Companions;
     bool Enabled = false;
+    bool Acting = false;
+    std::map<uint32, Act::Asked> Asks; // per companion: what it asked its owner to confirm
     bool Polling = false;
     Clock::time_point NextPoll{};
     QueryCallbackProcessor Queries;

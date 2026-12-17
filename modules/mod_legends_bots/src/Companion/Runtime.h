@@ -343,6 +343,53 @@ public:
         return manager ? manager->GetPlayerBot(bot) : nullptr;
     }
 
+    // Alive, out of combat, not travelling: a companion may change its talents or gear.
+    static bool Ready(Player& player) { return Settled(player); }
+
+    static std::vector<Roles::Spec> ClassSpecs(uint8 cls) { return Specs(cls); }
+
+    // Chat action (Act.h): the owner asked the summoned companion to play talent tab `tab`. Talents and
+    // glyphs are picked again for it; a chosen role the new specialization does not play follows it.
+    // World thread. Empty when done, else why not.
+    std::string SwitchSpec(Player& owner, Player& bot, Binding const& binding, unsigned tab, bool& roleChanged)
+    {
+        roleChanged = false;
+        Roles::Role specRole = Roles::Role::Any;
+        for (auto const& spec : Specs(bot.GetClass()))
+            if (spec.tab == tab)
+                specRole = spec.role;
+        if (specRole == Roles::Role::Any)
+            return "That is not one of your specializations.";
+        Roles::Role role = LoadRole(binding.generation);
+        if (role != Roles::Role::Any && role != specRole)
+        {
+            if (!SaveRole(owner, binding.generation, specRole))
+                return "Your role could not be changed to match.";
+            role = specRole;
+            roleChanged = true;
+        }
+        if (auto care = Cares.find(owner.GetGUID()); care != Cares.end())
+        {
+            care->second.role = role;
+            care->second.roleTried = Roles::Role::Any;
+        }
+        uint32 const before = uint32(bot.GetSpecialization());
+        if (bot.GetSpecialization() != SPEC_NONE)
+            bot.ResetTalents(true, true, true);
+        WorldPacket packet(CMSG_SET_PRIMARY_TALENT_TREE);
+        packet << uint32(tab);
+        bot.GetSession()->HandeSetTalentSpecialization(packet);
+        bot.ActivateSpec(0);
+        BotFactory factory(&bot, bot.GetLevel());
+        Learn(bot, factory, role, true);
+        bot.SaveToDB(false);
+        uint32 const after = uint32(bot.GetSpecialization());
+        TC_LOG_INFO("server.legends", "Companion %s (%u) asked in chat by owner %u: spec %u->%u (tab %u)%s.", bot.GetName().c_str(),
+            bot.GetGUID().GetCounter(), owner.GetGUID().GetCounter(), before, after, tab, roleChanged ? ", role follows" : "");
+        ChrSpecializationEntry const* now = after ? sChrSpecializationStore.LookupEntry(after) : nullptr;
+        return now && now->TabPage == tab ? "" : "The change did not take.";
+    }
+
 private:
     static bool Installed(std::string_view feature)
     {
@@ -749,12 +796,12 @@ private:
     // Spells, talents, glyphs, riding and pet for the current level. Idempotent:
     // a chosen spec, talent tier or glyph stays. When the spec changes (first
     // pick at level 10, or a chosen role) the strategies are rebuilt for it.
-    static void Learn(Player& bot, BotFactory& factory, Roles::Role role)
+    static void Learn(Player& bot, BotFactory& factory, Roles::Role role, bool switched = false)
     {
         auto const spec = bot.GetSpecialization();
-        bool const respec = ApplyRole(bot, role) && spec != SPEC_NONE;
+        bool const respec = (ApplyRole(bot, role) && spec != SPEC_NONE) || switched;
         factory.InitTalentsTree(false);
-        if (bot.GetSpecialization() != spec)
+        if (switched || bot.GetSpecialization() != spec)
             if (auto* ai = GET_PLAYERBOT_AI(&bot))
             {
                 PlayerbotRepository::instance().Reset(ai);

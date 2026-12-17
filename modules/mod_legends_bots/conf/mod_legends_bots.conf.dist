@@ -100,6 +100,12 @@ LegendsBots.CompanionChat.TimeoutMs = 20000
 # specialization's stat weights. Loot and spawn places come from world DB queries that
 # do not block the world. The bridge only falls back to web search after this.
 LegendsBots.CompanionChat.Lookups = 1
+# Actions: while answering its owner (never anyone else), a companion may act on itself
+# when asked: list its bags, take another specialization, put on or take off an item. The
+# world checks each request and says why not (level, combat, class, wrong item). A new
+# specialization, and wearing something weaker than what is worn, wait for the owner's
+# yes in a later message. Needs Lookups.
+LegendsBots.CompanionChat.Actions = 0
 
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.

@@ -69,6 +69,9 @@ int main()
     assert(T::Question("are you ok?"));
     assert(!T::Question("ok?"));
     assert(!T::Question("are you ok"));
+    assert(T::ActionRequest("equip the linen cloak please") && T::ActionRequest("Respec into Fury!") && T::ActionRequest("unequip helm"));
+    assert(!T::ActionRequest("equip") && !T::ActionRequest("e linen cloak") && !T::ActionRequest("equip |cff1eff00|Hitem:2570:0|h[Linen Cloak]|h|r"));
+    assert(!T::ActionRequest("talents spec fury") && !T::ActionRequest("please equip it"));
 
     // Clean: links become their shown text, escapes and control characters go.
     assert(T::Clean("seen |cff1eff00|Hitem:2589:0|h[Linen Cloth]|h|r anywhere?") == "seen [Linen Cloth] anywhere?");

@@ -112,6 +112,21 @@ inline bool HasItemLink(std::string_view text)
     return text.find("|Hitem:") != std::string_view::npos;
 }
 
+// "equip the linen cloak please", "unequip your helm", "respec into fury": a request the companion
+// can carry out itself from chat (Act.h) when companion actions are on. Lines with an item link stay
+// playerbots commands ("e [Linen Cloak]").
+inline bool ActionRequest(std::string_view text)
+{
+    text = Trim(text);
+    if (HasItemLink(text) || text.find('@') != std::string_view::npos)
+        return false;
+    std::vector<std::string> const words = Words(text);
+    if (words.size() < 2)
+        return false;
+    std::string const first = Bare(words[0]);
+    return first == "equip" || first == "unequip" || first == "respec";
+}
+
 // Would playerbots (PlayerbotAI::HandleCommand, ExternalEventHelper::ParseChatCommand)
 // run this line from the bot's master as a command? `trigger(name)` answers for a
 // lower-case chat trigger name. Only the master's lines can be commands for a

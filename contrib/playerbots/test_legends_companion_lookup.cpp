@@ -1,11 +1,14 @@
 // g++ -std=c++17 -Wall -Wextra -o /tmp/test_legends_companion_lookup contrib/playerbots/test_legends_companion_lookup.cpp
+#include "../../modules/mod_legends_bots/src/Companion/Act.h"
 #include "../../modules/mod_legends_bots/src/Companion/Lookup.h"
 
 #include <cassert>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace L = LegendsBots::Companion::Lookup;
+namespace A = LegendsBots::Companion::Act;
 
 int main()
 {
@@ -81,6 +84,38 @@ int main()
     assert(L::Gain(112.0f, 100.0f) == "+12%");
     assert(L::Gain(97.0f, 100.0f) == "-3%");
     assert(L::Gain(50.0f, 0.0f) == "new");
+    assert(L::Gain(354.0f, 1.0f) == "far better" && L::Gain(1.0f, 100.0f) == "far worse");
+
+    // Actions: kinds, names and confirmations.
+    assert(L::ParseAsk("bags") == L::Ask::Bags && L::IsAction(L::Ask::Bags) && !L::NeedsName(L::Ask::Bags));
+    assert(L::ParseAsk("respec_ok") == L::Ask::RespecConfirmed && L::NeedsName(L::Ask::RespecConfirmed));
+    assert(L::ParseAsk("unequip") == L::Ask::Unequip && !L::IsAction(L::Ask::Me));
+    assert(!L::ValidQuery(L::Ask::Equip, " "));
+    std::vector<std::string> const warrior = {"Arms", "Fury", "Protection"};
+    assert(A::MatchName(warrior, "fury") == 1);
+    assert(A::MatchName(warrior, "Fury spec") == 1);
+    assert(A::MatchName(warrior, "into prot") == 2);
+    assert(A::MatchName(warrior, "pr") == -1);
+    assert(A::MatchName(warrior, "holy") == -1);
+    assert(A::MatchName(warrior, "spec") == -1);
+    std::vector<std::string> const hunter = {"Beast Mastery", "Marksmanship", "Survival"};
+    assert(A::MatchName(hunter, "bm") == 0 && A::MatchName(hunter, "beast") == 0 && A::MatchName(hunter, "MM") == 1);
+    std::vector<std::string> const priest = {"Discipline", "Holy", "Shadow"};
+    assert(A::MatchName(priest, "disc") == 0 && A::MatchName(priest, "shadow priest") == -1);
+    std::vector<std::string> const twins = {"Frost", "Frostfire"};
+    assert(A::MatchName(twins, "frost") == 0 && A::MatchName(twins, "fros") == -2);
+    assert(A::RoleWord("tank") == 3 && A::RoleWord("a healer") == 1 && A::RoleWord("dps") == 2 && A::RoleWord("fury") == 0);
+    assert(A::SlotWord("your cloak") == 14 && A::SlotWord("helm") == 0 && A::SlotWord("main hand") == 15);
+    assert(A::SlotWord("Shadewood Cloak") == -1);
+    assert(A::EquipReason(1, 20) == "You must reach level 20 to use it.");
+    assert(A::EquipReason(60) == "Not while fighting." && A::EquipReason(999) == "It cannot be worn right now.");
+    A::Asked const asked{"respec", "fury", 10, 1000};
+    assert(A::Confirms(asked, "respec", "fury", 11, 2000));
+    assert(!A::Confirms(asked, "respec", "fury", 10, 2000));                 // same message: no answer yet
+    assert(!A::Confirms(asked, "respec", "arms", 11, 2000));                 // something else
+    assert(!A::Confirms(asked, "equip", "fury", 11, 2000));
+    assert(!A::Confirms(asked, "respec", "fury", 11, 1000 + A::ConfirmMs + 1)); // too late
+    assert(!A::Confirms(std::nullopt, "respec", "fury", 11, 2000));
 
     std::puts("companion lookup policy: ok");
     return 0;

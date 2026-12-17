@@ -70,8 +70,8 @@ public:
         if (!JournalSwitch)
             Happenings.clear();
         char const* storage = Companions.HaveChat() ? "" : " (CompanionChat storage not installed: inactive)";
-        TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat %s (realm lookups %s), journal %s%s",
-            ChatSwitch ? "enabled" : "disabled", Facts.On() ? "on" : "off", JournalSwitch ? "enabled" : "disabled",
+        TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat %s (realm lookups %s, actions %s), journal %s%s",
+            ChatSwitch ? "enabled" : "disabled", Facts.On() ? "on" : "off", Facts.ActionsOn() ? "on" : "off", JournalSwitch ? "enabled" : "disabled",
             (ChatSwitch || JournalSwitch) ? storage : "");
     }
 
@@ -315,6 +315,8 @@ private:
 
     bool Command(std::string const& text) const
     {
+        if (Facts.ActionsOn() && Talk::ActionRequest(text))
+            return false;
         return Talk::IsCommand(text, sPlayerbotAIConfig->commandPrefix, sPlayerbotAIConfig->commandSeparator,
             [this](std::string const& name) { return Triggers.count(name) != 0; });
     }
@@ -740,6 +742,7 @@ private:
         out += ",\"owner\":" + Person(*owner);
         out += ",\"speaker\":" + (speaker.GetGUID() == owner->GetGUID() ? std::string("\"owner\"") : Person(speaker));
         out += ",\"lookups\":" + std::string(Facts.On() && speaker.GetGUID() == owner->GetGUID() ? "true" : "false");
+        out += ",\"actions\":" + std::string(Facts.ActionsOn() && speaker.GetGUID() == owner->GetGUID() ? "true" : "false");
         // How long this answer may take from now before the scene gives up on it.
         out += ",\"within\":" + std::to_string(within);
         out += ",\"channel\":" + Json(channel);
