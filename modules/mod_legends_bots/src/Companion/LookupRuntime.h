@@ -1539,6 +1539,9 @@ private:
             bool const talent = bot->HasTalent(id, bot->GetActiveSpec());
             if (skills.first == skills.second && !talent)
                 continue;
+            // The druid's Symbiosis leaves a same-named marker spell in other classes' spellbooks.
+            if (std::string_view(spell->SpellName) == "Symbiosis")
+                continue;
             if (!seen.insert(spell->SpellName).second)
                 continue;
             uint32 const level = spell->SpellLevel ? spell->SpellLevel : spell->BaseLevel;
