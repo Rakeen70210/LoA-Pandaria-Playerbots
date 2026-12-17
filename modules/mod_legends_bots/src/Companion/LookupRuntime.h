@@ -196,6 +196,7 @@ private:
             case Lookup::Ask::Next: NextSteps(job, *owner); break;
             case Lookup::Ask::MyGear: Gear(job, *owner); break;
             case Lookup::Ask::Me: Self(job, *owner); break;
+            case Lookup::Ask::Specs: SpecFit(job, *owner); break;
             default: break;
         }
         if (auto it = Jobs.find(id); it != Jobs.end() && !it->second.waiting)
@@ -1542,20 +1543,36 @@ private:
         text += spec && spec->Name ? std::string(", ") + spec->Name + " specialization" :
             bot->GetLevel() < 10 ? ", no specialization yet (it comes at level 10)" : ", no specialization chosen";
         text += ", average item level " + std::to_string(int32(bot->GetAverageItemLevel() + 0.5f)) + ".";
+        text += " " + Wielding(*bot);
+        std::vector<std::string> wornNames;
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            if (slot != EQUIPMENT_SLOT_MAINHAND && slot != EQUIPMENT_SLOT_OFFHAND && slot != EQUIPMENT_SLOT_BODY &&
+                slot != EQUIPMENT_SLOT_TABARD)
+                if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                    wornNames.push_back(std::string(SlotName(slot)) + " " + Quoted(item->GetTemplate()->Name1));
+        text += wornNames.empty() ? " No other gear worn." : " Also worn: " + Lookup::List(wornNames, 16) + ".";
         std::vector<std::pair<uint32, std::string>> known;
         std::set<std::string> seen;
+        // The current specialization's own spells (Shield Slam, Revenge...) have no class skill line.
+        std::set<uint32> specSpells;
+        if (bot->GetSpecialization() != SPEC_NONE)
+            if (auto const* spells = sDBCManager.GetSpecializationSpells(uint32(bot->GetSpecialization())))
+                for (SpecializationSpellsEntry const* entry : *spells)
+                    specSpells.insert(entry->SpellID);
         for (auto const& [id, learned] : bot->GetSpellMap())
         {
             if (!learned || learned->state == PLAYERSPELL_REMOVED || !learned->active || learned->disabled)
                 continue;
             SpellInfo const* spell = sSpellMgr->GetSpellInfo(id);
+            bool const fromSpec = specSpells.count(id) != 0;
             if (!spell || spell->IsPassive() || spell->HasAttribute(SPELL_ATTR0_HIDDEN_CLIENTSIDE) ||
-                FamilyClass(spell->SpellFamilyName) != bot->GetClass() || !spell->SpellName || !*spell->SpellName)
+                (!fromSpec && FamilyClass(spell->SpellFamilyName) != bot->GetClass()) || !spell->SpellName || !*spell->SpellName)
                 continue;
-            // Trained class spells (a skill line ability) and chosen talents; not spells lent by others (Symbiosis).
+            // Trained class spells (a skill line ability), specialization spells and chosen talents; not spells lent by
+            // others (Symbiosis).
             auto const skills = sSpellMgr->GetSkillLineAbilityMapBounds(id);
             bool const talent = bot->HasTalent(id, bot->GetActiveSpec());
-            if (skills.first == skills.second && !talent)
+            if (skills.first == skills.second && !talent && !fromSpec)
                 continue;
             // The druid's Symbiosis leaves a same-named marker spell in other classes' spellbooks.
             if (std::string_view(spell->SpellName) == "Symbiosis")
@@ -1596,6 +1613,7 @@ private:
         unsigned tab = 0;
         std::string name;
         Roles::Role role = Roles::Role::Any;
+        uint32 id = 0;
     };
 
     static std::vector<ClassSpec> SpecsOf(uint8 cls)
@@ -1605,10 +1623,235 @@ private:
         {
             ChrSpecializationEntry const* spec = sChrSpecializationStore.LookupEntry(i);
             if (spec && spec->classId == cls && spec->TabPage < PlayerbotAIConfig::MAX_SPECNO && spec->Name && *spec->Name)
-                specs.push_back({spec->TabPage, spec->Name, Roles::Role(Player::GetRoleForGroup(spec->Id))});
+                specs.push_back({spec->TabPage, spec->Name, Roles::Role(Player::GetRoleForGroup(spec->Id)), spec->Id});
         }
         std::sort(specs.begin(), specs.end(), [](ClassSpec const& a, ClassSpec const& b) { return a.tab < b.tab; });
         return specs;
+    }
+
+    static std::string WeaponKind(ItemTemplate const& proto)
+    {
+        if (proto.Class == ITEM_CLASS_ARMOR)
+            return proto.InventoryType == INVTYPE_SHIELD ? "shield" : "off-hand item";
+        static char const* const names[] = {"axe", "two-handed axe", "bow", "gun", "mace", "two-handed mace", "polearm", "sword",
+            "two-handed sword", "weapon", "staff", "weapon", "weapon", "fist weapon", "weapon", "dagger", "thrown weapon", "spear",
+            "crossbow", "wand", "fishing pole"};
+        return proto.SubClass < 21 ? names[proto.SubClass] : "weapon";
+    }
+
+    static std::string Held(Item const* item)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        return Quoted(proto->Name1) + " (" + WeaponKind(*proto) + ", item level " + std::to_string(proto->ItemLevel) + ")";
+    }
+
+    static std::string Wielding(Player& bot)
+    {
+        Item* mh = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+        Item* oh = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        if (!mh && !oh)
+            return "You hold no weapon.";
+        std::string text = "In your hands: ";
+        text += mh ? "main hand " + Held(mh) : "main hand empty";
+        text += oh ? ", off hand " + Held(oh) : ", off hand empty";
+        return text + ".";
+    }
+
+    // The level from which a specialization's passives let it dual wield, and give Titan's Grip (0: never).
+    static std::pair<uint32, uint32> WeaponLevels(uint32 specId)
+    {
+        uint32 dual = 0, grip = 0;
+        if (auto const* spells = sDBCManager.GetSpecializationSpells(specId))
+            for (SpecializationSpellsEntry const* entry : *spells)
+                if (SpellInfo const* spell = sSpellMgr->GetSpellInfo(entry->SpellID))
+                    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+                    {
+                        uint32 const level = std::max<uint32>(spell->SpellLevel, 1);
+                        if (spell->Effects[i].Effect == SPELL_EFFECT_DUAL_WIELD && (!dual || level < dual))
+                            dual = level;
+                        else if (spell->Effects[i].Effect == SPELL_EFFECT_TITAN_GRIP && (!grip || level < grip))
+                            grip = level;
+                    }
+        return {dual, grip};
+    }
+
+    struct SpecSet
+    {
+        ClassSpec spec;
+        float score = 0.0f;
+        CollectorType kind = CollectorType::MELEE_DMG;
+        std::string weapons;
+        std::vector<std::string> swaps;
+        bool shield = false;
+        std::string weaponNote;
+    };
+
+    // The best set the companion could wear from what it wears and carries, scored with `spec`'s stat
+    // weights and weapon rules (playerbots' StatsWeightCalculator, as bots pick gear).
+    static SpecSet BestSet(Player& bot, ClassSpec const& spec, std::vector<Item*> const& items)
+    {
+        SpecSet set;
+        set.spec = spec;
+        StatsWeightCalculator weights(&bot, Specializations(spec.id));
+        set.kind = weights.Kind();
+        auto const score = [&](Item* item, uint8 slot)
+        {
+            return weights.CalculateItem(item->GetEntry(), item->GetItemRandomPropertyId(), slot);
+        };
+        auto const worn = [&](Item* item) { return item->GetBagSlot() == INVENTORY_SLOT_BAG_0 && item->GetSlot() < EQUIPMENT_SLOT_END; };
+        auto const swap = [&](Item* item, uint8 slot)
+        {
+            if (!worn(item) || item->GetSlot() != slot)
+                set.swaps.push_back(std::string(SlotName(slot)) + " " + Quoted(item->GetTemplate()->Name1));
+        };
+        // Armour, jewellery, cloak: the best one per slot (two for rings and trinkets).
+        static std::pair<uint32, uint8> const kinds[] = {{INVTYPE_HEAD, EQUIPMENT_SLOT_HEAD}, {INVTYPE_NECK, EQUIPMENT_SLOT_NECK},
+            {INVTYPE_SHOULDERS, EQUIPMENT_SLOT_SHOULDERS}, {INVTYPE_CHEST, EQUIPMENT_SLOT_CHEST}, {INVTYPE_ROBE, EQUIPMENT_SLOT_CHEST},
+            {INVTYPE_WAIST, EQUIPMENT_SLOT_WAIST}, {INVTYPE_LEGS, EQUIPMENT_SLOT_LEGS}, {INVTYPE_FEET, EQUIPMENT_SLOT_FEET},
+            {INVTYPE_WRISTS, EQUIPMENT_SLOT_WRISTS}, {INVTYPE_HANDS, EQUIPMENT_SLOT_HANDS}, {INVTYPE_CLOAK, EQUIPMENT_SLOT_BACK},
+            {INVTYPE_FINGER, EQUIPMENT_SLOT_FINGER1}, {INVTYPE_TRINKET, EQUIPMENT_SLOT_TRINKET1}};
+        std::map<uint8, std::vector<std::pair<float, Item*>>> bySlot;
+        for (Item* item : items)
+            for (auto const& [type, slot] : kinds)
+                if (item->GetTemplate()->InventoryType == type)
+                    bySlot[slot].push_back({score(item, slot), item});
+        for (auto& [slot, list] : bySlot)
+        {
+            std::sort(list.begin(), list.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
+            bool const pair = slot == EQUIPMENT_SLOT_FINGER1 || slot == EQUIPMENT_SLOT_TRINKET1;
+            for (std::size_t i = 0; i < list.size() && i < (pair ? 2u : 1u); ++i)
+            {
+                set.score += std::max(list[i].first, 0.0f);
+                uint8 const at = uint8(slot + i);
+                if (!worn(list[i].second) || (list[i].second->GetSlot() != slot && list[i].second->GetSlot() != slot + 1))
+                    set.swaps.push_back(std::string(SlotName(at)) + " " + Quoted(list[i].second->GetTemplate()->Name1));
+            }
+        }
+        // Weapons: every main hand with every fitting off hand (or none), by this spec's dual wield and Titan's Grip.
+        auto const mainHand = [](uint32 t)
+        {
+            return t == INVTYPE_WEAPON || t == INVTYPE_WEAPONMAINHAND || t == INVTYPE_2HWEAPON || t == INVTYPE_RANGED ||
+                t == INVTYPE_RANGEDRIGHT;
+        };
+        auto const twoHand = [](uint32 t) { return t == INVTYPE_2HWEAPON || t == INVTYPE_RANGED || t == INVTYPE_RANGEDRIGHT; };
+        // Shields: tanks, and the casters and healers who carry one (shamans but Enhancement, Holy paladins).
+        uint8 const cls = bot.GetClass();
+        bool const shieldOk = spec.role == Roles::Role::Tank || (cls == CLASS_SHAMAN && spec.id != SPEC_SHAMAN_ENHANCEMENT) ||
+            (cls == CLASS_PALADIN && spec.id == SPEC_PALADIN_HOLY);
+        float best = -1.0f;
+        Item* bestMh = nullptr;
+        Item* bestOh = nullptr;
+        for (Item* mh : items)
+        {
+            uint32 const mt = mh->GetTemplate()->InventoryType;
+            if (!mainHand(mt))
+                continue;
+            float const ms = std::max(score(mh, EQUIPMENT_SLOT_MAINHAND), 0.0f);
+            if (ms > best)
+            {
+                best = ms;
+                bestMh = mh;
+                bestOh = nullptr;
+            }
+            if (twoHand(mt) && !(mt == INVTYPE_2HWEAPON && weights.TitanGrip()))
+                continue;
+            for (Item* oh : items)
+            {
+                if (oh == mh)
+                    continue;
+                uint32 const ot = oh->GetTemplate()->InventoryType;
+                bool const fits = (ot == INVTYPE_SHIELD && shieldOk) || ot == INVTYPE_HOLDABLE ||
+                    ((ot == INVTYPE_WEAPON || ot == INVTYPE_WEAPONOFFHAND) && weights.DualWield()) ||
+                    (ot == INVTYPE_2HWEAPON && weights.TitanGrip());
+                // Titan's Grip holds a second two-hander only beside a two-hander; a one-hander's partner is not a two-hander.
+                if (!fits || (mt == INVTYPE_2HWEAPON && ot != INVTYPE_2HWEAPON) || (mt != INVTYPE_2HWEAPON && ot == INVTYPE_2HWEAPON))
+                    continue;
+                float const total = ms + std::max(score(oh, EQUIPMENT_SLOT_OFFHAND), 0.0f);
+                if (total > best)
+                {
+                    best = total;
+                    bestMh = mh;
+                    bestOh = oh;
+                }
+            }
+        }
+        if (bestMh)
+        {
+            set.score += best;
+            set.weapons = "main hand " + Held(bestMh) + (bestOh ? ", off hand " + Held(bestOh) : std::string());
+            if (bestOh && bestOh->GetTemplate()->Class == ITEM_CLASS_WEAPON)
+                set.weapons += " (both weapons' stats count, so it scores high)";
+            swap(bestMh, EQUIPMENT_SLOT_MAINHAND);
+            if (bestOh)
+                swap(bestOh, EQUIPMENT_SLOT_OFFHAND);
+            set.shield = bestOh && bestOh->GetTemplate()->InventoryType == INVTYPE_SHIELD;
+        }
+        auto const [dual, grip] = WeaponLevels(spec.id);
+        if (grip)
+            set.weaponNote = bot.GetLevel() >= grip ? "Titan's Grip: two two-handers" :
+                "Titan's Grip only from level " + std::to_string(grip);
+        if (dual && !(grip && bot.GetLevel() >= grip))
+            set.weaponNote += std::string(set.weaponNote.empty() ? "" : "; ") +
+                (bot.GetLevel() >= dual ? "dual wields" : "dual wields only from level " + std::to_string(dual));
+        return set;
+    }
+
+    void SpecFit(Job& job, Player& owner)
+    {
+        Player* bot = nullptr;
+        if (auto const pair = Companions.Pairing(owner.GetGUID()))
+            bot = Runtime::Managed(owner, pair->binding.bot);
+        if (!bot)
+        {
+            job.text = "You are not with " + owner.GetName() + " right now, so your gear cannot be weighed.";
+            return;
+        }
+        if (bot->GetLevel() < Roles::SpecLevel)
+        {
+            job.text = "You are level " + std::to_string(bot->GetLevel()) + "; a specialization comes at level " +
+                std::to_string(Roles::SpecLevel) + ".";
+            return;
+        }
+        std::vector<Item*> items;
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                items.push_back(item);
+        for (Item* item : Carried(*bot))
+            if (item->GetTemplate()->InventoryType != INVTYPE_NON_EQUIP && !item->IsBag() && bot->CanUseItem(item) == EQUIP_ERR_OK)
+                items.push_back(item);
+        std::vector<SpecSet> sets;
+        for (ClassSpec const& spec : SpecsOf(bot->GetClass()))
+            sets.push_back(BestSet(*bot, spec, items));
+        std::string text = "Your gear (worn and in your bags) weighed for each specialization, using the best set each could wear "
+            "from it. A score compares only with specializations of the same kind (marked by the same letter).";
+        std::map<int, float> top;
+        for (SpecSet const& set : sets)
+            top[set.kind] = std::max(top[set.kind], set.score);
+        std::map<int, char> letters;
+        for (SpecSet const& set : sets)
+        {
+            if (!letters.count(set.kind))
+                letters[set.kind] = char('A' + letters.size());
+            bool const now = uint32(bot->GetSpecialization()) == set.spec.id;
+            text += " " + set.spec.name + " (" + Roles::RoleName(set.spec.role) + (now ? ", yours now" : "") + "): ";
+            float const best = top[set.kind];
+            text += std::string(1, letters[set.kind]) + " " +
+                (best > 0.0f ? std::to_string(std::lround(set.score * 100.0f / best)) + "%" : std::string("no score"));
+            text += set.weapons.empty() ? ", no weapon fits" : ", " + set.weapons;
+            if (set.spec.role == Roles::Role::Tank && !set.shield &&
+                (bot->GetClass() == CLASS_WARRIOR || bot->GetClass() == CLASS_PALADIN))
+                text += ", but no shield to hold";
+            if (!set.weaponNote.empty())
+                text += " (" + set.weaponNote + ")";
+            if (!set.swaps.empty() && !now)
+                text += "; would change " + Lookup::List(set.swaps, 4);
+            else if (!set.swaps.empty())
+                text += "; better from your bags: " + Lookup::List(set.swaps, 4);
+            text += ".";
+        }
+        text += " This weighs item stats only; it says nothing about how well you fight in each, and a specialization switch "
+            "resets talents and glyphs.";
+        job.text = text;
     }
 
     static std::string SpecList(std::vector<ClassSpec> const& specs)

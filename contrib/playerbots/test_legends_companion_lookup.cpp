@@ -16,6 +16,7 @@ int main()
     assert(L::ParseAsk("spell") == L::Ask::Spell);
     assert(L::ParseAsk("my_gear") == L::Ask::MyGear);
     assert(L::ParseAsk("me") == L::Ask::Me && !L::NeedsName(L::Ask::Me) && L::ValidQuery(L::Ask::Me, ""));
+    assert(L::ParseAsk("specs") == L::Ask::Specs && !L::NeedsName(L::Ask::Specs) && !L::IsAction(L::Ask::Specs) && L::ValidQuery(L::Ask::Specs, ""));
     assert(!L::ParseAsk("SPELL"));
     assert(!L::ParseAsk("drop table"));
     assert(L::NeedsName(L::Ask::Zone) && !L::NeedsName(L::Ask::Next));
