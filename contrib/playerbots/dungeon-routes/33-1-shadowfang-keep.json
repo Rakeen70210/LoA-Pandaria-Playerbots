@@ -3,7 +3,7 @@
  "map": 33,
  "difficulty": 1,
  "name": "Shadowfang Keep (Normal)",
- "min_level": 16,
+ "min_level": 23,
  "segments": [
   {
    "name": "the gatehouse to Baron Ashbury",
@@ -129,8 +129,8 @@
      76.4
     ],
     [
-     -213.9,
-     2263.5,
+     -211.5,
+     2262.0,
      76.4
     ]
    ],
@@ -147,10 +147,46 @@
     47131,
     47134,
     47137,
-    47231,
-    47232
+    47231
    ],
    "fixed": true
+  },
+  {
+   "name": "Baron Silverlaine's dining hall",
+   "kind": "path",
+   "corridor": 30,
+   "anchors": [
+    [
+     -211.5,
+     2262.0,
+     76.4
+    ],
+    [
+     -213.9,
+     2263.5,
+     76.4
+    ],
+    [
+     -220.6,
+     2267.9,
+     75.1
+    ],
+    [
+     -226.5,
+     2275.5,
+     75.2
+    ]
+   ],
+   "avoid": [
+    3887
+   ],
+   "pull": [
+    3875,
+    47231
+   ],
+   "fixed": true,
+   "clear": true,
+   "hold": true
   },
   {
    "name": "Baron Silverlaine",
@@ -162,9 +198,9 @@
     75.9
    ],
    "party": [
-    -213.9,
-    2263.5,
-    76.4
+    -226.5,
+    2275.5,
+    75.2
    ],
    "pull_range": 29
   },
