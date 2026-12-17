@@ -48,6 +48,40 @@ differs and what staging covered.
   any live use. Companions reuse their favourite expressions in most lines, even after the prompt asked
   them to vary.
 
+## Actions (Dec 17)
+
+Decided Dec 17 (user): a companion may act on itself when its owner asks in chat, and says why not
+when it cannot. A new specialization asks the owner first.
+
+- **Who and switch:** only the owner, only while the companion is summoned. Switch
+  `LegendsBots.CompanionChat.Actions` (default off, reloadable, needs `Lookups`). The world puts
+  `"actions": true` in the chat row's context; only then does the bridge offer the `companion_action` tool.
+- **Actions:** `bags` (what it carries, what it could wear and how it compares, its money), `respec`
+  (another specialization by name, short form or role word), `equip` (an item in its bags by name),
+  `unequip` (a worn item by name or slot word). Nothing that can lose items or gold (sell, destroy,
+  trade, give) in this version.
+- **Transport:** the same `legends_companion_lookup` rows, with kinds `bags`, `respec`, `respec_ok`,
+  `equip`, `equip_ok`, `unequip`. No schema change.
+- **Checks (world side, `Companion/Act.h` pure, `LookupRuntime.h`):** level 10 for a specialization;
+  its class's specializations only; not in combat, dead or travelling; item in its bags, usable
+  (the core's own equip result becomes the reason: level, proficiency, class, slot, unique); a free
+  bag slot to take something off. Ambiguous names get "which one?".
+- **Asking first:** a specialization change, and wearing something weaker than what is worn (by the
+  companion's stat weights), first answer "not done yet" and are remembered for that companion. The
+  `_ok` kind carries them out only for the same target, from a later chat row (the owner has spoken
+  since), within 3 minutes. The prompt (`prompts/actions.md`) has the model ask in its own words.
+- **Respec:** talents and glyphs are reset and chosen again (`Runtime::SwitchSpec`, the same steps as
+  a role respec). A chosen role the new specialization does not play follows it, so the next summon does
+  not switch it back. Carried gear goes into slots left empty (a second two-hander after Titan's Grip).
+- **Commands:** with actions on, owner lines starting with `equip`, `unequip` or `respec` and no item link
+  are conversation, not playerbots commands (`Talk::ActionRequest`). `e [link]` and `talents spec ...`
+  stay commands.
+- **Memory:** the companion's answer ("Done, I'm Protection now") is a delivered chat line, so the
+  history has it. Each action is logged world-side (`Companion action <kind> for owner <guid>: ...`).
+- **Staging (Dec 17, `worldserver-act4`):** fake model 69 PASS; real Sonnet 10 owner lines, all as
+  intended (bags, a wand it cannot use, a weaker cloak asked then worn, taken off, Protection asked
+  then switched, Holy refused), about 2.5 s an answer. Not tried in a game client.
+
 ## Realm lookups and web search (Dec 15, second build)
 
 Decided Dec 15: a companion answers from its own knowledge, checks game facts in the realm's own data

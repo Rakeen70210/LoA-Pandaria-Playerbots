@@ -139,6 +139,38 @@ export function realmTool(owner) {
     };
 }
 
+// Actions on the companion itself (doc: "Actions"). The world checks each one and says why not.
+export const ACTIONS = ["bags", "respec", "equip", "unequip"];
+
+export function actionTool(owner) {
+    return {
+        name: "companion_action",
+        description: `Act on yourself when ${owner} clearly asks you to: bags (see what you carry and could wear), respec (take another ` +
+            `specialization; target is its name or a role), equip (put on an item from your bags; target is its name) or unequip (take ` +
+            `off an item; target is its name or the slot). The result says what happened or why not. Set confirm only when ${owner} has ` +
+            `said yes, in a later message, to a change you asked them about.`,
+        parameters: {
+            type: "object",
+            properties: {
+                action: { type: "string", enum: ACTIONS },
+                target: { type: "string", description: "The specialization, role, item or slot, as said" },
+                confirm: { type: "boolean", description: `true only when ${owner} has just agreed to a change you asked about` },
+            },
+            required: ["action"],
+        },
+    };
+}
+
+// The world's kind for an action request.
+export function actionKind(action, confirm) {
+    if (!ACTIONS.includes(action)) return null;
+    return confirm && (action === "respec" || action === "equip") ? `${action}_ok` : action;
+}
+
+export function actionRules({ owner }) {
+    return fill(template("actions"), { owner });
+}
+
 export const WEB_TOOL = {
     name: "web_lookup",
     description: "Search the web for Mists of Pandaria knowledge. Slow and costly: only after realm_lookup found nothing useful, " +
@@ -158,10 +190,12 @@ export function lookupRules({ owner, web }) {
 }
 
 // The cached part: rules, personality, summary and whole blocks of history.
-export function systemPrompt({ companion, owner, persona, summary, items, ownerSpeaking, lookups = "" }) {
+export function systemPrompt({ companion, owner, persona, summary, items, ownerSpeaking, lookups = "", actions = "" }) {
     const parts = [fill(template("system"), { name: companion.name, race: companion.race, class: companion.class, owner })];
     if (lookups)
         parts.push(lookups);
+    if (actions)
+        parts.push(actions);
     parts.push(`[Who you are]\n${persona}`);
     const journey = summary?.journey?.trim();
     const personal = ownerSpeaking ? summary?.personal?.trim() : "";

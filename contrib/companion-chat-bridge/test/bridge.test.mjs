@@ -463,3 +463,57 @@ test("the companion can look itself up", () => {
     assert.ok(tool.parameters.properties.about.enum.includes("me"));
     assert.match(tool.description, /me \(yourself/);
 });
+
+// ---- Actions ---------------------------------------------------------------------------------------
+
+const act = (action, target, confirm, id = "a1") => ({ type: "toolCall", id, name: "companion_action",
+    arguments: { action, ...(target ? { target } : {}), ...(confirm ? { confirm } : {}) } });
+
+test("actions are offered only when the world allows them, and map to the world's kinds", async () => {
+    assert.equal(P.actionKind("respec", true), "respec_ok");
+    assert.equal(P.actionKind("equip", true), "equip_ok");
+    assert.equal(P.actionKind("unequip", true), "unequip");
+    assert.equal(P.actionKind("bags", false), "bags");
+    assert.equal(P.actionKind("sell", false), null);
+    for (const [ctx, tools] of [[{ lookups: true }, ["realm_lookup", "web_lookup"]],
+        [{ lookups: true, actions: true }, ["realm_lookup", "companion_action", "web_lookup"]]]) {
+        const store = fakeStore({ rows: [row({ context: context(ctx) })], personas: persona });
+        const model = fakeModel(["Fine."]);
+        const bridge = createBridge({ store, model, config: lookupConfig, web: fakeWeb() });
+        await bridge.poll();
+        await bridge.idle();
+        assert.deepEqual(offered(model.calls[0]), tools);
+        assert.equal(/Acting on yourself/.test(model.calls[0].system), tools.includes("companion_action"));
+    }
+});
+
+test("a respec asks first; the confirmed call goes to the world as respec_ok, and the result reaches the model", async () => {
+    const rows = [row({ id: 1, text: "respec into fury", context: context({ lookups: true, actions: true }) }),
+        row({ id: 2, scene: "101", text: "yes do it", context: context({ lookups: true, actions: true }) })];
+    const store = fakeStore({ rows, personas: persona });
+    store.facts = (kind) => kind === "respec" ? "Not done yet: switching to Fury resets your talents. Ask Compaowner whether to go ahead." :
+        "Done: you now play Fury (damage).";
+    const model = fakeModel([{ tools: [act("respec", "Fury")] }, "That resets my talents. Sure?",
+        { tools: [act("respec", "Fury", true)] }, "Done, Fury it is."]);
+    const bridge = createBridge({ store, model, config: lookupConfig });
+    await bridge.poll();
+    await bridge.idle();
+    await bridge.poll();
+    await bridge.idle();
+    assert.deepEqual(store.lookups.map((l) => [l.chatId, l.kind, l.query]), [[1, "respec", "Fury"], [2, "respec_ok", "Fury"]]);
+    assert.match(model.calls[1].user.at(-1).content[0].text, /Ask Compaowner/);
+    assert.deepEqual(store.state.replies.map((r) => r.text), ["That resets my talents. Sure?", "Done, Fury it is."]);
+});
+
+test("an action without a target is refused in the bridge; bags need none", async () => {
+    const store = fakeStore({ rows: [row({ text: "what do you carry? put it on", context: context({ lookups: true, actions: true }) })],
+        personas: persona });
+    store.facts = "Your bags: 3 of 16 slots used.";
+    const model = fakeModel([{ tools: [act("equip", ""), act("bags", "", false, "a2")] }, "Not much."]);
+    const bridge = createBridge({ store, model, config: lookupConfig });
+    await bridge.poll();
+    await bridge.idle();
+    assert.deepEqual(store.lookups.map((l) => l.kind), ["bags"]);
+    const results = model.calls[1].user.filter((m) => m.role === "toolResult").map((m) => m.content[0].text);
+    assert.deepEqual(results, ["Say what: the specialization, item or slot.", "Your bags: 3 of 16 slots used."]);
+});

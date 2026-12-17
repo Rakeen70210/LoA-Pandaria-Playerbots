@@ -45,6 +45,13 @@ made in a call of its own). Model output is used as plain chat text only.
   answer lore and advice from its own knowledge, and call `web_lookup` only when it is
   unsure and the realm's data cannot settle it. At most `LOA_CHAT_TOOL_ROUNDS` (3)
   rounds of tool calls per answer; after that it must answer.
+- **Acting on itself (owner only):** when the world also allows actions (`"actions": true`
+  in the row's context, world switch `LegendsBots.CompanionChat.Actions`), the model gets
+  `companion_action`: `bags`, `respec`, `equip` or `unequip` with a target, and `confirm`
+  once the owner has said yes. It goes to the world as a `legends_companion_lookup` row
+  (`respec_ok` and `equip_ok` when confirmed); the world checks, acts and says what
+  happened or why not. `prompts/actions.md` keeps it from acting on musings and from
+  claiming anything the world did not report as done.
 - **Web search:** `web_lookup` (`src/web.mjs`) makes one separate call to Anthropic's
   server-side web search with the same model, limited to `LOA_CHAT_WEB_DOMAINS`
   (wowhead.com, icy-veins.com, warcraft.wiki.gg, wowpedia.fandom.com) and

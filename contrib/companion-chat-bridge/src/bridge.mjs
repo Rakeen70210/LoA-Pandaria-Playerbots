@@ -82,6 +82,7 @@ export function createBridge({ store, model, config, web = null, log = () => {},
     function toolsFor(row, context, ownerGuid, ownerName) {
         if (!row.owner_speaking || !lookups.enabled || context.lookups !== true) return [];
         const tools = [P.realmTool(ownerName)];
+        if (context.actions === true) tools.push(P.actionTool(ownerName));
         if (web && webConfig.enabled && webLimit.allow(ownerGuid)) tools.push(P.WEB_TOOL);
         return tools;
     }
@@ -100,6 +101,19 @@ export function createBridge({ store, model, config, web = null, log = () => {},
                 state: found ? found.state : "timeout", chars: found?.result?.length ?? 0,
                 ...(config.debugText ? { name, result: found?.result } : {}) });
             return found ? found.result || "Nothing found." : "The realm's data did not answer in time.";
+        }
+        if (request.name === "companion_action") {
+            const action = String(args.action ?? "");
+            const target = String(args.target ?? "").replace(/[\u0000-\u001f|]/g, " ").trim().slice(0, 100);
+            const kind = P.actionKind(action, args.confirm === true);
+            if (!kind) return "Unknown action.";
+            if (action !== "bags" && !target) return "Say what: the specialization, item or slot.";
+            const wait = Math.min(lookups.timeoutMs, deadline - clock() - 2000);
+            const found = wait > 0 ? await store.lookup(row.id, kind, target, wait) : null;
+            looked.push(kind);
+            log({ event: "action", scene: String(row.scene), seq: row.seq, kind, ms: clock() - started,
+                state: found ? found.state : "timeout", ...(config.debugText ? { target, result: found?.result } : {}) });
+            return found ? found.result || "Nothing happened." : "No answer in time; nothing was done.";
         }
         if (request.name === "web_lookup") {
             const query = String(args.query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -163,8 +177,9 @@ export function createBridge({ store, model, config, web = null, log = () => {},
         const ownerSpeaking = !!row.owner_speaking;
         const tools = toolsFor(row, context, ownerGuid, ownerName);
         const rules = tools.length ? P.lookupRules({ owner: ownerName, web: tools.some((t) => t.name === "web_lookup") }) : "";
+        const acting = tools.some((t) => t.name === "companion_action") ? P.actionRules({ owner: ownerName }) : "";
         const system = P.systemPrompt({ companion, owner: ownerName, persona: card, summary: history.summary, items, ownerSpeaking,
-            lookups: rules });
+            lookups: rules, actions: acting });
         const user = P.userPrompt({ row, context, items, sceneReplies, ownerName });
         const started = clock();
         const looked = [];
