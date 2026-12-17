@@ -1919,8 +1919,16 @@ private:
         session.noPlanSince.reset();
         if (names.empty())
         {
-            if (!deferredNow)
+            // A fight during the 30 seconds keeps the clock running but plans nothing, so units can come out of the wait
+            // short of their 10 rounds: they are judged after another wait, not paused on. Shadowfang Keep (staging,
+            // sfk23-r3): an unplanned fight took 25 of the 30 seconds on the long climb, and the run paused here.
+            bool const shortWait = std::any_of(unplannable.begin(), unplannable.end(),
+                [&](uint64 id) { return handles.count(id) && session.noSpotRounds[id] < 10; });
+            if (!deferredNow && !shortWait)
                 Pause(session, "No safe pull spot was found.");
+            else if (shortWait)
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: no clean pull yet after a short wait; waiting again",
+                    session.leader.ToString().c_str());
             return;
         }
         std::string list;
