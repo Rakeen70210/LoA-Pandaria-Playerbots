@@ -370,12 +370,18 @@ class npc_springvale_desecration_bunny : public CreatureScript
             npc_springvale_desecration_bunnyAI(Creature* creature) : ScriptedAI(creature)
             {
                 SetCombatMovement(false);
+                me->SetReactState(REACT_PASSIVE);
             }
 
             void Reset() override
             {
                 DoCast(me, SPELL_DESECRATION_AURA);
             }
+
+            // The bunny only carries the Desecration aura. Springvale's BossAI puts its summons in combat with the
+            // party (DoZoneInCombat), and ScriptedAI's default UpdateAI then let this level-87 creature melee whoever
+            // stood on it: 9,523 and 15,552 on a level-23 tank (staging, Dungeon Clear sfk23-g3), 10,966 in sfk23-2.
+            void UpdateAI(uint32 /*diff*/) override { }
          };
         
         CreatureAI* GetAI(Creature* creature) const override
