@@ -34,6 +34,10 @@ class StatsWeightCalculator
 {
 public:
     StatsWeightCalculator(Player* player);
+    // Scores as if `player` played `spec` (one of its class's specializations) at its current level:
+    // the role, stat weights and weapon preferences of that spec, and dual wield / Titan's Grip as
+    // that spec would have them. LoA: for "which specialization suits my gear?" (mod_legends_bots).
+    StatsWeightCalculator(Player* player, Specializations spec);
     void Reset();
     float CalculateItem(uint32 itemId, int32 randomPropertyId = 0, int32 slot = -1);
     float CalculateEnchant(uint32 enchantId);
@@ -43,6 +47,10 @@ public:
     void SetItemSetBonus(bool apply) { enable_item_set_bonus_ = apply; }
     void SetPvpSpec(bool isPvp) { pvpSpec_ = isPvp; }
     void SetExcludeResilience(bool exclude) { exclude_resilience_ = exclude; }
+    // Dual wield / Titan's Grip as scored (the chosen spec's, see the second constructor).
+    bool DualWield() const { return dualWield_; }
+    bool TitanGrip() const { return titanGrip_; }
+    CollectorType Kind() const { return type_; }
 
     private:
     void GenerateWeights(Player* player);
@@ -71,6 +79,8 @@ private:
     // 5.4.8: was `int tab` (WotLK talent-tab index) in AC; this fork has one spec enum per class
     // instead of 3 generic tabs (see .cpp for the mapping table).
     Specializations tab;
+    bool dualWield_;
+    bool titanGrip_;
     bool enable_overflow_penalty_;
     bool enable_item_set_bonus_;
 

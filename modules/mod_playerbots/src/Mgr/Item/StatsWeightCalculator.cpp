@@ -139,8 +139,99 @@ StatsWeightCalculator::StatsWeightCalculator(Player* player) : player_(player)
     else
         hitOverflowType_ = type_;
 
+    dualWield_ = player->CanDualWield();
+    titanGrip_ = player->CanTitanGrip();
     enable_overflow_penalty_ = true;
     enable_item_set_bonus_ = true;
+}
+
+namespace
+{
+// What the passive spells a specialization teaches by `level` grant: dual wield, Titan's Grip.
+void SpecGrants(Specializations spec, uint8 level, bool& dualWield, bool& titanGrip)
+{
+    dualWield = titanGrip = false;
+    if (spec == SPEC_NONE)
+        return;
+    std::vector<SpecializationSpellsEntry const*> const* spells = sDBCManager.GetSpecializationSpells(uint32(spec));
+    if (!spells)
+        return;
+    for (SpecializationSpellsEntry const* entry : *spells)
+    {
+        SpellInfo const* spell = sSpellMgr->GetSpellInfo(entry->SpellID);
+        if (!spell || spell->SpellLevel > level)
+            continue;
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        {
+            if (spell->Effects[i].Effect == SPELL_EFFECT_DUAL_WIELD)
+                dualWield = true;
+            else if (spell->Effects[i].Effect == SPELL_EFFECT_TITAN_GRIP)
+                titanGrip = true;
+        }
+    }
+}
+
+bool TankSpec(Specializations spec)
+{
+    return spec == SPEC_PALADIN_PROTECTION || spec == SPEC_WARRIOR_PROTECTION || spec == SPEC_MONK_BREWMASTER ||
+        spec == SPEC_DRUID_GUARDIAN || spec == SPEC_DEATH_KNIGHT_BLOOD;
+}
+
+bool HealSpec(Specializations spec)
+{
+    return spec == SPEC_PALADIN_HOLY || spec == SPEC_PRIEST_DISCIPLINE || spec == SPEC_PRIEST_HOLY ||
+        spec == SPEC_DRUID_RESTORATION || spec == SPEC_SHAMAN_RESTORATION || spec == SPEC_MONK_MISTWEAVER;
+}
+
+// PlayerBotSpec::IsRanged by spec.
+bool RangedSpec(uint8 cls, Specializations spec)
+{
+    switch (cls)
+    {
+        case CLASS_DEATH_KNIGHT: case CLASS_WARRIOR: case CLASS_ROGUE: case CLASS_MONK:
+            return false;
+        case CLASS_DRUID:
+            return spec != SPEC_DRUID_FERAL && spec != SPEC_DRUID_GUARDIAN;
+        case CLASS_PALADIN:
+            return spec == SPEC_PALADIN_HOLY;
+        case CLASS_SHAMAN:
+            return spec != SPEC_SHAMAN_ENHANCEMENT;
+        default:
+            return true;
+    }
+}
+}
+
+StatsWeightCalculator::StatsWeightCalculator(Player* player, Specializations spec) : StatsWeightCalculator(player)
+{
+    if (spec == tab)
+        return;
+    if (HealSpec(spec))
+        type_ = CollectorType::SPELL_HEAL;
+    else if (RangedSpec(cls, spec) && cls != CLASS_HUNTER)
+        type_ = CollectorType::SPELL_DMG;
+    else if (TankSpec(spec))
+        type_ = CollectorType::MELEE_TANK;
+    else if (!RangedSpec(cls, spec))
+        type_ = CollectorType::MELEE_DMG;
+    else
+        type_ = CollectorType::RANGED;
+    // Dual wield the current specialization does not grant is the class's own (rogues, hunters...).
+    bool nowDual = false, nowGrip = false, specDual = false, specGrip = false;
+    SpecGrants(tab, lvl, nowDual, nowGrip);
+    SpecGrants(spec, lvl, specDual, specGrip);
+    dualWield_ = (player->CanDualWield() && !nowDual) || specDual;
+    titanGrip_ = specGrip;
+    tab = spec;
+    collector_ = std::make_unique<StatsCollector>(type_, cls);
+    if (cls == CLASS_DEATH_KNIGHT && tab == SPEC_DEATH_KNIGHT_UNHOLY)
+        hitOverflowType_ = CollectorType::SPELL;
+    else if (cls == CLASS_SHAMAN && tab == SPEC_SHAMAN_ENHANCEMENT)
+        hitOverflowType_ = CollectorType::SPELL;
+    else if (cls == CLASS_ROGUE)
+        hitOverflowType_ = CollectorType::SPELL;
+    else
+        hitOverflowType_ = type_;
 }
 
 void StatsWeightCalculator::Reset()
@@ -817,10 +908,10 @@ void StatsWeightCalculator::CalculateItemTypePenalty(ItemTemplate const* proto)
             // spec without double hand
             // enhancement, rogue, ice dk, unholy dk, shield tank, fury warrior without titan's grip but with duel wield,
             // windwalker monk (5.4.8: dual-wields 1H, no WotLK analogue in AC)
-            if (((cls == CLASS_SHAMAN && tab == SPEC_SHAMAN_ENHANCEMENT && player_->CanDualWield()) ||
+            if (((cls == CLASS_SHAMAN && tab == SPEC_SHAMAN_ENHANCEMENT && dualWield_) ||
                  (cls == CLASS_ROGUE) || (cls == CLASS_DEATH_KNIGHT && tab == SPEC_DEATH_KNIGHT_FROST) ||
-                 (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_FURY && !player_->CanTitanGrip() &&
-                  player_->CanDualWield()) ||
+                 (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_FURY && !titanGrip_ &&
+                  dualWield_) ||
                  (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_PROTECTION) ||
                  (cls == CLASS_PALADIN && tab == SPEC_PALADIN_PROTECTION) ||
                  (cls == CLASS_PALADIN && tab == SPEC_PALADIN_HOLY) ||
@@ -833,12 +924,12 @@ void StatsWeightCalculator::CalculateItemTypePenalty(ItemTemplate const* proto)
         // fury without duel wield, arms, bear, retribution, blood dk
         if (!isDoubleHand)
         {
-            if ((cls == CLASS_HUNTER && !player_->CanDualWield()) ||
-                (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_FURY && !player_->CanDualWield()) ||
+            if ((cls == CLASS_HUNTER && !dualWield_) ||
+                (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_FURY && !dualWield_) ||
                 (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_ARMS) || (cls == CLASS_DRUID && tab == SPEC_DRUID_FERAL) ||
                 (cls == CLASS_PALADIN && tab == SPEC_PALADIN_RETRIBUTION) ||
                 (cls == CLASS_DEATH_KNIGHT && tab == SPEC_DEATH_KNIGHT_BLOOD) ||
-                (cls == CLASS_SHAMAN && tab == SPEC_SHAMAN_ENHANCEMENT && !player_->CanDualWield()) ||
+                (cls == CLASS_SHAMAN && tab == SPEC_SHAMAN_ENHANCEMENT && !dualWield_) ||
                 // 5.4.8: Brewmaster Monk prefers a 2H staff/polearm, no WotLK analogue in AC.
                 (cls == CLASS_MONK && tab == SPEC_MONK_BREWMASTER))
             {
@@ -846,7 +937,7 @@ void StatsWeightCalculator::CalculateItemTypePenalty(ItemTemplate const* proto)
             }
             // caster's main hand (cannot duel weapon but can equip two-hands stuff)
             if ((cls == CLASS_MAGE || cls == CLASS_PRIEST || cls == CLASS_WARLOCK || cls == CLASS_DRUID ||
-                (cls == CLASS_SHAMAN && !player_->CanDualWield())) &&
+                (cls == CLASS_SHAMAN && !dualWield_)) &&
                 !(cls == CLASS_PALADIN && tab == SPEC_PALADIN_HOLY))
             {
                 weight_ *= 0.65;
@@ -865,7 +956,7 @@ void StatsWeightCalculator::CalculateItemTypePenalty(ItemTemplate const* proto)
         // fury with titan's grip
         if ((!isDoubleHand || proto->SubClass == ITEM_SUBCLASS_WEAPON_POLEARM ||
              proto->SubClass == ITEM_SUBCLASS_WEAPON_STAFF) &&
-            (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_FURY && player_->CanTitanGrip()))
+            (cls == CLASS_WARRIOR && tab == SPEC_WARRIOR_FURY && titanGrip_))
         {
             weight_ *= 0.1;
         }
@@ -1087,13 +1178,13 @@ float StatsWeightCalculator::ApplyPreferredSpecWeapons(ItemTemplate const* proto
             }
             else if (tab == SPEC_WARRIOR_FURY)
             {
-                if (!player_->CanDualWield())
+                if (!dualWield_)
                 {
                     // Pre-DW: treat like Arms — slow 2H in mainhand only.
                     if (slot == EQUIPMENT_SLOT_MAINHAND && delay >= 3400)
                         return boost;
                 }
-                else if (player_->CanTitanGrip())
+                else if (titanGrip_)
                 {
                     // Titan's Grip: slow 2H (>=3400) in both hands.
                     if (delay >= 3400)
@@ -1153,7 +1244,7 @@ float StatsWeightCalculator::ApplyPreferredSpecWeapons(ItemTemplate const* proto
         case CLASS_SHAMAN:
             if (tab == SPEC_SHAMAN_ENHANCEMENT)
             {
-                if (!player_->CanDualWield())
+                if (!dualWield_)
                 {
                     // Pre-Dual Wield: Enhancement plays like a 2H spec.
                     if (slot == EQUIPMENT_SLOT_MAINHAND && delay >= 3400)
