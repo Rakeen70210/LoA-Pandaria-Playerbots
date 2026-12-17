@@ -461,6 +461,7 @@ test("an empty answer after lookups is asked for once more with tools off", asyn
 test("the companion can look itself up", () => {
     const tool = P.realmTool("Compaowner");
     assert.ok(tool.parameters.properties.about.enum.includes("me"));
+    assert.ok(tool.parameters.properties.about.enum.includes("specs"));
     assert.match(tool.description, /me \(yourself/);
 });
 

@@ -82,6 +82,25 @@ when it cannot. A new specialization asks the owner first.
   intended (bags, a wand it cannot use, a weaker cloak asked then worn, taken off, Protection asked
   then switched, Holy refused), about 2.5 s an answer. Not tried in a game client.
 
+## Which specialization suits it (Dec 17)
+
+Decided Dec 17 (user): a companion asked "would Arms or Fury suit you better?" checks its own gear first.
+
+- **`me`** now also names the weapons in its hands (kind, item level) and every other worn item, and lists its
+  current specialization's own spells (Shield Slam, Bloodthirst...), which have no class skill line.
+- **`specs`** (realm lookup, owner only, no name): for each of its class's specializations, the best set it
+  could wear from worn and carried gear, scored with that specialization's stat weights and weapon rules
+  (playerbots' `StatsWeightCalculator`, given the specialization: role, dual wield and Titan's Grip from
+  that specialization's spells at its level). Shields only for tanks, shamans but Enhancement, and Holy
+  paladins. Scores compare only between specializations of the same kind (melee damage, tank, ...), as
+  percentages of the best. Notes a tank without a shield, Titan's Grip or dual wield levels, the items each
+  would change, and that two weapons' stats both count. It says it weighs item stats only.
+- **Prompt (`prompts/lookups.md`):** check `specs` before advising a specialization; do not claim it fights
+  better from the numbers alone; say what the gear lacks; may offer a switch, never switch unasked.
+- **Staging (Dec 17, `worldserver-spec4`):** fake model `specs` PASS; actions 69 PASS; lookups 82 PASS; real
+  Sonnet: named its sword and buckler from `me`; "Arms or Fury?" checked `specs` and answered Fury by gear
+  (two two-handed axes with Titan's Grip), offered a switch, switched nothing. Not tried in a game client.
+
 ## Realm lookups and web search (Dec 15, second build)
 
 Decided Dec 15: a companion answers from its own knowledge, checks game facts in the realm's own data

@@ -39,7 +39,8 @@ made in a call of its own). Model output is used as plain chat text only.
 - **Checking facts (owner only):** when the world offers lookups for a line
   (`LegendsBots.CompanionChat.Lookups`, the owner speaking), the model gets a
   `realm_lookup` tool: a spell, item, NPC, quest or zone by name, or the owner's quest
-  log, next steps and gear. The bridge writes a `legends_companion_lookup` row for the
+  log, next steps and gear; `me` (the companion itself: spells, weapons, worn gear) and
+  `specs` (its gear weighed for each of its specializations). The bridge writes a `legends_companion_lookup` row for the
   chat row it is answering and waits up to `LOA_CHAT_LOOKUP_TIMEOUT_MS` (4000) for the
   world's answer. The prompt (`prompts/lookups.md`) has it check game facts there first,
   answer lore and advice from its own knowledge, and call `web_lookup` only when it is

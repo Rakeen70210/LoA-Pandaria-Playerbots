@@ -119,7 +119,7 @@ function channelWords(channel) {
 }
 
 // Realm lookups the bridge offers its model while answering the owner (doc: "Realm lookups").
-export const LOOKUP_KINDS = ["spell", "item", "npc", "quest", "zone", "my_quests", "next", "my_gear", "me"];
+export const LOOKUP_KINDS = ["spell", "item", "npc", "quest", "zone", "my_quests", "next", "my_gear", "me", "specs"];
 
 export function realmTool(owner) {
     return {
@@ -127,7 +127,8 @@ export function realmTool(owner) {
         description: `Check facts in this realm's own game data. about: spell, item, npc, quest or zone, with its name; or my_quests ` +
             `(${owner}'s quest log and progress), next (what ${owner} could do next: quests to turn in, nearest quests to take, ` +
             `zones and dungeons for their level), my_gear (${owner}'s gear, weakest slots and upgrades) or me (yourself: your level, ` +
-            `specialization, gear level and the abilities in your own spellbook). Fast.`,
+            `specialization, weapons, worn gear and the abilities in your own spellbook) or specs (your gear, worn and carried, ` +
+            `weighed for each of your class's specializations, with the weapons each would hold). Fast.`,
         parameters: {
             type: "object",
             properties: {
