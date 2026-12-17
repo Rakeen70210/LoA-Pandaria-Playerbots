@@ -18,7 +18,7 @@ export function loadConfig(env = process.env) {
         },
         agentDir: env.PI_CODING_AGENT_DIR || "/var/lib/loa-companion-chat/agent",
         provider: env.LOA_CHAT_PROVIDER || "anthropic",
-        model: env.LOA_CHAT_MODEL || "claude-haiku-5-5",
+        model: env.LOA_CHAT_MODEL || "claude-sonnet-5-5",
         reasoning: env.LOA_CHAT_REASONING || "low",
         cacheRetention: env.LOA_CHAT_CACHE || "short",
         concurrency: number("LOA_CHAT_CONCURRENCY", 4),

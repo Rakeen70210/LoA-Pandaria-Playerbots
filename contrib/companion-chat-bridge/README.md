@@ -80,12 +80,24 @@ node bin/loa-companion-chat.mjs
 
 Connect through the Unix socket (MySQL 8's default `caching_sha2_password` needs a
 secure channel). Other settings: `LOA_CHAT_PROVIDER` (`anthropic`), `LOA_CHAT_MODEL`
-(`claude-haiku-5-5`), `LOA_CHAT_REASONING` (`low`), `LOA_CHAT_CACHE` (`short`),
+(`claude-sonnet-5-5`), `LOA_CHAT_REASONING` (`low`), `LOA_CHAT_CACHE` (`short`),
 `LOA_CHAT_POLL_MS` (500), `LOA_CHAT_REQUEST_TIMEOUT_MS` (12000). The world's
 The world gives a companion without a personality card twice
 `LegendsBots.CompanionChat.TimeoutMs` (20000) for its first answer, as the card is written
 first (11 to 14 s on staging); later answers took 1.7 to 4 s, or about 12 s with a web
 search.
+
+Sonnet replaced Haiku as the default on Dec 16. With the same personality and history (live
+questions, no tools), Haiku 5.5 stated wrong lore with confidence (Anasterian ruling Silvermoon in
+5.4.8) and closed most answers with a catchphrase; Sonnet 5.5 at `low` was right or said it was
+unsure, answered in about 1.2 s instead of 5 to 11 s, and cost about $0.003 an answer instead of
+$0.0003. `LOA_CHAT_MODEL=claude-haiku-5-5` switches back.
+
+Answers are cleaned before they are sent: cut to one chat line at a sentence end (a decimal point,
+as in map coordinates, does not end a sentence), and a sentence with one of the personality card's
+quoted favourite expressions is dropped when it would close the answer or when one of the last four
+answers used it. An answer that comes back empty after lookups is asked for once more with the tools
+off (logged as `retried`).
 
 `LOA_CHAT_DEBUG_TEXT=1` logs each line and answer; use it on staging only.
 

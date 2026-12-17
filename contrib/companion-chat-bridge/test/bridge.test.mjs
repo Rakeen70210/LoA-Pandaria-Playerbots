@@ -423,3 +423,43 @@ test("a first answer with no personality yet uses the world's longer time", asyn
     assert.deepEqual(store.state.replies.map((r) => r.text), ["Ready."]);
     assert.deepEqual(offered(model.calls[1]), ["realm_lookup", "web_lookup"]);
 });
+
+test("map coordinates do not split a sentence when a long reply is cut", () => {
+    const text = "Hm. No boss here that I know of. The nearest one is past the ridge, at the old tower by the water's edge, at (52.3, 41.0). " +
+        "Ask the harbour master if you want more, he has been around longer than me and he knows the coast well. Spirits willing, we will find it.";
+    const fitted = P.tidyReply(text);
+    assert.ok(Buffer.byteLength(fitted) <= 255);
+    assert.ok(!/^0\)|\s0\)\./.test(fitted), fitted);
+    assert.ok(fitted.includes("at (52.3, 41.0). Ask") && fitted.endsWith("coast well."), fitted);
+});
+
+test("favourite expressions never close an answer and do not come back while recent", () => {
+    const card = 'You speak gruffly. Your favourite expressions are "Hm. Show me." and "Spirits willing." You like ale.';
+    const phrases = P.expressions(card);
+    assert.deepEqual(phrases, ["hm", "show me", "spirits willing"]);
+    assert.equal(P.dropExpressions("Hunters, I think. Spirits willing, we'll test it ourselves.", phrases), "Hunters, I think.");
+    assert.equal(P.dropExpressions("Spirits willing, the road is clear. Let's go.", phrases), "Spirits willing, the road is clear. Let's go.");
+    assert.equal(P.dropExpressions("Spirits willing, the road is clear. Let's go.", phrases, ["Spirits willing, yes."]), "Let's go.");
+    assert.equal(P.dropExpressions("Spirits willing.", phrases, ["Spirits willing."]), "Spirits willing.");
+    assert.equal(P.dropExpressions("Hm. Arms, I think.", phrases, ["Hm. Fine."]), "Arms, I think.");
+    assert.equal(P.dropExpressions("A spirited willingness. Fine.", phrases), "A spirited willingness. Fine.");
+});
+
+test("an empty answer after lookups is asked for once more with tools off", async () => {
+    const store = fakeStore({ rows: [row({ context: context({ lookups: true }) })], personas: persona });
+    const model = fakeModel([{ tools: [ask("my_quests")] }, { text: "" }, "Turn in the boar tusks first."]);
+    const logs = [];
+    const bridge = createBridge({ store, model, config: lookupConfig, web: null, log: (e) => logs.push(e) });
+    await bridge.poll();
+    await bridge.idle();
+    assert.equal(model.calls.length, 3);
+    assert.equal(model.calls[2].options.toolChoice, "none");
+    assert.deepEqual(store.state.replies.map((r) => r.text), ["Turn in the boar tusks first."]);
+    assert.equal(logs.find((e) => e.event === "reply").retried, true);
+});
+
+test("the companion can look itself up", () => {
+    const tool = P.realmTool("Compaowner");
+    assert.ok(tool.parameters.properties.about.enum.includes("me"));
+    assert.match(tool.description, /me \(yourself/);
+});

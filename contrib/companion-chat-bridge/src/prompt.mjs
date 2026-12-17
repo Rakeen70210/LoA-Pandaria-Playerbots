@@ -119,14 +119,15 @@ function channelWords(channel) {
 }
 
 // Realm lookups the bridge offers its model while answering the owner (doc: "Realm lookups").
-export const LOOKUP_KINDS = ["spell", "item", "npc", "quest", "zone", "my_quests", "next", "my_gear"];
+export const LOOKUP_KINDS = ["spell", "item", "npc", "quest", "zone", "my_quests", "next", "my_gear", "me"];
 
 export function realmTool(owner) {
     return {
         name: "realm_lookup",
         description: `Check facts in this realm's own game data. about: spell, item, npc, quest or zone, with its name; or my_quests ` +
             `(${owner}'s quest log and progress), next (what ${owner} could do next: quests to turn in, nearest quests to take, ` +
-            `zones and dungeons for their level) or my_gear (${owner}'s gear, weakest slots and upgrades). Fast.`,
+            `zones and dungeons for their level), my_gear (${owner}'s gear, weakest slots and upgrades) or me (yourself: your level, ` +
+            `specialization, gear level and the abilities in your own spellbook). Fast.`,
         parameters: {
             type: "object",
             properties: {
@@ -238,17 +239,48 @@ export function tidyReply(text, limit = MAX_REPLY_BYTES) {
     const plain = String(text ?? "").replace(/\s+/g, " ").trim();
     const bytes = (s) => Buffer.byteLength(s, "utf8");
     if (bytes(plain) <= limit) return plain;
-    const sentences = plain.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [];
+    // Sentences end at . ! or ? before a space, so "52.3" or "(52.3, 41.0)." stay inside their sentence.
     let kept = "";
-    for (const sentence of sentences) {
-        if (bytes(kept + sentence) > limit) break;
-        kept += sentence;
+    for (const sentence of sentences(plain)) {
+        if (!/[.!?]$/.test(sentence) || bytes(kept ? `${kept} ${sentence}` : sentence) > limit) break;
+        kept = kept ? `${kept} ${sentence}` : sentence;
     }
-    if (kept.trim()) return kept.trim();
+    if (kept) return kept;
     let cut = "";
     for (const word of plain.split(" ")) {
         if (bytes(`${cut} ${word}`.trim()) > limit - 3) break;
         cut = `${cut} ${word}`.trim();
     }
     return `${cut}...`;
+}
+
+export function sentences(text) {
+    return String(text ?? "").trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+}
+
+// The personality card's favourite expressions: short quoted phrases, each split into its sentences
+// ("Hm. Show me." gives "hm" and "show me").
+const plainWords = (text) => String(text ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+
+export function expressions(card) {
+    const found = new Set();
+    for (const [, quoted] of String(card ?? "").matchAll(/["\u201c]([^"\u201d]{2,60})["\u201d]/g)) {
+        if (quoted.trim().split(/\s+/).length > 6) continue;
+        for (const part of sentences(quoted)) {
+            const words = plainWords(part);
+            if (words) found.add(words);
+        }
+    }
+    return [...found];
+}
+
+// Catchphrases wear thin: drop a sentence with a favourite expression when it would close the answer,
+// or when one of the last few answers already used it. Never leaves the answer empty.
+export function dropExpressions(reply, phrases, recent = []) {
+    if (!phrases.length) return reply;
+    const has = (text, phrase) => ` ${plainWords(text)} `.includes(` ${phrase} `);
+    const parts = sentences(reply);
+    const kept = parts.filter((part, i) => !phrases.some((phrase) => has(part, phrase) &&
+        ((i === parts.length - 1 && parts.length > 1) || recent.some((earlier) => has(earlier, phrase)))));
+    return kept.length ? kept.join(" ") : reply;
 }

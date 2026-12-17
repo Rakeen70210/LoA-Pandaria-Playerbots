@@ -58,7 +58,7 @@ first, and searches the web only when it is unsure and the realm's data cannot s
   (default on, reloadable, part of chat); the bridge has `LOA_CHAT_LOOKUPS` and `LOA_CHAT_WEB_SEARCH`.
 - **Realm lookups (world side, `Companion/Lookup.h` pure, `Companion/LookupRuntime.h`):** the bridge's
   model calls `realm_lookup` with `about` = spell, item, npc, quest or zone (and a name), or my_quests,
-  next or my_gear. The bridge writes a `legends_companion_lookup` row tied to the claimed chat row; the
+  next, my_gear or me. The bridge writes a `legends_companion_lookup` row tied to the claimed chat row; the
   world polls asynchronously every 250 ms while scenes wait, answers on the world thread from loaded
   data, and writes plain text back (at most 1,500 bytes, 3 s limit).
   - Names: whole words, apostrophes and a possessive "'s" ignored, filler words allowed. Indexes of
@@ -81,6 +81,7 @@ first, and searches the web only when it is unsure and the realm's data cannot s
   - next: quests to turn in, the nearest quests the owner can take, zones with the most quests at their
     level, and dungeons for their level (LFG dungeon data).
   - my_gear: average item level, empty and weakest slots, upgrades in the bags and from quests in the log.
+  - me (Dec 16): the companion itself, while summoned: level, race, class, specialization, average item level and the class abilities in its spellbook (active, not passive, not hidden), by level. Added after the live companion listed Rend and Battle Shout at level 9 from memory.
   - Spawn places come from the loaded spawn data (nearest to the owner); only zone and area come from
     the world DB, by spawn id.
 - **Web search (bridge, `src/web.mjs`):** `web_lookup` is one separate call to Anthropic's server-side

@@ -169,6 +169,7 @@ export function createBridge({ store, model, config, web = null, log = () => {},
         const started = clock();
         const looked = [];
         let unused = null;
+        let retried = false;
         let input = user;
         let first = null;
         let result;
@@ -199,14 +200,25 @@ export function createBridge({ store, model, config, web = null, log = () => {},
             }
             input = messages;
         }
-        // Cut off at the token cap: keep whole sentences only.
-        const reply = P.tidyReply(result.stopReason === "length" ? P.wholeSentences(result.text) : result.text);
+        // An empty answer after looking things up: ask once more with the tools off.
+        if (!result.text.trim() && deadline - clock() >= 1000) {
+            const defined = tools.filter((t) => everOffered.has(t.name));
+            const again = await call(system, input, 1000, undefined, { ...(defined.length ? { tools: defined, toolChoice: "none" } : {}),
+                timeoutMs: Math.min(config.requestTimeoutMs, deadline - clock()) });
+            cost += again.usage?.cost?.total ?? 0;
+            retried = true;
+            if (again.text.trim()) result = again;
+        }
+        // Cut off at the token cap: keep whole sentences only. Then spare the catchphrases.
+        const recent = items.filter((i) => i.type === "line" && i.reply).slice(-4).map((i) => i.reply);
+        const reply = P.dropExpressions(P.tidyReply(result.stopReason === "length" ? P.wholeSentences(result.text) : result.text),
+            P.expressions(card), recent);
         // The history's size, for compaction: the first call, before any looked-up facts.
         const tokens = promptTokens(first.usage);
         log({ event: "reply", scene: String(row.scene), seq: row.seq, ms: clock() - started, tokens, output: result.usage?.output ?? 0,
             ...(result.stopReason && result.stopReason !== "stop" ? { stop: result.stopReason } : {}),
             cacheRead: first.usage?.cacheRead ?? 0, cost, chars: reply.length, ...(looked.length ? { looked } : {}),
-            ...(unused ? { unused } : {}),
+            ...(unused ? { unused } : {}), ...(retried ? { retried } : {}),
             ...(config.debugText ? { text: row.text, reply } : {}) });
         return { reply, tokens, ownerGuid, companion, ownerName };
     }
