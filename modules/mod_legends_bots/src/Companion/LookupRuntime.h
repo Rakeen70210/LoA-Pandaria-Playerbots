@@ -178,6 +178,7 @@ private:
             case Lookup::Ask::MyQuests: QuestLog(job, *owner); break;
             case Lookup::Ask::Next: NextSteps(job, *owner); break;
             case Lookup::Ask::MyGear: Gear(job, *owner); break;
+            case Lookup::Ask::Me: Self(job, *owner); break;
         }
         if (auto it = Jobs.find(id); it != Jobs.end() && !it->second.waiting)
             Complete(it->second);
@@ -1502,6 +1503,67 @@ private:
             if (!lines.empty())
                 job.text += " Nearest quests to take: " + Lookup::List(lines, 3) + ".";
         }, map);
+    }
+
+    // The companion itself: level, specialization, the class spells in its spellbook and its gear level.
+    void Self(Job& job, Player& owner)
+    {
+        Player* bot = nullptr;
+        if (auto const pair = Companions.Pairing(owner.GetGUID()))
+            bot = Runtime::Managed(owner, pair->binding.bot);
+        if (!bot)
+        {
+            job.text = "You are not with " + owner.GetName() + " right now, so your own spellbook cannot be read.";
+            return;
+        }
+        ChrRacesEntry const* race = sChrRacesStore.LookupEntry(bot->GetRace());
+        std::string text = "You are a level " + std::to_string(bot->GetLevel()) + " " + (race && race->name ? race->name : "") + " " +
+            ClassName(bot->GetClass());
+        ChrSpecializationEntry const* spec = bot->GetSpecialization() != SPEC_NONE ?
+            sChrSpecializationStore.LookupEntry(uint32(bot->GetSpecialization())) : nullptr;
+        text += spec && spec->Name ? std::string(", ") + spec->Name + " specialization" :
+            bot->GetLevel() < 10 ? ", no specialization yet (it comes at level 10)" : ", no specialization chosen";
+        text += ", average item level " + std::to_string(int32(bot->GetAverageItemLevel() + 0.5f)) + ".";
+        std::vector<std::pair<uint32, std::string>> known;
+        std::set<std::string> seen;
+        for (auto const& [id, learned] : bot->GetSpellMap())
+        {
+            if (!learned || learned->state == PLAYERSPELL_REMOVED || !learned->active || learned->disabled)
+                continue;
+            SpellInfo const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell || spell->IsPassive() || spell->HasAttribute(SPELL_ATTR0_HIDDEN_CLIENTSIDE) ||
+                FamilyClass(spell->SpellFamilyName) != bot->GetClass() || !spell->SpellName || !*spell->SpellName)
+                continue;
+            // Trained class spells (a skill line ability) and chosen talents; not spells lent by others (Symbiosis).
+            auto const skills = sSpellMgr->GetSkillLineAbilityMapBounds(id);
+            bool const talent = bot->HasTalent(id, bot->GetActiveSpec());
+            if (skills.first == skills.second && !talent)
+                continue;
+            if (!seen.insert(spell->SpellName).second)
+                continue;
+            uint32 const level = spell->SpellLevel ? spell->SpellLevel : spell->BaseLevel;
+            known.emplace_back(level ? level : 999, spell->SpellName);
+        }
+        std::sort(known.begin(), known.end());
+        if (known.empty())
+            text += " Your spellbook has no class abilities yet.";
+        else
+        {
+            text += " The class abilities in your spellbook (" + std::to_string(known.size()) + "), by level, talents last:";
+            std::string list;
+            for (auto const& [level, name] : known)
+            {
+                std::string const next = (list.empty() ? " " : ", ") + name;
+                if (text.size() + list.size() + next.size() > 1400)
+                {
+                    list += ", and more";
+                    break;
+                }
+                list += next;
+            }
+            text += list + ". Nothing else: abilities not listed are not yours yet.";
+        }
+        job.text = text;
     }
 
     void Gear(Job& job, Player& owner)

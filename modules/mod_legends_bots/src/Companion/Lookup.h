@@ -20,14 +20,14 @@
 
 namespace LegendsBots::Companion::Lookup
 {
-enum class Ask : uint8_t { Spell, Item, Npc, Quest, Zone, MyQuests, Next, MyGear };
+enum class Ask : uint8_t { Spell, Item, Npc, Quest, Zone, MyQuests, Next, MyGear, Me };
 
 // The words the bridge sends in `kind`.
 inline std::optional<Ask> ParseAsk(std::string_view kind)
 {
     static constexpr std::pair<std::string_view, Ask> kinds[] = {{"spell", Ask::Spell}, {"item", Ask::Item},
         {"npc", Ask::Npc}, {"quest", Ask::Quest}, {"zone", Ask::Zone}, {"my_quests", Ask::MyQuests},
-        {"next", Ask::Next}, {"my_gear", Ask::MyGear}};
+        {"next", Ask::Next}, {"my_gear", Ask::MyGear}, {"me", Ask::Me}};
     for (auto const& [word, ask] : kinds)
         if (kind == word)
             return ask;
