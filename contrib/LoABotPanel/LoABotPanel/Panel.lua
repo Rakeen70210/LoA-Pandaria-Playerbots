@@ -132,17 +132,19 @@ local function BuildLegends()
     local guideTip = "Your summoned companion walks you to the Lion's Pride Inn. Start near Goldshire, on foot, " ..
         "leading your party. Needs the server's Guide switch."
     LegendsRow(-296, "Companion", {
-        {"Bind", 66, ".legends companion bind", "Claim a random companion for this character (one per character)."},
+        {"Bind", 66, ".legends companion bind", "Claim a random companion for this character (one per character). " ..
+            "To choose a class or role, use the Command Browser, e.g. .legends companion bind priest healer."},
         {"Call", 76, ".legends companion summon", "Summon your companion into your party. Be outdoors, out of combat, solo or party leader."},
         {"Dismiss", 76, ".legends companion dismiss", "Log your companion out. It stays bound to you."},
-        {"Status", 70, ".legends companion status"},
+        {"Status", 70, ".legends companion status", "Show your companion. To talk to it, whisper or party-chat " ..
+            "a question of 3+ words ending in ?"},
         {"Memory", 76, ".legends companion memory", "Recall milestones you and your companion shared."},
         {"Guide to Inn", 120, ".legends companion guide lions pride inn", guideTip},
     })
-    local dungeonTip = "Utgarde Keep (Normal) only. Lead a normal party inside with one bot tank and a healer, " ..
-        "all bots under your control. Needs the server's Dungeon Clear switch."
+    local dungeonTip = "Works in the Normal dungeons listed by .legends dungeon routes. Lead a normal party inside " ..
+        "with one bot tank and a healer, all bots under your control. Needs the server's Dungeon Clear switch."
     LegendsRow(-328, "Dungeon", {
-        {"Start", 66, ".legends dungeon start", "Your bot tank clears the dungeon, from where the party stands to Ingvar the Plunderer. " .. dungeonTip},
+        {"Start", 66, ".legends dungeon start", "Your bot tank clears the dungeon, from where the party stands to the last boss. " .. dungeonTip},
         {"Status", 76, ".legends dungeon status", "Current section, pulls, and what it is waiting for."},
         {"Pause", 76, ".legends dungeon pause", "Pause the clear; your bots follow you. A follow or stay order also pauses it."},
         {"Resume", 70, ".legends dungeon resume"},

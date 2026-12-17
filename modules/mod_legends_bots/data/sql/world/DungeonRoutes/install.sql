@@ -22,7 +22,10 @@
 --                          0 keeps the planner's 19 yards. `clear` (path) = 1: every
 --                          listed unit must die before the route goes on (an event needs
 --                          them, like the Deadmines' Defias Watchers); nothing is left
---                          alone. A route whose last segment is
+--                          alone. `hold` (path) = 1: the tank holds its ground in this
+--                          section, as on the routes in LegendsBots.DungeonClear.HoldPullSpot
+--                          (crowded ground such as the Deadmines' Ironclad Cove dock).
+--                          A route whose last segment is
 --                          a boss runs the whole dungeon ("dungeon complete"); interact
 --                          and wait segments may follow that boss (an exit door).
 --                          kind 'interact': the tank uses game object `object` (a door,
@@ -81,6 +84,7 @@ CREATE TABLE `legends_dungeon_segment` (
     `wait_value` INT UNSIGNED NOT NULL DEFAULT 3,
     `timeout` INT UNSIGNED NOT NULL DEFAULT 0,
     `clear` INT UNSIGNED NOT NULL DEFAULT 0,
+    `hold` INT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (`route`, `segment`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -546,3 +550,148 @@ INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
 (7, 6, 46382, 'pull'),
 (7, 6, 46264, 'avoid'),
 (7, 6, 46383, 'avoid');
+
+-- Deadmines (Normal), the whole dungeon: the mine tunnels, Glubtok and his Ogre Bodyguards,
+-- the goblin foundry, Helix Gearbreaker, the Defias Watchers and Foe Reaper 5000, the Defias
+-- Cannon, Ironclad Cove, Admiral Ripsnarl and "Captain" Cookie. Shipped switched off: add
+-- 36:1 to LegendsBots.DungeonClear.Routes to run it. Needs a worldserver with the Deadmines
+-- instance script fix (540cb84b), crowd control, and the Dungeon Clear fixes from the
+-- Deadmines at level 18 (5b37d966 and the section hold that came with this route). The tank
+-- holds its ground in the Ironclad Cove section (`hold`), not on the whole route. Staging:
+-- three clears in a row with no deaths at level 18 in quest gear (the dungeon-finder range
+-- is 15-21, target 16, where the party wiped every time), so the route's minimum level is
+-- 18, the level it was proven at.
+-- Source: contrib/playerbots/dungeon-routes/36-1-deadmines.json (fixed pull lists).
+INSERT INTO `legends_dungeon_route` (`id`, `map`, `difficulty`, `name`, `min_level`, `enabled`) VALUES
+(5, 36, 1, 'Deadmines (Normal)', 18, 1);
+INSERT INTO `legends_dungeon_segment` (`route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, `tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`, `object`, `door`, `wait_value`, `timeout`, `clear`, `hold`) VALUES
+(5, 0, 'the mine tunnels to Glubtok', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 1, 'Glubtok\'s Ogre Bodyguards', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 2, 'Glubtok', 'boss', 0, 47162, -179.6, -418, 55.5, -166.4, -405.3, 58, 29, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 3, 'the factory door', 'wait', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13965, 3, 30, 0, 0),
+(5, 4, 'the goblin foundry to the mast room', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 5, 'the Oaf Lackey beside Helix', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 6, 'Helix Gearbreaker', 'boss', 0, 47297, -283.6, -497.1, 49.7, -269.1, -485.9, 49.4, 29, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 7, 'the mast room door', 'wait', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16400, 3, 30, 0, 0),
+(5, 8, 'the mast room to the Foe Reaper\'s foundry', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 9, 'the Defias Watchers on the foundry floor', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0),
+(5, 10, 'Foe Reaper 5000', 'boss', 0, 43778, -216.1, -593.3, 22.3, -198.7, -597.3, 34.6, 29, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 11, 'the foundry door', 'wait', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16399, 3, 30, 0, 0),
+(5, 12, 'the foundry to the Defias Cannon', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 13, 'the Defias Cannon', 'interact', 0, 0, -109, -656, 7.8, -113, -648, 9, 0, 0, 0, 16398, 0, 3, 0, 0, 0),
+(5, 14, 'Ironclad Cove to the Admiral\'s deck', 'path', 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1),
+(5, 15, 'Admiral Ripsnarl', 'boss', 0, 47626, -45.6, -802.9, 41.8, -53.1, -794.1, 38.6, 29, 0, 0, 0, 0, 3, 0, 0, 0),
+(5, 16, '"Captain" Cookie', 'boss', 0, 47739, -84.5, -819, 39.6, -62.3, -822.8, 42.8, 6, 0, 0, 0, 0, 3, 0, 0, 0);
+INSERT INTO `legends_dungeon_point` (`route`, `segment`, `point`, `x`, `y`, `z`) VALUES
+(5, 0, 0, -14.6, -385.5, 62.5),
+(5, 0, 1, -21.3, -381.9, 61.4),
+(5, 0, 2, -30.4, -378.4, 59.3),
+(5, 0, 3, -67.7, -379.2, 55),
+(5, 0, 4, -88.3, -378.7, 58.5),
+(5, 0, 5, -106.7, -384, 57.1),
+(5, 0, 6, -112.5, -386.4, 57.4),
+(5, 0, 7, -137.9, -397.6, 60.6),
+(5, 0, 8, -163.5, -404.5, 59.5),
+(5, 0, 9, -166.4, -405.3, 58),
+(5, 1, 0, -166.4, -405.3, 58),
+(5, 1, 1, -173, -411, 56.5),
+(5, 4, 0, -179.6, -418, 55.5),
+(5, 4, 1, -191.5, -471.5, 54.2),
+(5, 4, 2, -194.4, -492.8, 53.7),
+(5, 4, 3, -198.9, -501.6, 53.9),
+(5, 4, 4, -204.5, -501.1, 52.6),
+(5, 4, 5, -234.7, -490.7, 50.7),
+(5, 4, 6, -259.5, -485.9, 49.7),
+(5, 4, 7, -272, -489, 49.6),
+(5, 5, 0, -272, -489, 49.6),
+(5, 5, 1, -285, -499, 49.6),
+(5, 8, 0, -283.6, -497.1, 49.7),
+(5, 8, 1, -293.1, -524.5, 49.9),
+(5, 8, 2, -293.9, -543.5, 49.5),
+(5, 8, 3, -298.4, -588.8, 48.5),
+(5, 8, 4, -290.9, -593.9, 49.8),
+(5, 8, 5, -256, -576, 51.4),
+(5, 8, 6, -237.1, -575.2, 51.4),
+(5, 8, 7, -213.3, -561.1, 52.5),
+(5, 8, 8, -200.3, -560, 52.5),
+(5, 8, 9, -192, -565.1, 52.5),
+(5, 8, 10, -186.4, -574.4, 50.1),
+(5, 8, 11, -186.7, -584.5, 44.5),
+(5, 8, 12, -192, -593.1, 39.1),
+(5, 8, 13, -198.7, -597.3, 34.6),
+(5, 8, 14, -206.1, -598.7, 30.6),
+(5, 8, 15, -212.3, -597.3, 27.1),
+(5, 9, 0, -216.1, -593.3, 22.3),
+(5, 9, 1, -195, -580, 21),
+(5, 9, 2, -188, -566, 20.3),
+(5, 9, 3, -200, -548, 19.4),
+(5, 9, 4, -215, -550, 19.5),
+(5, 9, 5, -226, -565, 19.7),
+(5, 9, 6, -228, -580, 20.5),
+(5, 12, 0, -216.1, -593.3, 22.3),
+(5, 12, 1, -213.3, -576, 21),
+(5, 12, 2, -140.8, -584.5, 18.6),
+(5, 12, 3, -136, -589.3, 18.9),
+(5, 12, 4, -128, -618.7, 13.3),
+(5, 12, 5, -125, -628, 13.4),
+(5, 14, 0, -109, -656, 7.8),
+(5, 14, 1, -104.3, -667.2, 7.7),
+(5, 14, 2, -102.9, -670.7, 7.7),
+(5, 14, 3, -88.3, -721.3, 8.7),
+(5, 14, 4, -85.3, -725.3, 9),
+(5, 14, 5, -71.7, -727.2, 8.5),
+(5, 14, 6, -37.3, -731.2, 9),
+(5, 14, 7, -28.8, -733.1, 8.5),
+(5, 14, 8, -8.8, -756.5, 9.3),
+(5, 14, 9, -4.5, -780.3, 10.1),
+(5, 14, 10, -24.5, -796.3, 19.9),
+(5, 14, 11, -42.7, -789.3, 18.6),
+(5, 14, 12, -49.6, -786.1, 18.3),
+(5, 14, 13, -80.8, -786.9, 17.5),
+(5, 14, 14, -106.7, -788, 17.3),
+(5, 14, 15, -102.4, -783.2, 22.1),
+(5, 14, 16, -90.7, -779.7, 25.3),
+(5, 14, 17, -88.8, -781.9, 26.9),
+(5, 14, 18, -100.5, -794.4, 28.2),
+(5, 14, 19, -97.9, -799.2, 30.6),
+(5, 14, 20, -95.7, -800.3, 32.7),
+(5, 14, 21, -59.7, -793.1, 39.1),
+(5, 14, 22, -45.1, -797.9, 39.4);
+INSERT INTO `legends_dungeon_unit` (`route`, `segment`, `entry`, `role`) VALUES
+(5, 0, 48229, 'pull'),
+(5, 0, 48230, 'pull'),
+(5, 0, 47162, 'avoid'),
+(5, 1, 48262, 'pull'),
+(5, 4, 48229, 'pull'),
+(5, 4, 48230, 'pull'),
+(5, 4, 48262, 'pull'),
+(5, 4, 48278, 'pull'),
+(5, 4, 48279, 'pull'),
+(5, 4, 48441, 'pull'),
+(5, 4, 48442, 'pull'),
+(5, 4, 48445, 'pull'),
+(5, 4, 47162, 'avoid'),
+(5, 4, 47297, 'avoid'),
+(5, 5, 48445, 'pull'),
+(5, 5, 47162, 'avoid'),
+(5, 8, 48418, 'pull'),
+(5, 8, 48419, 'pull'),
+(5, 8, 48420, 'pull'),
+(5, 8, 48421, 'pull'),
+(5, 8, 48445, 'pull'),
+(5, 8, 43778, 'avoid'),
+(5, 9, 47403, 'pull'),
+(5, 9, 47404, 'pull'),
+(5, 12, 48417, 'pull'),
+(5, 12, 48502, 'pull'),
+(5, 12, 48505, 'pull'),
+(5, 12, 43778, 'avoid'),
+(5, 14, 48417, 'pull'),
+(5, 14, 48447, 'pull'),
+(5, 14, 48450, 'pull'),
+(5, 14, 48502, 'pull'),
+(5, 14, 48505, 'pull'),
+(5, 14, 48521, 'pull'),
+(5, 14, 48522, 'pull'),
+(5, 14, 47626, 'avoid'),
+(5, 14, 47739, 'avoid');

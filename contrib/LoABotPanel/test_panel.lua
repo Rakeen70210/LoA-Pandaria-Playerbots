@@ -152,7 +152,9 @@ Button("Status", 1):Click()
 ExpectLast(".legends companion status", "SAY")
 Button("Status", 2):Click()
 ExpectLast(".legends dungeon status", "SAY")
-for _, command in ipairs({".legends sage item 159", ".legends companion release confirm", ".LEGENDS Dungeon status"}) do
+for _, command in ipairs({".legends sage item 159", ".legends companion release confirm", ".LEGENDS Dungeon status",
+    ".legends companion bind priest healer", ".legends companion role any", ".legends dungeon routes",
+    ".legends dungeon start respec Brakk confirm", ".legends dungeon path 1 2 3"}) do
     LoABotPanelCommand:SetText(command)
     Button("Send"):Click()
     ExpectLast(command, "SAY")
@@ -197,6 +199,27 @@ LoABotPanelSearch:SetText("")
 CatalogRow(".legends sage item"):Click()
 assert(#sent == 0 and LoABotPanelCommand:GetText() == ".legends sage item ")
 assert(#panel.commands >= 70)
+
+-- Every .legends command the server offers has a catalog row.
+for _, command in ipairs({".legends companion bind <class> <role>", ".legends companion role tank",
+    ".legends companion role healer", ".legends companion role damage", ".legends companion role any",
+    ".legends dungeon routes", ".legends dungeon start respec", ".legends dungeon check", ".legends dungeon path"}) do
+    CatalogRow(command)
+end
+CatalogRow(".legends companion bind <class> <role>"):Click()
+assert(#sent == 0 and LoABotPanelCommand:GetText() == ".legends companion bind priest healer")
+CatalogRow(".legends companion role any"):Click()
+Button("Send"):Click()
+ExpectLast(".legends companion role any", "SAY")
+
+-- Companion chat is plain chat: whisper to the named companion, or the group.
+CatalogRow("where is the nearest innkeeper?"):Click()
+Button("Send"):Click()
+ExpectLast("where is the nearest innkeeper?", "WHISPER", "Targetbot")
+Scope(1)
+Button("Send"):Click()
+ExpectLast("where is the nearest innkeeper?", "PARTY")
+Scope(2)
 
 -- Make Tank whispers the class's tank spec to the target or a named group member.
 assert(panel.TankCommand("WARRIOR", 20) == "talents spec prot pve")

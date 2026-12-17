@@ -133,7 +133,7 @@ Assembly ShippedRoutes()
             U(Get(r, "boss")), {F(Get(r, "tank_x")), F(Get(r, "tank_y")), F(Get(r, "tank_z"))},
             {F(Get(r, "party_x")), F(Get(r, "party_y")), F(Get(r, "party_z"))}, F(Get(r, "pull_range")),
             U(Get(r, "encounter_data")), F(Get(r, "min_pull")), U(Get(r, "object")), U(Get(r, "door")),
-            U(Get(r, "wait_value", "3")), U(Get(r, "timeout")), U(Get(r, "clear")) != 0});
+            U(Get(r, "wait_value", "3")), U(Get(r, "timeout")), U(Get(r, "clear")) != 0, U(Get(r, "hold")) != 0});
     std::vector<PointRow> points;
     for (Row const& r : Rows(sql, "legends_dungeon_point"))
         points.push_back({U(Get(r, "route")), U(Get(r, "segment")), U(Get(r, "point")), {F(Get(r, "x")), F(Get(r, "y")), F(Get(r, "z"))}});
@@ -311,6 +311,10 @@ void TestDrop(One const& one, RouteRow const& bad, std::vector<SegmentRow> const
     SegmentRow clearDrop = ledge;
     clearDrop.clear = true;
     assert(refused(clearDrop, "only a path segment can be one that must be cleared"));
+    // Only a path can hold its ground (a section marked `hold`).
+    SegmentRow holdDrop = ledge;
+    holdDrop.hold = true;
+    assert(refused(holdDrop, "only a path segment can hold its ground"));
     SegmentRow withDoor = ledge;
     withDoor.door = 186694;
     assert(refused(withDoor, "only interact and wait segments use an object, a door or a timeout"));
@@ -360,10 +364,11 @@ void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRo
 
 void TestRouteRows()
 {
-    // The shipped rows: four clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
-    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Stormwind Stockade (Normal), as accepted on staging.
+    // The shipped rows: five clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
+    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Deadmines (Normal) and Stormwind Stockade (Normal),
+    // as accepted on staging.
     Assembly const shipped = ShippedRoutes();
-    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 4);
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 5);
     Route const& uk = shipped.routes.front();
     assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
     assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
@@ -409,9 +414,26 @@ void TestRouteRows()
     Segment const& portal = bfd.segments[10];
     assert(portal.kind == SegmentKind::Wait && portal.door == 21117 && portal.timeout == 180);
     assert(bfd.segments[12].pullRange == 35.0f);
+    // The Deadmines: the Defias Watchers must be cleared before Foe Reaper 5000, the tank holds its ground in Ironclad
+    // Cove only, and the Defias Cannon is an interact segment.
+    Route const& dm = shipped.routes[3];
+    assert(dm.id == 5 && dm.map == 36 && dm.difficulty == 1 && dm.minLevel == 18 && dm.segments.size() == 17);
+    assert(dm.name == "Deadmines (Normal)" && CompletesDungeon(dm));
+    for (size_t k = 0; k < dm.segments.size(); ++k)
+    {
+        assert(dm.segments[k].clear == (k == 9));
+        assert(dm.segments[k].hold == (k == 14));
+    }
+    assert(dm.segments[9].name == "the Defias Watchers on the foundry floor" && dm.segments[14].name == "Ironclad Cove to the Admiral's deck");
+    assert(dm.segments[13].kind == SegmentKind::Interact && dm.segments[13].object == 16398);
+    bosses.clear();
+    for (Segment const& segment : dm.segments)
+        if (segment.kind == SegmentKind::Boss)
+            bosses.push_back(segment.boss);
+    assert((bosses == std::vector<uint32_t>{47162, 47297, 43778, 47626, 47739}));
     // The Stockade: the north cells and Hogger's room must be cleared before Hogger; Hogger, Lord Overheat and Randolph
     // Moloch are fought by the boss's death (no instance data).
-    Route const& stocks = shipped.routes[3];
+    Route const& stocks = shipped.routes[4];
     assert(stocks.id == 7 && stocks.map == 34 && stocks.difficulty == 1 && stocks.minLevel == 27 && stocks.segments.size() == 8);
     assert(stocks.name == "Stormwind Stockade (Normal)" && CompletesDungeon(stocks));
     assert(!stocks.segments[0].clear && stocks.segments[1].clear && stocks.segments[2].clear && stocks.segments[2].name == "Hogger's room");

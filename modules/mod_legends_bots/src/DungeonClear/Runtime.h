@@ -217,14 +217,14 @@ public:
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `name`, `kind`, `corridor`, `boss`, `tank_x`, `tank_y`, "
             "`tank_z`, `party_x`, `party_y`, `party_z`, `pull_range`, `encounter_data`, `min_pull`, `object`, `door`, `wait_value`, "
-            "`timeout`, `clear` FROM `legends_dungeon_segment`"))
+            "`timeout`, `clear`, `hold` FROM `legends_dungeon_segment`"))
             do
             {
                 Field* f = result->Fetch();
                 segments.push_back({f[0].GetUInt32(), f[1].GetUInt32(), f[2].GetString(), f[3].GetString(), f[4].GetFloat(),
                     f[5].GetUInt32(), {f[6].GetFloat(), f[7].GetFloat(), f[8].GetFloat()},
                     {f[9].GetFloat(), f[10].GetFloat(), f[11].GetFloat()}, f[12].GetFloat(), f[13].GetUInt32(), f[14].GetFloat(),
-                    f[15].GetUInt32(), f[16].GetUInt32(), f[17].GetUInt32(), f[18].GetUInt32(), f[19].GetUInt32() != 0});
+                    f[15].GetUInt32(), f[16].GetUInt32(), f[17].GetUInt32(), f[18].GetUInt32(), f[19].GetUInt32() != 0, f[20].GetUInt32() != 0});
             } while (result->NextRow());
         if (QueryResult result = WorldDatabase.Query("SELECT `route`, `segment`, `point`, `x`, `y`, `z` FROM `legends_dungeon_point`"))
             do
@@ -387,6 +387,15 @@ private:
     static constexpr std::pair<uint8, char const*> HoldIcons[] = {{4, "moon"}, {5, "square"}, {3, "triangle"}, {2, "diamond"},
         {1, "circle"}};
 
+    // Units with no clean pull farther than DeferRange from the tank are tried again from closer; the walk on stops
+    // DeferStop yards short of them (see DoPlan, DoTravel).
+    static constexpr float DeferRange = 50.0f;
+    static constexpr float DeferStop = 35.0f;
+    // The last unit of a clear section is pulled from this far from the boss it wakes (see DoPlan): beyond the Foe
+    // Reaper 5000's reach for a level 18 tank (attack distance 18 plus both bodies, 24 yards) and the few yards a fight
+    // moves.
+    static constexpr float WakeDistance = 28.0f;
+
     struct Member
     {
         ObjectGuid guid;
@@ -404,6 +413,8 @@ private:
         std::optional<Point> formationBase;  // cached navmesh-checked formation offset
         Point formation;
         Clock::time_point nextSupport;
+        std::optional<Clock::time_point> outOfFightSince;  // out of combat while the tank fights (see OutOfFight)
+        Clock::time_point nextOutOfFightNote;
         std::optional<std::string> rtiCc;    // the bot's own "rti cc" icon, while Dungeon Clear assigns one (restored on release)
         Clock::time_point nextHold;          // next crowd-control order (see HoldOrders)
         float bestDistance = 0.0f;           // movement progress toward `destination`
@@ -447,6 +458,8 @@ private:
         Rejected rejected;
         std::set<uint64> skipped;
         std::vector<std::string> skippedNames;
+        std::map<uint64, Point> deferred;  // units far ahead with no clean pull yet, tried again from closer (see DoPlan)
+        std::optional<bool> wakesNext;     // this clear section wakes the next section's boss (asleep when it began; see DoPlan)
         std::map<uint64, uint32> noSpotRounds;
         std::map<uint64, uint32> landFailures;  // pulls that went off on this unit but never brought it in
         std::map<uint64, uint8> neighbourReplans;  // pulls planned again because a unit came next to the target
@@ -461,6 +474,9 @@ private:
         bool idleLogged = false;
         std::vector<Caster> casters;  // crowd control in the party, in Mob::ccBy bit order (see Casters)
         std::vector<std::pair<ObjectGuid, size_t>> holds;  // the planned pull's crowd control: (unit, caster index)
+        bool unplannedHolds = false;  // this unplanned fight's crowd control was chosen (see HoldUnplanned)
+        size_t unplannedCount = 0;    // elites and civilians in the unplanned fight when its crowd control was chosen
+        std::set<ObjectGuid> joined;  // units seen in this fight (see LogJoiners)
         std::vector<Mark> marks;      // raid icons Dungeon Clear set for crowd control
         ObjectGuid released;          // a held unit taken off its mark to be fought (see Unhold)
         std::string holdBlocker;      // debug: what keeps the fight going while units are held
@@ -470,6 +486,7 @@ private:
         Clock::time_point nextFightNote;  // debug (see Unstick)
         std::optional<Clock::time_point> hiddenSince;  // units fight the party from out of the tank's sight (see SeekHidden)
         std::optional<Clock::time_point> seekingUntil;  // the tank walks into sight of one of them
+        std::optional<Clock::time_point> seekRefusedSince;  // that walk would pass idle units (see SeekHidden)
 
         Member* Find(ObjectGuid guid)
         {
@@ -1026,6 +1043,11 @@ private:
         session.join.reset();
         session.idleCombatSince.reset();
         session.idleLogged = false;
+        session.unplannedHolds = false;
+        session.unplannedCount = 0;
+        session.joined.clear();
+        if (state == State::Plan)
+            session.deferred.clear();
     }
 
     static void Halt(Player& bot, Member& member)
@@ -1181,6 +1203,13 @@ private:
         float const* offset = offsets[slot % 5];
         Point const shifted{spot.x + offset[0], spot.y + offset[1], spot.z};
         std::optional<std::vector<Point>> step = slot ? Walk(bot, spot, shifted, 8.0f) : std::nullopt;
+        // ...both ways. A shifted spot off the walkable floor can count as reached from the spot (the path ends within two
+        // yards of it) while a path starting there begins on another piece of the navmesh. On the Deadmines' Ironclad
+        // Cove dock (staging, Dec 14) such a spot was 3.3 yards from the nearest polygon, which belongs to a separate piece
+        // of the navmesh: a mage that had no path to it was moved there, had no path to anywhere else, and the run paused
+        // "(stuck?)".
+        if (step && !Walk(bot, step->back(), spot, 8.0f))
+            step.reset();
         member.formationBase = spot;
         member.formation = step ? step->back() : spot;
         return member.formation;
@@ -1281,6 +1310,15 @@ private:
         return out.str();
     }
 
+    // A civilian (CREATURE_FLAG_EXTRA_CIVILIAN) starts no fight and answers no call for help (Creature::CanStartAttack,
+    // CanAssistTo): out of combat it is no threat to plan around. The Deadmines' Mine Bunny, a hostile elite standing
+    // among the goblin foundry's Overseers, turned down every pull there (staging, Dec 14: "walk passes unit Mine Bunny
+    // at 23 yd"), so the foundry was left alone and met in unplanned fights that killed the tank or the party.
+    static bool Harmless(Creature const* creature)
+    {
+        return creature->IsCivilian() && !creature->IsInCombat();
+    }
+
     // Hostile spawned units on the current part of the instance.
     std::vector<Mob> Collect(Session& session, Player& tank, std::map<uint64, Creature*>& handles, std::string* excluded = nullptr)
     {
@@ -1296,7 +1334,7 @@ private:
                 continue;
             Unit const* victim = creature->IsInCombat() ? creature->GetVictim() : nullptr;
             bool const busy = creature->IsInCombat() && (!victim || victim->GetTypeId() == TYPEID_PLAYER || victim->IsControlledByPlayer());
-            if (!creature->IsInWorld() || !creature->IsAlive() || busy ||
+            if (!creature->IsInWorld() || !creature->IsAlive() || busy || Harmless(creature) ||
                 creature->HasReactState(REACT_PASSIVE) || creature->HasUnitState(UNIT_STATE_STUNNED) ||
                 !tank.InSamePhase(creature) || tank.GetDistance2d(creature) > 160.0f ||
                 !creature->IsHostileTo(&tank) || !tank.IsValidAttackTarget(creature, nullptr, nullptr, true))
@@ -1306,7 +1344,7 @@ private:
                     tank.GetDistance2d(creature) < 60.0f)
                     *excluded += " " + creature->GetName() + "/" + std::to_string(creature->GetSpawnId()) +
                         (busy ? (victim ? " fighting " + victim->GetName() : std::string(" in combat, no victim")) : "") +
-                        (creature->HasReactState(REACT_PASSIVE) ? " passive" : "") +
+                        (creature->HasReactState(REACT_PASSIVE) ? " passive" : "") + (Harmless(creature) ? " civilian" : "") +
                         (creature->HasUnitState(UNIT_STATE_STUNNED) ? " stunned" : "") +
                         (!tank.IsValidAttackTarget(creature, nullptr, nullptr, true) ? " not attackable" : "");
                 continue;
@@ -1320,7 +1358,7 @@ private:
                     &liquid) == LIQUID_MAP_UNDER_WATER)
                 PlanFromSurface(mob, liquid.level);
             // Units left alone are no pull targets any more, but walks to other pulls must still keep clear of them.
-            mob.target = !session.skipped.count(id) &&
+            mob.target = !session.skipped.count(id) && !session.deferred.count(id) &&
                 std::find(segment.entries.begin(), segment.entries.end(), creature->GetEntry()) != segment.entries.end();
             mob.avoid = std::find(segment.avoid.begin(), segment.avoid.end(), creature->GetEntry()) != segment.avoid.end();
             // What the server checks before a creature attacks: its attack distance (shorter against a higher-level
@@ -1372,16 +1410,19 @@ private:
                 VMAP::ModelIgnoreFlags::Nothing);
     }
 
-    std::vector<Candidate> Spots(Session& session, Player& tank, Mob const& mob, Creature const* creature, Rules const& rules)
+    // With `awayFrom`, only spots at least WakeDistance from that point (see DoPlan: the last unit of a clear section).
+    std::vector<Candidate> Spots(Session& session, Player& tank, Mob const& mob, Creature const* creature, Rules const& rules,
+        std::string* dropped = nullptr, Point const* awayFrom = nullptr)
     {
         std::vector<Point> const& route = session.paths[session.segment];
         Point const from = At(tank);
         std::vector<std::pair<float, Candidate>> spots;
+        auto const away = [awayFrom](Point const& spot) { return !awayFrom || Distance2d(spot, *awayFrom) >= WakeDistance; };
         for (size_t k = 0; k < route.size(); ++k)
         {
             float const range = Distance2d(route[k], mob.pos);
             if (range >= rules.minThrow + 0.5f && Reach(route[k], mob) <= rules.maxThrow - 0.5f &&
-                std::fabs(route[k].z - mob.pos.z) <= 6.0f)
+                std::fabs(route[k].z - mob.pos.z) <= 6.0f && away(route[k]))
             {
                 Candidate candidate;
                 candidate.key = uint32(k);
@@ -1389,13 +1430,13 @@ private:
                 spots.emplace_back(Distance2d(from, route[k]), candidate);
             }
         }
-        float const away = Distance2d(from, mob.pos);
-        if (away > 1.0f)
+        float const apart = Distance2d(from, mob.pos);
+        if (apart > 1.0f)
             for (float radius : {26.0f, 23.0f})
             {
-                Point spot{mob.pos.x + (from.x - mob.pos.x) / away * radius, mob.pos.y + (from.y - mob.pos.y) / away * radius, mob.pos.z};
+                Point spot{mob.pos.x + (from.x - mob.pos.x) / apart * radius, mob.pos.y + (from.y - mob.pos.y) / apart * radius, mob.pos.z};
                 spot.z = tank.GetMap()->GetHeight(tank.GetPhaseMask(), spot.x, spot.y, spot.z + 4.0f);
-                if (spot.z > INVALID_HEIGHT)
+                if (spot.z > INVALID_HEIGHT && away(spot))
                 {
                     Candidate candidate;
                     candidate.key = 100000u + uint32(radius);
@@ -1403,6 +1444,23 @@ private:
                     spots.emplace_back(Distance2d(from, spot), candidate);
                 }
             }
+        // Kept away from a point, the route may offer nothing: spots all round the unit too.
+        if (awayFrom)
+            for (float radius : {21.0f, 24.0f, 27.0f})
+                for (uint32 a = 0; a < 24; ++a)
+                {
+                    float const angle = float(a) * float(M_PI) / 12.0f;
+                    Point spot{mob.pos.x + std::cos(angle) * radius, mob.pos.y + std::sin(angle) * radius, mob.pos.z};
+                    spot.z = tank.GetMap()->GetHeight(tank.GetPhaseMask(), spot.x, spot.y, spot.z + 4.0f);
+                    if (spot.z > INVALID_HEIGHT && std::fabs(spot.z - mob.pos.z) <= 6.0f && away(spot) &&
+                        Reach(spot, mob) <= rules.maxThrow - 0.5f)
+                    {
+                        Candidate candidate;
+                        candidate.key = 200000u + uint32(radius) * 100u + a;
+                        candidate.spot = spot;
+                        spots.emplace_back(Distance2d(from, spot), candidate);
+                    }
+                }
         std::stable_sort(spots.begin(), spots.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
         std::vector<Candidate> candidates;
         for (auto& entry : spots)
@@ -1413,12 +1471,21 @@ private:
             // Spots without sight of the target (on a ramp below it, say) never pull: drop them before they use up
             // the walks, so spots further along the route still get their turn.
             if (!Sight(tank, candidate.spot, mob, creature))
+            {
+                if (dropped)
+                    *dropped += " [" + Text(candidate.spot) + " no sight]";
                 continue;
+            }
             float const straight = Distance(from, candidate.spot);
+            std::string why;
             std::optional<std::vector<Point>> walk = straight < 1.0f ? std::optional<std::vector<Point>>(std::vector<Point>{from, from}) :
-                Walk(tank, from, candidate.spot, straight * 2.0f + 15.0f);
+                Walk(tank, from, candidate.spot, straight * 2.0f + 15.0f, &why);
             if (!walk)
+            {
+                if (dropped)
+                    *dropped += " [" + Text(candidate.spot) + " no walk: " + why + "]";
                 continue;
+            }
             candidate.spot = walk->back();
             candidate.walk = Sample(*walk);
             candidates.push_back(std::move(candidate));
@@ -1428,6 +1495,7 @@ private:
 
     void NextSegment(Session& session)
     {
+        session.wakesNext.reset();
         session.uses = 0;
         session.objectChanged = false;
         session.rejected.clear();
@@ -1687,9 +1755,28 @@ private:
         std::map<uint64, Creature*> handles;
         std::string excluded;
         std::vector<Mob> const mobs = Collect(session, tank, handles, &excluded);
+        // A clear section whose next section's boss is asleep (stunned, or not attackable) when it begins is what wakes
+        // that boss (the Deadmines' Defias Watchers and Foe Reaper 5000). Not a section before a boss that is awake all
+        // along (the Stockade's Hogger's room).
+        Creature* const nextBoss = segment.clear && session.segment + 1 < session.route->segments.size() &&
+            session.route->segments[session.segment + 1].kind == SegmentKind::Boss ?
+            FindBoss(*tank.GetMap(), session.route->segments[session.segment + 1].boss) : nullptr;
+        if (!session.wakesNext && nextBoss)
+            session.wakesNext = nextBoss->IsAlive() && (nextBoss->HasUnitState(UNIT_STATE_STUNNED) ||
+                !tank.IsValidAttackTarget(nextBoss));
+        bool const wakesBoss = session.wakesNext.value_or(false) && nextBoss && nextBoss->IsAlive();
         if (Targets(mobs, route, rules).empty())
         {
             session.noPlanSince.reset();
+            // Once that boss is awake, the section walks no further: the rest of its path may pass the boss (the
+            // Deadmines' foundry floor runs round the Foe Reaper 5000), and the boss section takes its own spots.
+            if (wakesBoss && HasSpots(session.route->segments[session.segment + 1]) &&
+                !nextBoss->HasUnitState(UNIT_STATE_STUNNED) && tank.IsValidAttackTarget(nextBoss))
+            {
+                HaltAll(session);
+                NextSegment(session);
+                return;
+            }
             Enter(session, State::Travel);
             return;
         }
@@ -1699,7 +1786,34 @@ private:
             auto const found = handles.find(mob.id);
             return found == handles.end() ? nullptr : found->second;
         };
-        auto const candidates = [&](Mob const& mob) { return Spots(session, tank, mob, handle(mob), rules); };
+        // The last unit a section must clear wakes the boss of the next section: the Deadmines' Foe Reaper 5000 comes on
+        // line when its fourth Defias Watcher dies and attacks whoever stands near. Staging (Dec 14, level 18): in every
+        // run the last Watcher was pulled from 4 yards beside the Reaper, so the boss fight began unplanned with the
+        // party around it, and once it wiped the party. The last unit is pulled from a spot WakeDistance or more from
+        // that boss (on the route, or anywhere round the unit) when there is one, and the boss is then pulled from its
+        // own spots. The route orders its units so that the last one has such a spot on the side of the boss's spots.
+        std::optional<Point> wakes;
+        if (wakesBoss && Targets(mobs, route, rules).size() == 1)
+            wakes = At(*nextBoss);
+        auto const spotsFor = [&](Mob const& mob, std::string* dropped)
+        {
+            if (wakes)
+            {
+                // The party waits back along the tank's walk (MakePlan): there too, out of the boss's reach.
+                std::vector<Candidate> away = Spots(session, tank, mob, handle(mob), rules, dropped, &*wakes);
+                away.erase(std::remove_if(away.begin(), away.end(), [&](Candidate const& candidate)
+                {
+                    float const length = Length(candidate.walk);
+                    return Distance2d(Along(candidate.walk, std::max(0.0f, length - rules.partyBack)), *wakes) < WakeDistance ||
+                        Distance2d(Along(candidate.walk, std::max(0.0f, length - rules.holdBack)), *wakes) < WakeDistance;
+                }), away.end());
+                if (!away.empty())
+                    return away;
+            }
+            return Spots(session, tank, mob, handle(mob), rules, dropped);
+        };
+        auto const candidates = [&](Mob const& mob) { return spotsFor(mob, nullptr); };
+        auto const explained = [&](Mob const& mob, std::string* dropped) { return spotsFor(mob, dropped); };
         auto const lineOfSight = [&](Point const& spot, Mob const& mob) { return Sight(tank, spot, mob, handle(mob)); };
         auto const take = [&](Plan const& plan)
         {
@@ -1730,10 +1844,26 @@ private:
         }
         for (uint64 id : unplannable)
             ++session.noSpotRounds[id];
+        // Units far ahead that offer no clean pull yet (their walks pass units nearer the party, to be pulled first)
+        // are tried again from closer: the party walks on toward them, to 35 yards short of the first (see DoTravel),
+        // and plans again there. Left alone at once, they were never planned again, and the walk on met them in
+        // unplanned fights: the Deadmines' Ironclad Cove (staging, Dec 14), where a patrolling Monstrous Parrot near the
+        // door turned down every pull of the 24 units along the dock, and two of the Squallshaper and Pirate packs met
+        // that way killed the tank.
+        auto const far = [&](uint64 id) { return handles.count(id) && tank.GetDistance2d(handles[id]) > DeferRange; };
+        if (!segment.clear && !unplannable.empty() && std::all_of(unplannable.begin(), unplannable.end(), far))
+        {
+            for (uint64 id : unplannable)
+                session.deferred[id] = At(*handles[id]);
+            TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %u units more than %.0f yards ahead have no clean pull yet; tried again from closer",
+                session.leader.ToString().c_str(), uint32(unplannable.size()), DeferRange);
+            session.noPlanSince.reset();
+            return;
+        }
         if (!session.noPlanSince)
         {
             session.noPlanSince = now;
-            LogNoPlan(session, mobs, route, rules, handles, candidates, lineOfSight);
+            LogNoPlan(session, mobs, route, rules, handles, explained, lineOfSight);
             if (!excluded.empty())
                 TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: not planned:%s", session.leader.ToString().c_str(), excluded.c_str());
         }
@@ -1751,7 +1881,7 @@ private:
         // Units that never offered a usable spot (no line of sight, never reachable) are left alone.
         Rules loose = rules;
         loose.loose = true;
-        LogNoPlan(session, mobs, route, loose, handles, candidates, lineOfSight);
+        LogNoPlan(session, mobs, route, loose, handles, explained, lineOfSight);
         // A section that must be cleared (an event needs these units dead: the Deadmines' Defias Watchers wake Foe
         // Reaper 5000) leaves nothing alone: the first unit along the route with any spot in reach and in sight is
         // pulled from there, whoever else comes along.
@@ -1773,16 +1903,24 @@ private:
             return;
         }
         std::vector<std::string> names;
+        size_t deferredNow = 0;
         for (uint64 id : unplannable)
             if (session.noSpotRounds[id] >= 10 && handles.count(id))
             {
+                if (far(id))
+                {
+                    session.deferred[id] = At(*handles[id]);
+                    ++deferredNow;
+                    continue;
+                }
                 session.skipped.insert(id);
                 names.push_back(handles[id]->GetName());
             }
         session.noPlanSince.reset();
         if (names.empty())
         {
-            Pause(session, "No safe pull spot was found.");
+            if (!deferredNow)
+                Pause(session, "No safe pull spot was found.");
             return;
         }
         std::string list;
@@ -1808,9 +1946,12 @@ private:
             if (mobs[i].depth > 0.0f)
                 out << ", " << int(mobs[i].depth + 0.5f) << " yd under water";
             out << ":";
-            std::vector<Candidate> const spots = candidates(mobs[i]);
+            std::string dropped;
+            std::vector<Candidate> const spots = candidates(mobs[i], &dropped);
             if (spots.empty())
                 out << " no walkable spot in sight";
+            if (!dropped.empty())
+                out << " (dropped:" << dropped << ")";
             for (Candidate const& candidate : spots)
             {
                 std::string problem = IsolationProblem(candidate, mobs, i, pack, rules);
@@ -1931,7 +2072,7 @@ private:
             if (session.plan && session.neighbourReplans[target->GetGUID().GetRawValue()] < 3)
                 for (auto const& [spawn, creature] : tank.GetMap()->GetCreatureBySpawnIdStore())
                     if (creature && creature != target && creature->IsInWorld() && creature->IsAlive() && !creature->IsInCombat() &&
-                        creature->IsHostileTo(&tank) && !creature->HasReactState(REACT_PASSIVE) &&
+                        !Harmless(creature) && creature->IsHostileTo(&tank) && !creature->HasReactState(REACT_PASSIVE) &&
                         !creature->HasUnitState(UNIT_STATE_STUNNED) && tank.InSamePhase(creature) &&
                         Distance2d(At(*creature), At(*target)) <= Rules().packRadius &&
                         std::fabs(creature->GetPositionZ() - target->GetPositionZ()) <= Rules().packHeight &&
@@ -2023,13 +2164,34 @@ private:
             target->GetName().c_str(), tank.GetDistance(target), tank.IsWithinLOSInMap(target) ? "in" : "no", tried.str().c_str());
     }
 
+    // Debug: each unit as it joins the fight (in combat with a member), where it stands and where it came from.
+    void LogJoiners(Session& session, Player& tank)
+    {
+        for (Member const& member : session.members)
+            if (Player* player = ObjectAccessor::FindConnectedPlayer(member.guid))
+                for (auto const& [guid, ref] : player->GetCombatManager().GetPvECombatRefs())
+                {
+                    Creature* unit = ref->GetOther(player) ? ref->GetOther(player)->ToCreature() : nullptr;
+                    if (!unit || !session.joined.insert(unit->GetGUID()).second)
+                        continue;
+                    Position const& home = unit->GetHomePosition();
+                    TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s/%u joins (with %s) at %s, %.0f yards from %s; home (%.1f, %.1f, %.1f)%s",
+                        session.leader.ToString().c_str(), unit->GetName().c_str(), unit->GetSpawnId(), member.name.c_str(),
+                        Text(At(*unit)).c_str(), tank.GetDistance(unit), tank.GetName().c_str(), home.GetPositionX(), home.GetPositionY(),
+                        home.GetPositionZ(), session.plan && std::find(session.plan->pack.begin(), session.plan->pack.end(),
+                            unit->GetGUID().GetRawValue()) != session.plan->pack.end() ? " (planned)" : "");
+                }
+    }
+
     void DoFight(Session& session, Player& tank, bool combat, Clock::time_point now)
     {
         if (combat || now - session.lastCombat < 2s)
         {
             session.waiting = session.plannedFight ? "planned pull" : "unplanned fight";
+            LogJoiners(session, tank);
             SeekHidden(session, tank, now);
             Support(session, tank, now);
+            HoldUnplanned(session, tank, now);
             HoldOrders(session, tank, now);
             Unhold(session, tank, now);
             Rescue(session, tank, now);
@@ -2073,15 +2235,22 @@ private:
     // In combat while nobody fights: no member has a target, attackers or a spell going. Seen in the Deadmines (staging,
     // Dec 13): tank and healer stayed in combat for minutes at full health, so the run never left the fight. After
     // 20 seconds the units still in combat with the party are logged; after 45, combat with those that attack nobody
-    // in the party is ended (a stuck creature keeps its combat even when it can never reach anyone).
+    // in the party is ended (a stuck creature keeps its combat even when it can never reach anyone). An attacker that
+    // can neither hit its victim in melee nor see it attacks nobody either: Blackfathom Deeps' moonshrine ruins (staging,
+    // Dec 15): a Barbed Crustacean in the water stopped 5 yards below the tank, out of its sight, and kept the party in
+    // combat for 17 minutes (its path up was incomplete, so the server never made it give up).
     void Unstick(Session& session, Clock::time_point now)
     {
         std::vector<Player*> members;
+        auto const outOfReach = [](Unit const* attacker, Unit const* victim)
+        {
+            return !attacker->IsWithinMeleeRange(victim) && !attacker->IsWithinLOSInMap(victim);
+        };
         // Attackers the party cannot fight back (the Deadmines' ship cannons, not selectable) do not count as a fight.
-        auto const fought = [](Player* player)
+        auto const fought = [&outOfReach](Player* player)
         {
             for (Unit* attacker : player->getAttackers())
-                if (player->IsValidAttackTarget(attacker))
+                if (player->IsValidAttackTarget(attacker) && !outOfReach(attacker, player))
                     return true;
             return false;
         };
@@ -2144,7 +2313,7 @@ private:
                     std::to_string(other->GetEntry()) + ", " + std::to_string(int(player->GetDistance(other))) + " yd, " +
                     (other->IsAlive() ? "alive" : "dead") + (other->ToCreature() && other->ToCreature()->IsInEvadeMode() ? ", evading" : "") +
                     ", target " + (victim ? victim->GetName() : std::string("none")) + ")";
-                if ((!partyMember(victim) || !player->IsValidAttackTarget(other)) && !held(other) &&
+                if ((!partyMember(victim) || !player->IsValidAttackTarget(other) || outOfReach(other, victim)) && !held(other) &&
                     std::find(stale.begin(), stale.end(), ref) == stale.end())
                     stale.push_back(ref);
             }
@@ -2236,6 +2405,132 @@ private:
         session.released.Clear();
     }
 
+    // An unplanned fight gets crowd control too, by the planner's rules (CrowdControlFor): with two or more elites in
+    // the fight, each caster holds one elite its spell works on, never the tank's target and never them all. Elites not
+    // on the tank go first, the farthest first. Chosen within the fight's first 6 seconds (a pack's friends join a
+    // moment after the first unit); elites that join later, up to 15 seconds in, get the casters still free, and the
+    // units already held keep theirs. Staging, the Deadmines (Dec 14): no spot outside the Ironclad Cove's door sees
+    // the four Defias elites behind it, so they only ever came as an unplanned fight; on the dock, an unplanned Defias
+    // Pirate pack killed a mage. On the Ironclad Cove's dock, a Defias Squallshaper's Pirates leapt in one by one after
+    // the first choice (Leaping Cleave), and with one of two mages holding one of them, three elites killed the tank.
+    // A civilian hit into the fight (an area spell on the goblin foundry's Mine Bunny) is held first, even when the tank
+    // fights it, and is no elite of the fight: the tank went for the Bunny, the Goblin Overseer was marked as the second
+    // elite, and while its Polymorph had not landed it killed a mage (staging, Dec 14). A marked unit is no target for
+    // the tank (FindNonCcTargetStrategy), so it turns to the rest (see Rescue).
+    // A planned fight keeps its planned crowd control, and units that were not in the planned pack but join within its
+    // first 15 seconds get the casters still free by the same rules. Staging, the Deadmines (Dec 15): in three runs out
+    // of three, a planned pull of a Defias Squallshaper and one Pirate on the Ironclad Cove's dock brought one to four
+    // more Defias elites while a mage stood free; one run lost the tank there.
+    void HoldUnplanned(Session& session, Player& tank, Clock::time_point now)
+    {
+        bool const planned = session.plannedFight && session.plan;
+        if (session.released || (session.plannedFight && !planned) ||
+            (!planned && !session.unplannedHolds && !session.marks.empty()) ||
+            now - session.since > (planned || session.unplannedHolds ? 15s : 6s))
+            return;
+        auto const inPlan = [&session, planned](Creature const* unit)
+        {
+            return planned && std::find(session.plan->pack.begin(), session.plan->pack.end(), unit->GetGUID().GetRawValue()) !=
+                session.plan->pack.end();
+        };
+        std::vector<Creature*> fighting;
+        auto const add = [&](Unit* unit)
+        {
+            Creature* creature = unit ? unit->ToCreature() : nullptr;
+            if (creature && creature->IsAlive() && creature->IsInCombat() && !creature->IsPolymorphed() &&
+                tank.IsValidAttackTarget(creature) && std::find(fighting.begin(), fighting.end(), creature) == fighting.end())
+                fighting.push_back(creature);
+        };
+        for (Member const& member : session.members)
+            if (Player* player = ObjectAccessor::FindConnectedPlayer(member.guid); player && player->IsAlive())
+                for (Unit* attacker : player->getAttackers())
+                    add(attacker);
+        for (auto const& [guid, ref] : tank.GetCombatManager().GetPvECombatRefs())
+            add(ref->GetOther(&tank));
+        size_t const elites = std::count_if(fighting.begin(), fighting.end(),
+            [](Creature const* unit) { return unit->isElite() && !unit->IsCivilian(); });
+        size_t const civilians = std::count_if(fighting.begin(), fighting.end(), [](Creature const* unit) { return unit->IsCivilian(); });
+        if (elites < 2 && !civilians)
+            return;  // more may come; asked again next tick
+        // Units already held (polymorphed) fight no more, but still count: the fight is no smaller for it.
+        size_t const resting = std::count_if(session.holds.begin(), session.holds.end(), [&](std::pair<ObjectGuid, size_t> const& hold)
+        {
+            Creature const* unit = ObjectAccessor::GetCreature(tank, hold.first);
+            return unit && unit->IsAlive() && std::find(fighting.begin(), fighting.end(), unit) == fighting.end();
+        });
+        if (session.unplannedHolds && elites + civilians + resting <= session.unplannedCount)
+            return;  // nobody new joined since the last choice
+        bool const more = session.unplannedHolds;
+        session.unplannedHolds = true;
+        session.unplannedCount = elites + civilians + resting;
+        if (!more && !planned)
+        {
+            session.casters = Casters(session);
+            session.holds.clear();
+        }
+        auto const holding = [&session](Creature const* unit)
+        {
+            return std::any_of(session.holds.begin(), session.holds.end(),
+                [unit](std::pair<ObjectGuid, size_t> const& hold) { return hold.first == unit->GetGUID(); });
+        };
+        Unit const* const target = tank.GetVictim();
+        std::vector<Creature*> order;
+        for (Creature* unit : fighting)
+            if (!holding(unit) && !inPlan(unit) &&
+                (unit->IsCivilian() || (elites >= 2 && unit != target && unit->isElite() && !unit->IsDungeonBoss() && !unit->isWorldBoss())))
+                order.push_back(unit);
+        std::stable_sort(order.begin(), order.end(), [&tank](Creature const* a, Creature const* b)
+        {
+            if (a->IsCivilian() != b->IsCivilian())
+                return a->IsCivilian();
+            bool const aTank = a->GetVictim() == &tank;
+            bool const bTank = b->GetVictim() == &tank;
+            if (aTank != bTank)
+                return !aTank;
+            return tank.GetDistance(a) > tank.GetDistance(b);
+        });
+        size_t held = 0;  // elites held (civilians do not count)
+        size_t asleep = 0;  // of those, the ones already held (not counted among `elites`, which are still fighting)
+        uint32 used = 0;
+        // Holds chosen before stay with their casters while their units live; later joiners get the casters left.
+        session.holds.erase(std::remove_if(session.holds.begin(), session.holds.end(), [&tank](std::pair<ObjectGuid, size_t> const& hold)
+        {
+            Creature const* unit = ObjectAccessor::GetCreature(tank, hold.first);
+            return !unit || !unit->IsAlive();
+        }), session.holds.end());
+        size_t const before = session.holds.size();
+        for (auto const& [guid, c] : session.holds)
+        {
+            Creature const* unit = ObjectAccessor::GetCreature(tank, guid);
+            used |= c < 32 ? 1u << c : 0u;
+            held += unit && !unit->IsCivilian() ? 1 : 0;
+            asleep += unit && !unit->IsCivilian() && std::find(fighting.begin(), fighting.end(), unit) == fighting.end() ? 1 : 0;
+        }
+        size_t const most = elites + asleep ? elites + asleep - 1 : 0;  // one elite is always fought
+        for (Creature* unit : order)
+        {
+            if (!unit->IsCivilian() && held >= most)
+                break;
+            for (size_t c = 0; c < session.casters.size() && c < 32; ++c)
+            {
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(session.casters[c].spell.spell);
+                if ((used & (1u << c)) || !(session.casters[c].spell.types & unit->GetCreatureTypeMask()) || !info ||
+                    unit->IsImmunedToSpell(info, ~0u))
+                    continue;
+                used |= 1u << c;
+                session.holds.emplace_back(unit->GetGUID(), c);
+                held += unit->IsCivilian() ? 0 : 1;
+                break;
+            }
+        }
+        if (session.holds.size() == before)
+            return;
+        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s fight with %u elites and %u civilians; crowd control for %u%s",
+            session.leader.ToString().c_str(), planned ? "planned" : "unplanned", uint32(elites), uint32(civilians),
+            uint32(session.holds.size()), planned ? " (joined)" : more ? " (more joined)" : "");
+        MarkHolds(session, tank);
+    }
+
     // The casters' own "cc" strategies cast only once their unit counts among their attackers, after their current
     // cast, and from where they stand; the pack meanwhile reaches the tank. Staging (the Stockade, Dec 13): the tank
     // died before the first Polymorph landed. So each caster is ordered: in reach and sight of its marked unit (in the
@@ -2285,6 +2580,14 @@ private:
             std::optional<std::vector<Point>> seen = path ? UntilSight(*caster, *path, *unit, 24.0f) : std::nullopt;
             if (!seen || Length(*seen) > 25.0f)
                 continue;
+            // On every route, not past idle units (see Support).
+            if (Creature* idle = WalkWakes(*caster, *seen))
+            {
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s does not close in on %s: the walk passes %s/%u",
+                    session.leader.ToString().c_str(), caster->GetName().c_str(), unit->GetName().c_str(), idle->GetName().c_str(),
+                    idle->GetSpawnId());
+                continue;
+            }
             Launch(*caster, *member, *seen);
             TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s closes in on %s to hold it (%.1f yards%s)", session.leader.ToString().c_str(),
                 caster->GetName().c_str(), unit->GetName().c_str(), distance, caster->IsWithinLOSInMap(unit) ? "" : ", no line of sight");
@@ -2414,10 +2717,13 @@ private:
     // (points the tank already stands closer than are not counted), or while there is nothing to close in on, and takes
     // it off when the way to a target out of melee range is clear. The target then comes,
     // or the party's ranged kill it. Rescue and the crowd-control breaks still move the tank. Only on the routes listed
-    // in LegendsBots.DungeonClear.HoldPullSpot (default the Stockade): elsewhere the tank closes in as before.
+    // in LegendsBots.DungeonClear.HoldPullSpot (default the Stockade), and in route sections marked `hold` (the Deadmines'
+    // Ironclad Cove: staging, Dec 15, the tank Charged a Defias Squallshaper on the dock in every run, next to more Defias
+    // elites, and the party following it woke the Pirates beside the ramp): elsewhere the tank closes in as before.
     bool HoldsGround(Session const& session) const
     {
-        return session.route && HoldRoutes.Allows(session.route->map, session.route->difficulty);
+        return session.route && (HoldRoutes.Allows(session.route->map, session.route->difficulty) ||
+            (session.segment < session.route->segments.size() && session.route->segments[session.segment].hold));
     }
 
     static Creature* Wakes(Player& tank, Unit const& to)
@@ -2428,7 +2734,7 @@ private:
         for (auto const& [spawn, creature] : tank.GetMap()->GetCreatureBySpawnIdStore())
         {
             if (!creature || creature == &to || !creature->IsInWorld() || !creature->IsAlive() || creature->IsInCombat() ||
-                creature->HasReactState(REACT_PASSIVE) || creature->HasUnitState(UNIT_STATE_STUNNED) || !tank.InSamePhase(creature) ||
+                Harmless(creature) || creature->HasReactState(REACT_PASSIVE) || creature->HasUnitState(UNIT_STATE_STUNNED) || !tank.InSamePhase(creature) ||
                 tank.GetDistance2d(creature) > 90.0f || !creature->IsHostileTo(&tank) || !tank.IsValidAttackTarget(creature, nullptr, nullptr, true))
                 continue;
             float const reach = creature->GetAttackDistance(&tank) + creature->GetObjectSize() + tank.GetObjectSize() + Rules().aggroMargin;
@@ -2437,6 +2743,32 @@ private:
             for (float walked = 4.0f; walked < length + 4.0f; walked += 4.0f)
             {
                 Point const p = Along({from, at}, std::min(walked, length));
+                float const distance = Distance2d(p, unit);
+                if (distance <= reach && distance < now - 1.0f && std::fabs(p.z - unit.z) <= 8.0f)
+                    return creature;
+            }
+        }
+        return nullptr;
+    }
+
+    // The first idle hostile unit a walk brings the bot within that unit's aggro radius plus the planner's margin of
+    // (points the bot already stands closer than are not counted), as Wakes does for the straight way.
+    static Creature* WalkWakes(Player& bot, std::vector<Point> const& walk)
+    {
+        if (walk.size() < 2)
+            return nullptr;
+        Point const from = At(bot);
+        for (auto const& [spawn, creature] : bot.GetMap()->GetCreatureBySpawnIdStore())
+        {
+            if (!creature || !creature->IsInWorld() || !creature->IsAlive() || creature->IsInCombat() || Harmless(creature) ||
+                creature->HasReactState(REACT_PASSIVE) || creature->HasUnitState(UNIT_STATE_STUNNED) || !bot.InSamePhase(creature) ||
+                bot.GetDistance2d(creature) > 90.0f || !creature->IsHostileTo(&bot) || !bot.IsValidAttackTarget(creature, nullptr, nullptr, true))
+                continue;
+            float const reach = creature->GetAttackDistance(&bot) + creature->GetObjectSize() + bot.GetObjectSize() + Rules().aggroMargin;
+            Point const unit = At(*creature);
+            float const now = Distance2d(from, unit);
+            for (Point const& p : walk)
+            {
                 float const distance = Distance2d(p, unit);
                 if (distance <= reach && distance < now - 1.0f && std::fabs(p.z - unit.z) <= 8.0f)
                     return creature;
@@ -2484,6 +2816,7 @@ private:
                 session.guardTotal = {};  // a new fight starts with its own 12 seconds
                 session.hiddenSince.reset();
                 session.seekingUntil.reset();
+                session.seekRefusedSince.reset();
             }
             return TankStay(session, false, "no pull");
         }
@@ -2533,11 +2866,13 @@ private:
     // Units that fight the party from where the tank cannot see them, and stay there, end no fight: the Stockade's gnoll
     // cells (staging, north3): a Riverpaw Shaman and a Poacher stood in their cell for minutes, targeting the tank out of
     // its sight, while it held its ground. After 8 seconds the tank walks until it sees the nearest of them (at most 30
-    // yards along the walk), and its own combat logic and Rescue take over from there. Only on routes that hold their
-    // ground; elsewhere the tank closes in by itself.
+    // yards along the walk), and its own combat logic and Rescue take over from there. On routes that do not hold their
+    // ground, only while the tank has no target: it closes in on its target by itself, but bots pick targets only among
+    // units they see (the Deadmines' mast room, staging Dec 14: a Defias Envoker 16 yards from the tank, out of its sight
+    // and targeting it, kept the fight going for five minutes while nobody fought).
     void SeekHidden(Session& session, Player& tank, Clock::time_point now)
     {
-        if (!HoldsGround(session) || !tank.IsAlive())
+        if (!tank.IsAlive() || (!HoldsGround(session) && tank.GetVictim()))
             return;
         if (session.seekingUntil && now < *session.seekingUntil)
             return;
@@ -2556,6 +2891,7 @@ private:
         if (!hidden)
         {
             session.hiddenSince.reset();
+            session.seekRefusedSince.reset();
             return;
         }
         if (!session.hiddenSince)
@@ -2572,6 +2908,24 @@ private:
                 session.leader.ToString().c_str(), hidden->GetName().c_str(), tank.GetName().c_str());
             return;
         }
+        // Not past idle units for the first 30 seconds (the unit may yet come, or the rest of the fight end): the Deadmines'
+        // Ironclad Cove (staging, Dec 15, with the hold): a Defias Squallshaper on the ship's deck fought the tank on the
+        // dock below, the walk into its sight went up onto the deck and two more Defias Pirates joined while the party was
+        // 40 yards behind; the tank died. After that the tank goes anyway, so the fight cannot stall.
+        if (Creature* idle = WalkWakes(tank, *seen))
+        {
+            if (!session.seekRefusedSince)
+                session.seekRefusedSince = now;
+            if (now - *session.seekRefusedSince < 30s)
+            {
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s fights from out of %s's sight; the walk into its sight passes %s/%u",
+                    session.leader.ToString().c_str(), hidden->GetName().c_str(), tank.GetName().c_str(), idle->GetName().c_str(),
+                    idle->GetSpawnId());
+                session.hiddenSince = now - 4s;  // asked again in 4 seconds
+                return;
+            }
+        }
+        session.seekRefusedSince.reset();
         session.seekingUntil = now + 6s;
         TankStay(session, false, "walking into sight of " + hidden->GetName());
         Launch(tank, *tankMember, *seen);
@@ -2581,14 +2935,19 @@ private:
 
     void Rescue(Session& session, Player& tank, Clock::time_point now)
     {
-        if (!tank.IsAlive() || tank.GetVictim() || now < session.nextCast || tank.IsNonMeleeSpellCasted(false))
+        // A tank on a civilian or on a unit marked to be held has no fight of its own: it takes what hits the party.
+        Creature const* const current = tank.GetVictim() ? tank.GetVictim()->ToCreature() : nullptr;
+        bool const sideline = current && (current->IsCivilian() ||
+            std::any_of(session.marks.begin(), session.marks.end(), [current](Mark const& mark) { return mark.target == current->GetGUID(); }));
+        if (!tank.IsAlive() || (tank.GetVictim() && !sideline) || now < session.nextCast || tank.IsNonMeleeSpellCasted(false))
             return;
         Unit* loose = nullptr;
         std::string victim;
         for (Member const& member : session.members)
-            if (Player* player = member.tank ? nullptr : ObjectAccessor::FindConnectedPlayer(member.guid))
+            if (Player* player = member.tank && !sideline ? nullptr : ObjectAccessor::FindConnectedPlayer(member.guid))
                 for (Unit* attacker : player->getAttackers())
                     if (attacker->IsAlive() && attacker->GetTypeId() == TYPEID_UNIT && tank.IsValidAttackTarget(attacker) &&
+                        attacker != current && !attacker->ToCreature()->IsCivilian() &&
                         // a marked unit that broke free is held again by its caster, not pulled off them
                         std::none_of(session.marks.begin(), session.marks.end(), [attacker](Mark const& mark) { return mark.target == attacker->GetGUID(); }) &&
                         (!loose || tank.GetDistance(attacker) < tank.GetDistance(loose)))
@@ -2661,23 +3020,56 @@ private:
     }
 
     // Healer and ranged bots that are out of reach or sight of the tank close to 15 yards of it; without sight, only to
-    // where they see it (see UntilSight).
+    // where they see it (see UntilSight). Damage dealers out of the fight also step into sight of what the tank fights.
     void Support(Session& session, Player& tank, Clock::time_point now)
     {
         if (!tank.IsAlive())
             return;
+        Unit* const victim = tank.GetVictim();
         for (Member& member : session.members)
         {
             Player* player = member.bot && !member.tank ? Bot(&member) : nullptr;
-            if (!player || !player->IsAlive() || player->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_CASTING))
+            if (!player || !player->IsAlive())
+                continue;
+            OutOfFight(session, member, *player, victim, now);
+            if (player->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_CASTING))
                 continue;
             float const distance = player->GetDistance(&tank);
             bool const sight = player->IsWithinLOSInMap(&tank);
-            bool const reach = (distance <= (member.healer ? 30.0f : 32.0f) && sight) || distance <= 8.0f;
+            // A healer needs sight of the tank however close it stands: on the Deadmines' Ironclad Cove door (staging,
+            // Dec 14), the healer stood 7 yards from the tank behind the door frame and never healed while four Defias
+            // elites killed the tank.
+            bool const reach = (distance <= (member.healer ? 30.0f : 32.0f) && sight) || (distance <= 8.0f && (sight || !member.healer));
             float const want = sight ? 15.0f : 4.0f;  // without line of sight, come right up to the tank
             if (member.spline && *member.spline == player->movespline->GetId() && !player->movespline->Finalized())
                 continue;  // our catch-up move is still running
             member.spline.reset();
+            // A bot picks its target only among the attackers it can see (AttackersValue::IsValidTarget), so a damage
+            // dealer standing next to the tank can stay out of the fight while the unit hitting the tank is hidden from it.
+            // The Deadmines' goblin foundry (staging, Dec 14): both bot mages stood 4 to 12 yards from the tank, out of
+            // combat for the 15 seconds a Goblin Overseer took to kill it (OutOfFight logs what such a bot sees).
+            if (!member.healer && victim && !player->IsInCombat() && victim->IsInMap(player) && !player->IsWithinLOSInMap(victim) &&
+                now >= member.nextSupport && !(HoldsGround(session) && Wakes(*player, *victim)))
+            {
+                member.nextSupport = now + 3s;
+                std::optional<std::vector<Point>> toward = Walk(*player, At(*player), At(*victim), 80.0f);
+                std::optional<std::vector<Point>> seen = toward ? UntilSight(*player, *toward, *victim, 30.0f) : std::nullopt;
+                // Never past idle units: on the Deadmines' Ironclad Cove dock (staging, Dec 14), a mage stepping into
+                // sight of the Defias Squallshaper the tank fought walked up to two Defias Pirates on the beach.
+                Creature* idle = seen ? WalkWakes(*player, *seen) : nullptr;
+                if (idle)
+                    TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s does not step into sight of %s: the walk passes %s/%u",
+                        session.leader.ToString().c_str(), member.name.c_str(), victim->GetName().c_str(), idle->GetName().c_str(),
+                        idle->GetSpawnId());
+                if (seen && !idle)
+                {
+                    Launch(*player, member, *seen);
+                    TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s steps into sight of %s, which %s fights (%.1f yards)",
+                        session.leader.ToString().c_str(), member.name.c_str(), victim->GetName().c_str(), tank.GetName().c_str(),
+                        player->GetDistance(victim));
+                    continue;
+                }
+            }
             if (reach || now < member.nextSupport)
                 continue;
             member.nextSupport = now + 3s;
@@ -2723,6 +3115,31 @@ private:
             TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s closes in on %s (%.1f yards%s)", session.leader.ToString().c_str(),
                 member.name.c_str(), tank.GetName().c_str(), distance, sight ? "" : ", no line of sight");
         }
+    }
+
+    // Debug: a bot still out of combat 4 seconds after the tank started fighting, and what its own target choice sees.
+    void OutOfFight(Session& session, Member& member, Player& player, Unit* victim, Clock::time_point now)
+    {
+        if (!victim || player.IsInCombat() || !victim->IsInMap(&player))
+        {
+            member.outOfFightSince.reset();
+            return;
+        }
+        if (!member.outOfFightSince)
+            member.outOfFightSince = now;
+        if (now - *member.outOfFightSince < 4s || now < member.nextOutOfFightNote)
+            return;
+        member.nextOutOfFightNote = now + 10s;
+        PlayerbotAI* ai = GET_PLAYERBOT_AI(&player);
+        AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+        Unit* const dps = context ? context->GetValue<Unit*>("dps target")->Get() : nullptr;
+        Unit* const current = context ? context->GetValue<Unit*>("current target")->Get() : nullptr;
+        size_t const attackers = context ? context->GetValue<GuidVector>("attackers")->Get().size() : 0;
+        TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s is out of the fight with %s (%.1f yards, %s; state %s, attackers %u, "
+            "dps target %s, current target %s, moving %d)", session.leader.ToString().c_str(), member.name.c_str(),
+            victim->GetName().c_str(), player.GetDistance(victim), player.IsWithinLOSInMap(victim) ? "in sight" : "no sight",
+            !ai ? "none" : ai->GetState() == BOT_STATE_COMBAT ? "combat" : ai->GetState() == BOT_STATE_DEAD ? "dead" : "non-combat",
+            uint32(attackers), dps ? dps->GetName().c_str() : "none", current ? current->GetName().c_str() : "none", player.isMoving());
     }
 
     // The spell a unit is casting or channelling, if any (0 = none).
@@ -2839,7 +3256,17 @@ private:
             return;
         }
         if (!session.travelLeg)
+        {
             session.travelLeg = std::min(route.size() - 1, at + 40);
+            // Not past units put off until the party is closer (see DoPlan): the leg ends 35 yards short of the first.
+            for (size_t i = at + 1; i < *session.travelLeg; ++i)
+                if (std::any_of(session.deferred.begin(), session.deferred.end(),
+                        [&](auto const& unit) { return Distance2d(route[i], unit.second) <= DeferStop; }))
+                {
+                    session.travelLeg = std::min(*session.travelLeg, std::max(at + 5, i));
+                    break;
+                }
+        }
         size_t const leg = *session.travelLeg;
         Point const goal = route[leg];
         bool failed = false;
@@ -2992,6 +3419,11 @@ private:
         go->Use(&tank);
         ++session.uses;
         session.nextUse = now + 10s;
+        // A change right after the use counts even if it does not last: the Deadmines' Defias Cannon (a goober) fires,
+        // blasts the Ironclad Cove's door and is back in its spawned state by the next check (staging, Dec 14: three
+        // uses, the door gone, and the run paused waiting for the cannon to change).
+        if ((go->GetGOData() && go->GetGoState() != go->GetGOData()->go_state) || go->getLootState() == GO_ACTIVATED)
+            session.objectChanged = true;
         TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s used %s (%u, state %u) at %.1f yards", session.leader.ToString().c_str(),
             tank.GetName().c_str(), go->GetName().c_str(), go->GetEntry(), uint32(go->GetGoState()), tank.GetDistance(go));
         Tell(session, tank.GetName() + " uses " + go->GetName() + ".");
