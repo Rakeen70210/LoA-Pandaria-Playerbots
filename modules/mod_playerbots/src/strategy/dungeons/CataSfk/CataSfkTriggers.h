@@ -25,6 +25,13 @@ public:
     bool IsActive() override;
 };
 
+class SfkSpectreVictimTrigger : public Trigger
+{
+public:
+    SfkSpectreVictimTrigger(PlayerbotAI* botAI) : Trigger(botAI, "sfk spectre victim") {}
+    bool IsActive() override;
+};
+
 class SfkWorgenChannelTrigger : public Trigger
 {
 public:

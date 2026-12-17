@@ -20,6 +20,7 @@ public:
         creators["sfk pain and suffering"] = &CataDungeonSfkTriggerContext::sfk_pain_and_suffering;
         creators["sfk worgen spirit"] = &CataDungeonSfkTriggerContext::sfk_worgen_spirit;
         creators["sfk worgen channel"] = &CataDungeonSfkTriggerContext::sfk_worgen_channel;
+        creators["sfk spectre victim"] = &CataDungeonSfkTriggerContext::sfk_spectre_victim;
         creators["sfk desecration"] = &CataDungeonSfkTriggerContext::sfk_desecration;
         creators["sfk unholy empowerment"] = &CataDungeonSfkTriggerContext::sfk_unholy_empowerment;
         creators["sfk shield of the perfidious"] = &CataDungeonSfkTriggerContext::sfk_shield_of_the_perfidious;
@@ -35,6 +36,7 @@ private:
     static Trigger* sfk_pain_and_suffering(PlayerbotAI* botAI) { return new SfkPainAndSufferingTrigger(botAI); }
     static Trigger* sfk_worgen_spirit(PlayerbotAI* botAI) { return new SfkWorgenSpiritTrigger(botAI); }
     static Trigger* sfk_worgen_channel(PlayerbotAI* botAI) { return new SfkWorgenChannelTrigger(botAI); }
+    static Trigger* sfk_spectre_victim(PlayerbotAI* botAI) { return new SfkSpectreVictimTrigger(botAI); }
     static Trigger* sfk_desecration(PlayerbotAI* botAI) { return new SfkDesecrationTrigger(botAI); }
     static Trigger* sfk_unholy_empowerment(PlayerbotAI* botAI) { return new SfkUnholyEmpowermentTrigger(botAI); }
     static Trigger* sfk_shield_of_the_perfidious(PlayerbotAI* botAI) { return new SfkShieldConeTrigger(botAI); }
