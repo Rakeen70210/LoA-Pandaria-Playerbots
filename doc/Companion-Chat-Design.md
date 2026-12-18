@@ -132,7 +132,8 @@ clean up bag space" and playerbots took it as its `go` command.
   badly worn..." at 25% or less, each at most every 30 minutes. Needs only the companion runtime, not chat.
   Staging (`worldserver-tend2`, chat off): off, nothing in 10 s; on, sold junk, the wand and the bow (kept the axes)
   and repaired, quiet afterwards, followed again (18 PASS). Regressions: vendors_inn 36, vendors_walk 25, actions
-  69, lookups 82, specs 16 PASS; real Sonnet sold spare gear without asking. Not tried in a game client.
+  69, lookups 82, specs 16 PASS; real Sonnet sold spare gear without asking. Live since Dec 18 (binary
+  `worldserver-ship1` from b22e9bf6, `CompanionErrands = 1`, bridge b22e9bf6). Not tried in a game client.
 - **Not yet:** walking to vendors farther away, buying, trading, mail, and the errand result in the chat
   history (the whisper is not stored, so the model does not know later how an errand ended).
 
