@@ -1,0 +1,6 @@
+-- Raging River Ride (26769): intentionally a no-op in loa-custom.
+-- Upstream (origin/playerbot 773321ac) added npc_barrens_riverboat with this update. loa-custom already
+-- implements the ride in zone_ratchet.cpp (npc_ratchet_riverboat, sql/updates/world/2026_11_29_46_world.sql):
+-- the upstream rows would re-point 44055 to a script we do not build, add a second Horton accessory on top of
+-- the copy npc_ratchet_riverboat seats itself, and replace our conditions/spellclick flags. The file is kept
+-- (empty) so later upstream merges conflict here instead of silently re-adding it.
