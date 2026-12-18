@@ -121,6 +121,18 @@ clean up bag space" and playerbots took it as its `go` command.
   Sonnet: "go to a vendor and sell stuff..." sold the junk, "sell any gear you do not need" asked then
   sold after "yes", repair walked to the smith, "run to Stormwind and buy me a sword" declined. Not tried
   in a game client.
+- **Changed (Dec 17, user: "it shouldn't need to ask me about selling gear"):** no sale needs the owner's yes;
+  the never-sell list (quest, heirloom, refundable, broken, worn, unsellable; usable higher-level gear) still holds.
+- **Errands of its own (Dec 17, `LegendsBots.CompanionErrands`, default off):** the user asked why a companion
+  should need telling. Every 2 s per summoned pair (`Act::Tend`): with both settled, out of instances and Guide
+  walks, the owner standing still 3 s within 25 yards, and no errand in the last 15 s (5 min after one that came to
+  nothing), it sells junk and spare gear at a merchant within 40 yards, then repairs at a smith within 40 yards when
+  anything worn or in the backpack is below 75%. It whispers the outcome in the first person ("Andrew Krighton
+  repaired my gear..."). With no vendor at hand: "My pack is nearly full..." at 2 free slots or fewer, "My gear is
+  badly worn..." at 25% or less, each at most every 30 minutes. Needs only the companion runtime, not chat.
+  Staging (`worldserver-tend2`, chat off): off, nothing in 10 s; on, sold junk, the wand and the bow (kept the axes)
+  and repaired, quiet afterwards, followed again (18 PASS). Regressions: vendors_inn 36, vendors_walk 25, actions
+  69, lookups 82, specs 16 PASS; real Sonnet sold spare gear without asking. Not tried in a game client.
 - **Not yet:** walking to vendors farther away, buying, trading, mail, and the errand result in the chat
   history (the whisper is not stored, so the model does not know later how an errand ended).
 

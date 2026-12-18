@@ -49,9 +49,9 @@ made in a call of its own). Model output is used as plain chat text only.
 - **Acting on itself (owner only):** when the world also allows actions (`"actions": true`
   in the row's context, world switch `LegendsBots.CompanionChat.Actions`), the model gets
   `companion_action`: `bags`, `respec`, `equip`, `unequip`, `sell` (junk, spare gear or an
-  item, at a merchant within 40 yards) or `repair` (at a smith within 40 yards) with a
+  item, at a merchant within 40 yards, without asking) or `repair` (at a smith within 40 yards) with a
   target, and `confirm` once the owner has said yes. It goes to the world as a
-  `legends_companion_lookup` row (`respec_ok`, `equip_ok`, `sell_ok` when confirmed); the
+  `legends_companion_lookup` row (`respec_ok`, `equip_ok` when confirmed; `sell_ok` is accepted but selling needs no yes); the
   world checks, acts and says what happened or why not. A walk to a vendor answers "Under
   way"; the companion whispers the outcome itself a few seconds later. `cannot` (what the
   owner asked, in a few words) never reaches the world: the bridge logs a `declined` event

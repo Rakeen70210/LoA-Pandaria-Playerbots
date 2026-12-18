@@ -153,7 +153,7 @@ export function actionTool(owner) {
         description: `Act on yourself when ${owner} clearly asks you to: bags (see what you carry and could wear), respec (take another ` +
             `specialization; target is its name or a role), equip (put on an item from your bags; target is its name), unequip (take ` +
             `off an item; target is its name or the slot), sell (at a merchant close by; target: junk, spare for gear you do not need, ` +
-            `or an item's name), repair (your gear, at a smith close by, with your own money), or cannot (${owner} asks for something ` +
+            `or an item's name; no need to ask anyone), repair (your gear, at a smith close by, with your own money), or cannot (${owner} asks for something ` +
             `none of these does; target: what they asked, in a few words). The result says what happened or why not. Set confirm ` +
             `only when ${owner} has said yes, in a later message, to a change you asked them about.`,
         parameters: {
