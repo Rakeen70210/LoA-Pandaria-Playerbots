@@ -251,6 +251,10 @@ Progress (Dec 17, evening): the three lanes merged and run together (staging onl
 - **One binary, `worldserver-integ1`** (SHA256 prefix `5b1524a7a5a7bb4b`), route rows from the merged `install.sql`, all seven routes listed. One run each, all dungeon complete with no deaths and no pause: Utgarde Keep 72 (38 pulls), Ragefire Chasm 16 (12), the Deadmines 18 (27), the Stockade 27 (18), Shadowfang Keep 23 (16) and Gnomeregan 28 (42).
 - Shadowfang Keep and Gnomeregan ship switched off (add `33:1` and `90:1`). Nothing changed on live.
 
+Progress (Dec 17, late): live updated (not yet tried in a client).
+- `loa-custom` `77d15027` (the three lanes merged) pushed. Live runs `worldserver-integ1` (SHA256 prefix `5b1524a7a5a7bb4b`), the binary of the run above: the Dec 17 live build (`0556eb34`) plus the three lanes. The companion commits after `0556eb34` on `loa-custom` are not in it.
+- `LegendsBots.DungeonClear.Routes` on live gains `33:1` and `90:1`: seven routes running (Utgarde Keep, Ragefire Chasm, Blackfathom Deeps, the Deadmines, Shadowfang Keep, the Stockade, Gnomeregan). ModuleContent re-applied DungeonRoutes (35 features, 3 changed, 0 failed); companion tables unchanged. Backup and rollback: `/var/tmp/loa-backups/pre-live-lanes-pjcAlpJE`, SQL snapshot `/var/tmp/loa-live-sql-0556eb34`.
+
 1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
 2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
 3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:
@@ -393,10 +397,10 @@ Steps:
 | 1 | Wailing Caverns | 15–25 | 43 | 8 | none | B | Mutanus needs the Disciple of Naralex escort; route can end at Verdan |
 | 2 | Ragefire Chasm | 15–21 | 389 | 4 | none | A | **Route on live since Dec 11 (no in-client run yet); three staging clears at level 16** |
 | 3 | Deadmines | 15–21 | 36 | 6 | cata-dm | B | Cata revamp. **Route 5 on live since Dec 16, minimum level 18 (no in-client run yet); two sets of three staging clears in a row at level 18** |
-| 4 | Shadowfang Keep | 16–26 | 33 | 5 | cata-sfk | A | Cata revamp. **Route 6 shipped switched off, minimum level 23; three staging clears in a row at 23 (Dec 17), not on live** |
+| 4 | Shadowfang Keep | 16–26 | 33 | 5 | cata-sfk | A | Cata revamp. **Route 6 on live since Dec 17, minimum level 23 (no in-client run yet); three staging clears in a row at 23** |
 | 5 | Blackfathom Deeps | 20–30 | 48 | 7 | none | B | Aku'mai gate opens after lighting the braziers; navmesh: Lady Sarevess and Old Serra'kis not connected, pool floors are islands. **Route on live since Dec 14 (no in-client run yet); three staging clears in a row at level 24**, with the instance script fix that unlocks the fires |
-| 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A | **Route on live since Dec 14, minimum level 27 (no in-client run yet); three staging clears at 27**; can stall at the north cells (Dec 15) |
-| 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional (not on the route); Thermaplugg buttons not needed. **Route 8 shipped switched off (Dec 17), minimum level 28; three staging clears in a row at 28** |
+| 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A | **Route on live since Dec 14, minimum level 27 (no in-client run yet); three staging clears at 27**; the north-cell stall (Dec 15) is fixed on live since Dec 17 (three staging clears in a row at 27 again) |
+| 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional (not on the route); Thermaplugg buttons not needed. **Route 8 on live since Dec 17, minimum level 28 (no in-client run yet); three staging clears in a row at 28** |
 | 8 | Scarlet Halls | 26–36 | 1001 | 3 | mop-sh | A | MoP revamp of Scarlet Monastery |
 | 9 | Scarlet Monastery | 28–38 | 1004 | 3 | mop-sm | A | MoP revamp |
 | 10 | Razorfen Kraul | 30–40 | 47 | 6 | none | A |  |
