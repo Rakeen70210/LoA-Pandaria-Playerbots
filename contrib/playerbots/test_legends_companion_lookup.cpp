@@ -124,6 +124,37 @@ int main()
     assert(!A::Confirms(asked, "respec", "fury", 11, 1000 + A::ConfirmMs + 1)); // too late
     assert(!A::Confirms(std::nullopt, "respec", "fury", 11, 2000));
 
+    namespace T = A::Tend;
+    T::State s;
+    s.settled = true; s.ownerStillMs = 5000; s.ownerYards = 5.0f; s.toSell = 3; s.vendor = true; s.smith = true; s.worstPercent = 50;
+    assert(T::Next(s) == T::Go::Sell);                          // sells first, repairs next
+    s.toSell = 0;
+    assert(T::Next(s) == T::Go::Repair);
+    s.worstPercent = 80;
+    assert(T::Next(s) == T::Go::None);                          // barely worn
+    s.worstPercent = 50; s.ownerStillMs = 1000;
+    assert(T::Next(s) == T::Go::None);                          // owner just passing through
+    s.ownerStillMs = 5000; s.ownerYards = 30.0f;
+    assert(T::Next(s) == T::Go::None);                          // owner too far
+    s.ownerYards = 5.0f; s.instance = true;
+    assert(T::Next(s) == T::Go::None);                          // never in a dungeon
+    s.instance = false; s.guiding = true;
+    assert(T::Next(s) == T::Go::None);
+    s.guiding = false; s.busy = true;
+    assert(T::Next(s) == T::Go::None);
+    s.busy = false; s.settled = false;
+    assert(T::Next(s) == T::Go::None);                          // combat, death, flight
+    T::State m;
+    m.settled = true; m.toSell = 2;
+    assert(T::Mention(m, 1, T::MentionMs, T::MentionMs) == T::Say::Bags);
+    assert(T::Mention(m, 1, T::MentionMs - 1, T::MentionMs) == T::Say::None);   // said it lately
+    m.vendor = true;
+    assert(T::Mention(m, 1, T::MentionMs, T::MentionMs) == T::Say::None);       // about to sell anyway
+    m.vendor = false; m.worstPercent = 20;
+    assert(T::Mention(m, 10, T::MentionMs, T::MentionMs) == T::Say::Worn);
+    m.smith = true;
+    assert(T::Mention(m, 10, T::MentionMs, T::MentionMs) == T::Say::None);
+
     std::puts("companion lookup policy: ok");
     return 0;
 }

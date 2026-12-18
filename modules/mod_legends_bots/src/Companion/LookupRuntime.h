@@ -35,6 +35,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <tuple>
 #include <string>
@@ -51,12 +53,16 @@ class Lookups
 public:
     explicit Lookups(Runtime& companions) : Companions(companions) { }
 
-    // World thread. Part of companion chat: on only while chat is.
-    void Configure(bool chatEnabled)
+    // World thread. Lookups and actions are part of companion chat: on only while chat is. Errands of the
+    // companion's own (selling junk and spare gear, repairs) need only the companion runtime.
+    void Configure(bool chatEnabled, bool companionsEnabled)
     {
         Enabled = chatEnabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionChat.Lookups", true);
         Acting = Enabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionChat.Actions", false);
+        Tending = companionsEnabled && sConfigMgr->GetBoolDefault("LegendsBots.CompanionErrands", false);
     }
+
+    bool TendingOn() const { return Tending; }
 
     bool On() const { return Enabled; }
 
@@ -89,6 +95,7 @@ public:
         for (auto it = Recent.begin(); it != Recent.end(); )
             it = now >= it->second ? Recent.erase(it) : std::next(it);
         RunErrands();
+        Tend();
         if (!waiting || Polling || now < NextPoll)
             return;
         NextPoll = now + std::chrono::milliseconds(250);
@@ -2401,22 +2408,13 @@ private:
                 return what == Act::Sell::Junk ? "Nothing to do: you carry no junk. To sell other things, say which, or sell your "
                     "spare gear." : "Nothing to do: everything you carry is gear you would wear, gear for later, or not sellable.";
         }
-        bool const allJunk = std::all_of(items.begin(), items.end(),
-            [](Item* item) { return item->GetTemplate()->Quality == ITEM_QUALITY_POOR; });
+        (void)chat;
+        (void)confirmed; // selling needs no yes (user, Dec 17): nothing of worth goes, and the merchant buys back
         if (!Runtime::Ready(bot) || !owner.IsAlive())
             return Busy(bot);
         Creature* vendor = NearVendor(bot, UNIT_NPC_FLAG_VENDOR);
         if (!vendor)
             return FarVendor(bot, UNIT_NPC_FLAG_VENDOR, "merchant");
-        if (!allJunk)
-        {
-            auto const asked = Asks.find(bot.GetGUID().GetCounter());
-            if (!confirmed || !Act::Confirms(asked == Asks.end() ? std::nullopt : std::optional<Act::Asked>(asked->second), "sell",
-                target, chat, SteadyMs()))
-                return AskFirst(owner, bot, "sell", target, chat, "selling " + Lookup::List(Names(items), 8) + " to " + vendor->GetName() +
-                    " brings " + Money(Worth(items)) + "; a merchant buys things back only for a short while.", "sell " +
-                    (target == "spare" ? std::string("spare") : Quoted(items.front()->GetTemplate()->Name1)));
-        }
         Asks.erase(bot.GetGUID().GetCounter());
         Errand errand;
         errand.owner = owner.GetGUID();
@@ -2460,6 +2458,7 @@ private:
         int64 started = 0;
         int64 moved = 0;
         bool finished = false;
+        bool own = false;   // its own idea, not asked in chat: told at once
         std::string report; // told once the chat answer about the errand is out
     };
 
@@ -2495,11 +2494,13 @@ private:
     }
 
     // At the vendor: sell or repair. Returns what happened.
-    std::string Finish(Player& bot, Errand const& errand)
+    // `told`: the companion says it to its owner itself (first person), not the model.
+    std::string Finish(Player& bot, Errand const& errand, bool told = false)
     {
+        std::string const you = told ? "me" : "you", your = told ? "my" : "your", have = told ? "I have" : "you have";
         Creature* vendor = bot.GetNPCIfCanInteractWith(errand.vendor, errand.repair ? UNIT_NPC_FLAG_REPAIR : UNIT_NPC_FLAG_VENDOR);
         if (!vendor)
-            return "Not done: " + errand.vendorName + " would not deal with you.";
+            return "Not done: " + errand.vendorName + " would not deal with " + you + ".";
         bot.SetFacingToObject(vendor);
         if (errand.repair)
         {
@@ -2512,9 +2513,11 @@ private:
                     left = item->GetUInt32Value(ITEM_FIELD_DURABILITY) < item->GetUInt32Value(ITEM_FIELD_MAX_DURABILITY);
             bot.SaveToDB(false);
             if (!paid)
-                return "Not done: you could not pay " + errand.vendorName + " for any repairs (you have " + Money(before) + ").";
-            return "Done: " + errand.vendorName + " repaired your gear for " + Money(paid) + (left ? ", but you could not pay for all of it" : "") +
-                ". You have " + Money(bot.GetMoney()) + " left.";
+                return "Not done: " + std::string(told ? "I" : "you") + " could not pay " + errand.vendorName + " for any repairs (" + have +
+                    " " + Money(before) + ").";
+            return "Done: " + errand.vendorName + " repaired " + your + " gear for " + Money(paid) +
+                (left ? std::string(", but ") + (told ? "I" : "you") + " could not pay for all of it" : "") + ". " +
+                (told ? "I have " : "You have ") + Money(bot.GetMoney()) + " left.";
         }
         std::vector<std::string> sold;
         uint64 earned = 0;
@@ -2536,7 +2539,7 @@ private:
         }
         bot.SaveToDB(false);
         if (sold.empty())
-            return "Not done: those things were no longer in your bags.";
+            return "Not done: those things were no longer in " + your + " bags.";
         return "Done: sold " + Lookup::List(sold, 8) + " to " + errand.vendorName + " for " + Money(earned) + ". " +
             std::to_string(FreeSlots(bot)) + " bag slots free now.";
     }
@@ -2554,7 +2557,7 @@ private:
             if (errand.finished)
             {
                 // A short walk ends before the companion has said it is going; tell after that.
-                if (now - errand.started < Act::ReportMs)
+                if (!errand.own && now - errand.started < Act::ReportMs)
                 {
                     ++it;
                     continue;
@@ -2577,7 +2580,7 @@ private:
             else if (!vendor || !vendor->IsAlive() || !bot->IsWithinDistInMap(vendor, Act::VendorReach + 20.0f))
                 result = "I lost sight of " + errand.vendorName + "; nothing was " + (errand.repair ? "repaired." : "sold.");
             else if (bot->GetNPCIfCanInteractWith(errand.vendor, errand.repair ? UNIT_NPC_FLAG_REPAIR : UNIT_NPC_FLAG_VENDOR))
-                result = Finish(*bot, errand);
+                result = Finish(*bot, errand, true);
             else if (now - errand.started > Act::ErrandMs)
                 result = "I could not reach " + errand.vendorName + "; nothing was " + (errand.repair ? "repaired." : "sold.");
             else
@@ -2592,9 +2595,12 @@ private:
             }
             if (ours && errand.restoreFollow && !ai->HasStrategy("follow", BOT_STATE_NON_COMBAT))
                 ai->ChangeStrategy("+follow", BOT_STATE_NON_COMBAT);
+            if (ours && errand.own && result.compare(0, 6, "Done: ") != 0)
+                Watches[owner->GetGUID().GetCounter()].nextErrand = now + Act::Tend::FailedMs;
             if (ours && !result.empty())
             {
-                TC_LOG_INFO("server.legends", "Companion errand for owner %u: %s", owner->GetGUID().GetCounter(), result.c_str());
+                TC_LOG_INFO("server.legends", "Companion errand for owner %u%s: %s", owner->GetGUID().GetCounter(),
+                    errand.own ? " (its own)" : "", result.c_str());
                 // The world's own words, plain: "Done: sold ..." becomes "Sold ...".
                 std::string said = result.compare(0, 6, "Done: ") == 0 ? result.substr(6) : result.compare(0, 10, "Not done: ") == 0 ?
                     result.substr(10) : result;
@@ -2607,6 +2613,129 @@ private:
             }
             it = Errands.erase(it);
         }
+    }
+
+    static unsigned WorstPercent(Player& bot)
+    {
+        unsigned worst = 100;
+        // What it wears and what it keeps in its backpack (as RepairAt counts).
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+            if (Item* item = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                if (uint32 const max = item->GetUInt32Value(ITEM_FIELD_MAX_DURABILITY))
+                    worst = std::min<unsigned>(worst, item->GetUInt32Value(ITEM_FIELD_DURABILITY) * 100 / max);
+        return worst;
+    }
+
+    // Junk and spare gear it would sell on its own (Spare() includes the junk).
+    static std::vector<Item*> ToSell(Player& bot)
+    {
+        std::vector<Item*> items = Spare(bot);
+        items.erase(std::remove_if(items.begin(), items.end(), [](Item* item) { return !Sellable(item); }), items.end());
+        return items;
+    }
+
+    // World thread, every CheckMs: summoned companions sell and repair on their own when passing a vendor
+    // (Act::Tend), and mention full bags or badly worn gear when none is at hand.
+    void Tend()
+    {
+        if (!Tending)
+        {
+            Watches.clear();
+            return;
+        }
+        int64 const now = SteadyMs();
+        if (now < NextTend)
+            return;
+        NextTend = now + Act::Tend::CheckMs;
+        std::set<uint32> seen;
+        for (Pair const& pair : Companions.Pairs())
+        {
+            Player* owner = ObjectAccessor::FindConnectedPlayer(pair.owner);
+            Player* bot = owner ? ObjectAccessor::FindConnectedPlayer(pair.binding.bot) : nullptr;
+            auto* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+            if (!ai || ai->GetMaster() != owner || !owner->IsInWorld() || !bot->IsInWorld() || bot->GetMap() != owner->GetMap())
+                continue;
+            uint32 const id = owner->GetGUID().GetCounter();
+            seen.insert(id);
+            Watch& watch = Watches[id];
+            if (watch.still == 0 || std::hypot(owner->GetPositionX() - watch.x, owner->GetPositionY() - watch.y) > 1.0f || owner->isMoving())
+            {
+                watch.x = owner->GetPositionX();
+                watch.y = owner->GetPositionY();
+                watch.still = now;
+            }
+            Act::Tend::State state;
+            state.settled = Runtime::Ready(*owner) && Runtime::Ready(*bot) && !owner->HasUnitState(UNIT_STATE_IN_FLIGHT);
+            state.instance = bot->GetMap()->Instanceable();
+            state.guiding = Companions.Guiding(owner->GetGUID());
+            state.busy = Errands.count(bot->GetGUID().GetCounter()) != 0 || now < watch.nextErrand;
+            state.ownerStillMs = now - watch.still;
+            state.ownerYards = bot->GetDistance(owner);
+            state.worstPercent = WorstPercent(*bot);
+            if (!state.settled || state.instance || state.guiding)
+                continue;
+            Creature* vendor = NearVendor(*bot, UNIT_NPC_FLAG_VENDOR);
+            Creature* smith = NearVendor(*bot, UNIT_NPC_FLAG_REPAIR);
+            state.vendor = vendor != nullptr;
+            state.smith = smith != nullptr;
+            std::vector<Item*> const items = vendor ? ToSell(*bot) : std::vector<Item*>{};
+            state.toSell = unsigned(items.size());
+            if (!vendor)
+                for (Item* item : Carried(*bot))
+                    state.toSell += item->GetTemplate()->Quality == ITEM_QUALITY_POOR && Sellable(item) ? 1 : 0;
+            Act::Tend::Go const go = Act::Tend::Next(state);
+            if (go == Act::Tend::Go::None)
+            {
+                Act::Tend::Say const say = Act::Tend::Mention(state, FreeSlots(*bot), now - watch.saidBags, now - watch.saidWorn);
+                if (say == Act::Tend::Say::Bags)
+                {
+                    watch.saidBags = now;
+                    bot->Whisper(state.toSell ? "My pack is nearly full. When we pass a merchant, I will sell what I do not need." :
+                        "My pack is nearly full, and all of it is worth keeping. Tell me what to part with.", LANG_UNIVERSAL, owner);
+                }
+                else if (say == Act::Tend::Say::Worn)
+                {
+                    watch.saidWorn = now;
+                    bot->Whisper("My gear is badly worn. When we pass a smith, I will have it mended.", LANG_UNIVERSAL, owner);
+                }
+                continue;
+            }
+            Creature& at = go == Act::Tend::Go::Sell ? *vendor : *smith;
+            Errand errand;
+            errand.owner = owner->GetGUID();
+            errand.vendor = at.GetGUID();
+            errand.vendorName = at.GetName();
+            errand.repair = go == Act::Tend::Go::Repair;
+            errand.own = true;
+            for (Item* item : items)
+                if (!errand.repair)
+                    errand.items.push_back(item->GetGUID());
+            watch.nextErrand = now + Act::Tend::AfterMs;
+            TC_LOG_INFO("server.legends", "Companion %u for owner %u goes to %s on its own to %s", bot->GetGUID().GetCounter(), id,
+                errand.vendorName.c_str(), errand.repair ? "repair" : ("sell " + std::to_string(items.size()) + " things").c_str());
+            if (bot->GetNPCIfCanInteractWith(at.GetGUID(), errand.repair ? UNIT_NPC_FLAG_REPAIR : UNIT_NPC_FLAG_VENDOR))
+            {
+                std::string result = Finish(*bot, errand, true);
+                TC_LOG_INFO("server.legends", "Companion errand for owner %u (its own): %s", id, result.c_str());
+                if (result.compare(0, 6, "Done: ") != 0)
+                {
+                    watch.nextErrand = now + Act::Tend::FailedMs;
+                    continue;
+                }
+                result = result.substr(6);
+                result[0] = char(std::toupper(static_cast<unsigned char>(result[0])));
+                bot->Whisper(result.size() > 250 ? result.substr(0, 247) + "..." : result, LANG_UNIVERSAL, owner);
+                continue;
+            }
+            errand.restoreFollow = ai->HasStrategy("follow", BOT_STATE_NON_COMBAT);
+            if (errand.restoreFollow)
+                ai->ChangeStrategy("-follow", BOT_STATE_NON_COMBAT);
+            errand.started = errand.moved = now;
+            Errands[bot->GetGUID().GetCounter()] = std::move(errand);
+            Walk(*bot, at);
+        }
+        for (auto it = Watches.begin(); it != Watches.end(); )
+            it = seen.count(it->first) ? std::next(it) : Watches.erase(it);
     }
 
     void Gear(Job& job, Player& owner)
@@ -2704,6 +2833,17 @@ private:
     Runtime& Companions;
     bool Enabled = false;
     bool Acting = false;
+    bool Tending = false;
+    int64 NextTend = 0;
+    struct Watch
+    {
+        float x = 0.0f, y = 0.0f;
+        int64 still = 0;       // since when the owner stands still
+        int64 nextErrand = 0;  // its own errands wait until then
+        int64 saidBags = -Act::Tend::MentionMs;
+        int64 saidWorn = -Act::Tend::MentionMs;
+    };
+    std::map<uint32, Watch> Watches;  // per owner
     std::map<uint32, Act::Asked> Asks; // per companion: what it asked its owner to confirm
     std::map<uint32, Errand> Errands;  // per companion: a walk to a vendor in progress
     bool Polling = false;

@@ -104,8 +104,17 @@ LegendsBots.CompanionChat.Lookups = 1
 # when asked: list its bags, take another specialization, put on or take off an item. The
 # world checks each request and says why not (level, combat, class, wrong item). A new
 # specialization, and wearing something weaker than what is worn, wait for the owner's
-# yes in a later message. Needs Lookups.
+# yes in a later message. It also sells (junk, spare gear, an item named) and repairs at
+# a vendor within 40 yards, without asking. Needs Lookups.
 LegendsBots.CompanionChat.Actions = 0
+
+# Errands of its own: a summoned companion passing a vendor within 40 yards while its
+# owner stands still nearby sells its junk and spare gear (gear none of its
+# specializations would wear, or it cannot use) and repairs with its own money, then
+# says what it did. Never in dungeons, combat or a Guide walk. With no vendor at hand it
+# mentions full bags or badly worn gear (each at most every 30 minutes). Needs the
+# companion runtime, not chat; reloadable.
+LegendsBots.CompanionErrands = 0
 
 # Same-map Guide pilot. Requires the companion runtime; reloadable.
 # One verified local destination: Lion's Pride Inn, Goldshire.

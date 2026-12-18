@@ -327,6 +327,9 @@ public:
         return guid == Raising;
     }
 
+    // A Guide walk is on for this owner. World thread.
+    bool Guiding(ObjectGuid owner) const { return Guides.count(owner) != 0; }
+
     // The companion chat tables (CompanionChat migration) are installed.
     bool HaveChat() const { return HaveChatStorage; }
 

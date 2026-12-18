@@ -63,16 +63,16 @@ public:
                 sConfigMgr->GetIntDefault("LegendsBots.CompanionChat.CooldownMs", 3000), 0, 600000)),
             uint32(std::clamp<int32>(sConfigMgr->GetIntDefault("LegendsBots.CompanionChat.HourlyLimit", 60), 1, 10000)),
             uint32(std::clamp<int32>(sConfigMgr->GetIntDefault("LegendsBots.CompanionChat.GlobalLimit", 32), 1, 1000))});
-        Facts.Configure(ChatSwitch);
+        Facts.Configure(ChatSwitch, enabled && sConfigMgr->GetBoolDefault("LegendsBots.Companion", false));
         std::lock_guard<std::mutex> lock(InboxMutex);
         if (!ChatSwitch)
             Heard.clear();
         if (!JournalSwitch)
             Happenings.clear();
         char const* storage = Companions.HaveChat() ? "" : " (CompanionChat storage not installed: inactive)";
-        TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat %s (realm lookups %s, actions %s), journal %s%s",
+        TC_LOG_INFO("server.loading", "mod_legends_bots: companion chat %s (realm lookups %s, actions %s), journal %s%s; companion errands %s",
             ChatSwitch ? "enabled" : "disabled", Facts.On() ? "on" : "off", Facts.ActionsOn() ? "on" : "off", JournalSwitch ? "enabled" : "disabled",
-            (ChatSwitch || JournalSwitch) ? storage : "");
+            (ChatSwitch || JournalSwitch) ? storage : "", Facts.TendingOn() ? "on" : "off");
     }
 
     // World thread, after Runtime::Startup.

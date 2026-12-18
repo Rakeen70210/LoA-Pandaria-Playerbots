@@ -176,6 +176,62 @@ constexpr int64_t ErrandMs = 20000;
 // The companion tells how an errand went no sooner than this after it set out (after its chat answer).
 constexpr int64_t ReportMs = 7000;
 
+// Errands of its own (LegendsBots.CompanionErrands): passing a vendor within VendorReach while its owner
+// stands still nearby, it sells its junk and spare gear and repairs, without asking, and says so after.
+namespace Tend
+{
+constexpr int64_t CheckMs = 2000;       // how often it looks around
+constexpr int64_t StillMs = 3000;       // the owner has stood still this long (not just passing through)
+constexpr float OwnerYards = 25.0f;     // and is this close
+constexpr int64_t AfterMs = 15000;      // between its own errands
+constexpr int64_t FailedMs = 300000;    // after one that came to nothing
+constexpr unsigned RepairBelow = 75;    // repairs when a worn item is below this percent
+constexpr unsigned FullSlots = 2;       // mentions full bags at this many free slots or fewer
+constexpr unsigned BadlyWorn = 25;      // mentions worn gear at or below this percent
+constexpr int64_t MentionMs = 1800000;  // says each of those at most this often
+
+struct State
+{
+    bool settled = false;        // both alive, out of combat, in the world, not flying or teleporting
+    bool instance = false;       // in a dungeon, raid, battleground or scenario
+    bool guiding = false;        // a Guide walk is on
+    bool busy = false;           // an errand is already on
+    int64_t ownerStillMs = 0;
+    float ownerYards = 0.0f;
+    unsigned toSell = 0;         // junk and spare gear it carries
+    unsigned worstPercent = 100; // the most worn item it wears
+    bool vendor = false;         // a merchant within reach
+    bool smith = false;          // a repairer within reach
+};
+
+enum class Go { None, Sell, Repair };
+
+inline Go Next(State const& s)
+{
+    if (!s.settled || s.instance || s.guiding || s.busy || s.ownerStillMs < StillMs || s.ownerYards > OwnerYards)
+        return Go::None;
+    if (s.toSell && s.vendor)
+        return Go::Sell;
+    if (s.worstPercent < RepairBelow && s.smith)
+        return Go::Repair;
+    return Go::None;
+}
+
+// With no vendor at hand: mention full bags or badly worn gear (at most every MentionMs each).
+enum class Say { None, Bags, Worn };
+
+inline Say Mention(State const& s, unsigned freeSlots, int64_t sinceBags, int64_t sinceWorn)
+{
+    if (!s.settled || s.busy)
+        return Say::None;
+    if (freeSlots <= FullSlots && !(s.toSell && s.vendor) && sinceBags >= MentionMs)
+        return Say::Bags;
+    if (s.worstPercent <= BadlyWorn && !s.smith && sinceWorn >= MentionMs)
+        return Say::Worn;
+    return Say::None;
+}
+}
+
 // Why an item cannot be worn, from the core's InventoryResult (Item.h), as the companion says it.
 inline std::string EquipReason(unsigned code, unsigned requiredLevel = 0)
 {
