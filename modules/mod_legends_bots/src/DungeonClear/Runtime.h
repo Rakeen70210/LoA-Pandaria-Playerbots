@@ -423,6 +423,35 @@ private:
         bool combatStay = false;             // the tank had a player's combat stay order before the run (see Control)
     };
 
+    // Whether the party wears a unit down: it lost health between two looks three or more seconds apart (a new unit
+    // is only looked at). The tank's waits before walking past idle units to a unit do not count while it does (see
+    // GuardTank and Rescue): it is coming down anyway.
+    struct WearWatch
+    {
+        ObjectGuid unit;
+        float health = 0.0f;
+        Clock::time_point at;
+        bool dropping = false;
+
+        bool Dropping(Unit const& target, Clock::time_point now)
+        {
+            if (unit != target.GetGUID())
+            {
+                unit = target.GetGUID();
+                health = target.GetHealthPct();
+                at = now;
+                dropping = false;
+            }
+            else if (now - at >= std::chrono::seconds(3))
+            {
+                dropping = target.GetHealthPct() < health - 1.0f;
+                health = target.GetHealthPct();
+                at = now;
+            }
+            return dropping;
+        }
+    };
+
     struct Session
     {
         ObjectGuid leader;
@@ -487,6 +516,10 @@ private:
         std::optional<Clock::time_point> hiddenSince;  // units fight the party from out of the tank's sight (see SeekHidden)
         std::optional<Clock::time_point> seekingUntil;  // the tank walks into sight of one of them
         std::optional<Clock::time_point> seekRefusedSince;  // that walk would pass idle units (see SeekHidden)
+        std::optional<Clock::time_point> rescueRefusedSince;  // Rescue left a unit hitting the party alone (see Rescue)
+        std::set<uint64> nudged;  // units of a clear section no spot sees, walked up to once (see DoPlan)
+        WearWatch guardWatch;   // the tank's target while it holds off (see GuardTank)
+        WearWatch rescueWatch;  // the unit Rescue leaves to the party
 
         Member* Find(ObjectGuid guid)
         {
@@ -1502,6 +1535,7 @@ private:
         session.noSpotRounds.clear();
         session.noPlanSince.reset();
         session.plan.reset();
+        session.nudged.clear();
         if (++session.segment >= session.route->segments.size())
         {
             // A route that ends with a boss runs the whole dungeon: its last boss is done.
@@ -1887,18 +1921,75 @@ private:
         // pulled from there, whoever else comes along.
         if (segment.clear)
         {
+            // On the routes that hold their ground, of every unit and spot, the one whose walk wakes the fewest idle units
+            // (see Woken), the first along the route among equals; elsewhere the first along the route. Staging, the
+            // Stockade's north cells (Dec 14-15, ten runs at level 27): the first unit along the route was a Riverpaw
+            // Shaman in a cell, pulled from the corridor right in front of the facing cell, and the walk there woke that
+            // cell and a Looter beside it every time; four of the ten runs went wrong in that fight (a mage died, three
+            // stalled). The cells' walls hide most of the corridor from the units inside.
+            bool const fewest = HoldsGround(session);
+            std::optional<Plan> best;
+            std::vector<size_t> bestWoken;
             for (size_t i : Targets(mobs, route, loose))
+            {
                 for (Candidate const& candidate : candidates(mobs[i]))
                     if (InReach(candidate, mobs[i], loose) && lineOfSight(candidate.spot, mobs[i]) &&
                         !session.rejected.count({mobs[i].id, candidate.key}))
                     {
-                        Plan plan = MakePlan(mobs, i, PackOf(mobs, i, loose), candidate, loose);
-                        plan.loose = true;
-                        TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s must be cleared; pulling %s regardless of the units nearby",
-                            session.leader.ToString().c_str(), segment.name.c_str(), handles[plan.target]->GetName().c_str());
-                        take(plan);
-                        return;
+                        std::vector<size_t> const pack = PackOf(mobs, i, loose);
+                        std::vector<size_t> woken = fewest ? Woken(tank, mobs, handles, candidate.walk, pack, loose,
+                            best ? bestWoken.size() : SIZE_MAX) : std::vector<size_t>{};
+                        if (!best || woken.size() < bestWoken.size())
+                        {
+                            best = MakePlan(mobs, i, pack, candidate, loose);
+                            best->loose = true;
+                            bestWoken = std::move(woken);
+                        }
+                        if (!fewest || bestWoken.empty())
+                            break;
                     }
+                if (best && (!fewest || bestWoken.empty()))
+                    break;
+            }
+            if (best)
+            {
+                std::string wakes;
+                if (fewest)
+                {
+                    wakes = " (the walk wakes " + std::to_string(bestWoken.size()) + (bestWoken.empty() ? "" : ":");
+                    for (size_t j : bestWoken)
+                        wakes += " " + handles[mobs[j].id]->GetName() + "/" + std::to_string(handles[mobs[j].id]->GetSpawnId());
+                    wakes += ")";
+                }
+                TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s must be cleared; pulling %s regardless of the units nearby%s",
+                    session.leader.ToString().c_str(), segment.name.c_str(), handles[best->target]->GetName().c_str(), wakes.c_str());
+                take(*best);
+                return;
+            }
+            // ...and units no spot sees at all are woken instead, once each: the party walks to the point of the section's
+            // path nearest the tank from which the first of them along the route sees the tank inside its aggro radius, and
+            // fights what comes. The Stockade's east cells are behind bars from every spot in pull range; the old choice
+            // always woke them at the section's first pull.
+            if (fewest)
+                for (size_t i : Targets(mobs, route, loose))
+                {
+                    auto const found = handles.find(mobs[i].id);
+                    if (found == handles.end() || !session.nudged.insert(mobs[i].id).second)
+                        continue;
+                    std::optional<Point> at;
+                    for (Point const& q : route)
+                        if (Reach(q, mobs[i]) < mobs[i].aggro && std::fabs(q.z - mobs[i].pos.z) <= loose.otherFloor &&
+                            (!at || Distance(At(tank), q) < Distance(At(tank), *at)) && SeesPlayerAt(*found->second, q, tank.GetCollisionHeight()))
+                            at = q;
+                    if (!at)
+                        continue;
+                    TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s must be cleared, and no spot sees %s/%u: the party walks to %s, where it sees them",
+                        session.leader.ToString().c_str(), segment.name.c_str(), found->second->GetName().c_str(), found->second->GetSpawnId(),
+                        Text(*at).c_str());
+                    session.join = *at;
+                    Enter(session, State::Travel);
+                    return;
+                }
             Pause(session, "No pull spot reaches the units " + segment.name + " must clear.");
             return;
         }
@@ -2785,6 +2876,55 @@ private:
         return nullptr;
     }
 
+    // A creature's line of sight to a player standing at `at`, as Creature::CanStartAttack checks it
+    // (WorldObject::IsWithinLOSInMap: from the creature's hit sphere toward the player's eyes, to the player's feet
+    // plus the creature's own collision height).
+    static bool SeesPlayerAt(Creature const& creature, Point const& at, float playerHeight)
+    {
+        float x, y, z;
+        creature.GetHitSpherePointFor({at.x, at.y, at.z + playerHeight}, x, y, z);
+        return creature.GetMap()->isInLineOfSight(x, y, z, at.x, at.y, at.z + creature.GetCollisionHeight(), creature.GetPhaseMask(),
+            VMAP::ModelIgnoreFlags::Nothing);
+    }
+
+    // The units (indices into `mobs`, not of `pack`) a planned walk would wake as the server decides it
+    // (Creature::CanStartAttack): a point of the walk inside a unit's aggro radius (Mob::aggro) plus the tight margin
+    // that the unit also sees (its line of sight to a player there, WorldObject::IsWithinLOSInMap), at the point or a
+    // yard and a half to either side of it: through the Stockade's cell bars, sight comes and goes within a yard.
+    // Points the walk starts closer than are not counted. Only units of known aggro radius.
+    static std::vector<size_t> Woken(Player& tank, std::vector<Mob> const& mobs, std::map<uint64, Creature*> const& handles,
+        std::vector<Point> const& walk, std::vector<size_t> const& pack, Rules const& rules, size_t enough = SIZE_MAX)
+    {
+        std::vector<size_t> out;
+        if (walk.empty())
+            return out;
+        float const tankHeight = tank.GetCollisionHeight();
+        for (size_t j = 0; j < mobs.size() && out.size() < enough; ++j)
+        {
+            auto const found = handles.find(mobs[j].id);
+            if (found == handles.end() || mobs[j].aggro <= 0.0f || std::find(pack.begin(), pack.end(), j) != pack.end())
+                continue;
+            Creature const& creature = *found->second;
+            auto const sees = [&](float x, float y, float z) { return SeesPlayerAt(creature, {x, y, z}, tankHeight); };
+            float const limit = std::min(mobs[j].aggro + rules.tightMargin, Reach(walk.front(), mobs[j]) - 0.5f);
+            for (size_t k = 0; k < walk.size(); ++k)
+            {
+                Point const& q = walk[k];
+                float const across = Distance2d(q, mobs[j].pos);
+                if ((k % 2 && k + 1 != walk.size()) || std::fabs(q.z - mobs[j].pos.z) > rules.otherFloor || Reach(q, mobs[j]) >= limit ||
+                    across < 0.1f)
+                    continue;  // every second point (two yards apart) and the last
+                float const sideX = -(q.y - mobs[j].pos.y) / across * 1.5f, sideY = (q.x - mobs[j].pos.x) / across * 1.5f;
+                if (sees(q.x, q.y, q.z) || sees(q.x + sideX, q.y + sideY, q.z) || sees(q.x - sideX, q.y - sideY, q.z))
+                {
+                    out.push_back(j);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     void TankStay(Session& session, bool on, std::string const& why)
     {
         Member* member = session.Tank();
@@ -2825,6 +2965,7 @@ private:
                 session.hiddenSince.reset();
                 session.seekingUntil.reset();
                 session.seekRefusedSince.reset();
+                session.rescueRefusedSince.reset();
             }
             return TankStay(session, false, "no pull");
         }
@@ -2861,9 +3002,21 @@ private:
         // At most 12 seconds in one fight, over all its targets: a unit that shoots from where it stands never comes, and
         // the party's ranged may not take it on (stocks17: a Riverpaw Poacher shot the waiting tank for minutes; Utgarde
         // Keep, uk72-hold10: two Proto-Drake Handlers took turns as the target, each restarting a per-target limit, while
-        // they killed both mages). Then the tank goes anyway.
+        // they killed both mages). Then the tank goes anyway. Seconds in which the party wears the target down do not
+        // count.
         if (!session.guardSince)
             session.guardSince = now;
+        // While the party wears the target down, the wait does not count (the Stockade, st27-st1-1: a Riverpaw Poacher in
+        // Hogger's room shot the tank from 35 yards and was down to 40% when the 12 seconds ran out; the tank's Charge and
+        // walk toward it woke Hogger and five gnolls, and the party wiped).
+        bool const wasDropping = session.guardWatch.unit == target->GetGUID() && session.guardWatch.dropping;
+        if (session.guardWatch.Dropping(*target, now))
+        {
+            session.guardSince = now;
+            if (!wasDropping)
+                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s keeps holding: the party wears %s down (%.0f%%)",
+                    session.leader.ToString().c_str(), tank.GetName().c_str(), target->GetName().c_str(), target->GetHealthPct());
+        }
         if (session.guardTotal + (now - *session.guardSince) > 12s)
             return TankStay(session, false, way + " passes " + idle->GetName() + "/" + std::to_string(idle->GetSpawnId()) +
                 ", but the fight has waited 12 seconds");
@@ -2975,15 +3128,28 @@ private:
                 return;
             }
         // On the routes that hold their ground, not past idle units: the party's ranged take it on (the Stockade, north1:
-        // chasing a Riverpaw Poacher that shot a mage from Hogger's doorway brought Hogger and his gnolls).
+        // chasing a Riverpaw Poacher that shot a mage from Hogger's doorway brought Hogger and his gnolls). But only for
+        // 30 seconds of refusals in a fight, not counting those while the party wears the unit down (see WearWatch): a
+        // ranged unit that stays in its cell, out of the casters' sight, is never taken on by them (the Stockade's north
+        // cells, staging Dec 15, stocks27-dm31-2/-3 and the live binary's hold13-ab1: a Riverpaw Shaman and Poacher hit
+        // the healer and a mage from their cell for over eight minutes while the tank refused every 5 seconds). After
+        // that the tank goes anyway, so the fight cannot stall.
         if (HoldsGround(session))
             if (Creature* idle = Wakes(tank, *loose))
             {
-                TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s leaves %s (hitting %s) to the party: it is past %s/%u",
+                if (!session.rescueRefusedSince || session.rescueWatch.Dropping(*loose, now))
+                    session.rescueRefusedSince = now;
+                if (now - *session.rescueRefusedSince < 30s)
+                {
+                    TC_LOG_DEBUG("server.legends", "Dungeon Clear [%s]: %s leaves %s (hitting %s) to the party: it is past %s/%u",
+                        session.leader.ToString().c_str(), tank.GetName().c_str(), loose->GetName().c_str(), victim.c_str(),
+                        idle->GetName().c_str(), idle->GetSpawnId());
+                    session.nextCast = now + 5s;
+                    return;
+                }
+                TC_LOG_INFO("server.legends", "Dungeon Clear [%s]: %s goes for %s (hitting %s) past %s/%u: the party has not taken it on in 30 seconds",
                     session.leader.ToString().c_str(), tank.GetName().c_str(), loose->GetName().c_str(), victim.c_str(),
                     idle->GetName().c_str(), idle->GetSpawnId());
-                session.nextCast = now + 5s;
-                return;
             }
         // No opener ready (or in reach): attack it, so the tank's own combat logic takes over.
         if (tank.Attack(loose, true))
