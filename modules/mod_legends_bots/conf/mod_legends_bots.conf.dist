@@ -130,6 +130,7 @@ LegendsBots.DungeonRoutes = 0
 # 48:1 is Blackfathom Deeps (Normal) to Aku'mai, shipped, staging only so far; 34:1 is
 # the Stormwind Stockade (Normal), the whole dungeon, shipped, staging only so far (level 27);
 # 36:1 is the Deadmines (Normal), the whole dungeon, shipped, staging only so far (level 18);
+# 33:1 is Shadowfang Keep (Normal), the whole dungeon, shipped, staging only so far (level 23).
 # 90:1 is Gnomeregan (Normal), entrance to Thermaplugg, shipped, staging only so far (level 28).
 LegendsBots.DungeonClear.Routes = 574:1
 

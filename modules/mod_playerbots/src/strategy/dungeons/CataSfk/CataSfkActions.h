@@ -35,6 +35,13 @@ public:
     bool Execute(Event event) override;
 };
 
+class SfkSpectreLayOnHandsAction : public Action
+{
+public:
+    SfkSpectreLayOnHandsAction(PlayerbotAI* botAI) : Action(botAI, "sfk spectre lay on hands") {}
+    bool Execute(Event event) override;
+};
+
 class SfkInterruptWorgenAction : public Action
 {
 public:

@@ -301,9 +301,37 @@ Unit* WorgenSpiritFocus(PlayerbotAI* botAI, Player* bot)
         return nullptr;
 
     return PickFocus(botAI, bot,
-                     { NPC_RETHILGORE, NPC_ODO_BLINDWATCHER, NPC_RAZORCLAW_BUTCHER, NPC_WOLF_MASTER_NANDOS,
-                       NPC_LUPINE_SPECTRE },
+                     { NPC_LUPINE_SPECTRE, NPC_RETHILGORE, NPC_ODO_BLINDWATCHER, NPC_RAZORCLAW_BUTCHER,
+                       NPC_WOLF_MASTER_NANDOS },
                      FOCUS_RANGE);
+}
+
+Player* SpectreVictim(PlayerbotAI* botAI, Player* bot)
+{
+    if (!bot->IsInCombat() || bot->GetClass() != CLASS_PALADIN)
+        return nullptr;
+
+    Group* group = bot->GetGroup();
+    if (!group)
+        return nullptr;
+
+    Player* best = nullptr;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* member = ref->GetSource();
+        if (!member || !member->IsAlive() || !member->IsInWorld() || member->GetMap() != bot->GetMap() ||
+            member->GetHealthPct() >= SPECTRE_SAVE_PCT || bot->GetExactDist(member) > SCAN_RANGE)
+            continue;
+
+        bool hit = false;
+        for (Unit* attacker : member->getAttackers())
+            hit = hit || attacker->GetEntry() == NPC_LUPINE_SPECTRE;
+
+        if (hit && (!best || member->GetHealthPct() < best->GetHealthPct()))
+            best = member;
+    }
+
+    return best && botAI->CanCastSpell("lay on hands", best) ? best : nullptr;
 }
 
 Unit* WorgenInterruptTarget(PlayerbotAI* /*botAI*/, Player* bot)

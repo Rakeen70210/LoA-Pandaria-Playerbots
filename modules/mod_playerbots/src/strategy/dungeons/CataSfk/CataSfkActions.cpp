@@ -38,6 +38,12 @@ bool SfkKillWorgenSpiritAction::Execute(Event /*event*/)
     return Attack(target);
 }
 
+bool SfkSpectreLayOnHandsAction::Execute(Event /*event*/)
+{
+    Player* victim = CataSfk::SpectreVictim(botAI, bot);
+    return victim && botAI->CastSpell("lay on hands", victim);
+}
+
 bool SfkInterruptWorgenAction::Execute(Event /*event*/)
 {
     Unit* caster = CataSfk::WorgenInterruptTarget(botAI, bot);

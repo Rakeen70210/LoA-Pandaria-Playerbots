@@ -17,6 +17,9 @@ void CataDungeonSfkStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("sfk worgen spirit",
         NextAction::array(0, new NextAction("sfk kill worgen spirit", ACTION_RAID + 2), nullptr)));
 
+    triggers.push_back(new TriggerNode("sfk spectre victim",
+        NextAction::array(0, new NextAction("sfk spectre lay on hands", ACTION_EMERGENCY + 7), nullptr)));
+
     triggers.push_back(new TriggerNode("sfk worgen channel",
         NextAction::array(0, new NextAction("sfk interrupt worgen", ACTION_INTERRUPT + 5), nullptr)));
 
