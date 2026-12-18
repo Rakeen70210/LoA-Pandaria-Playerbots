@@ -21,6 +21,8 @@
 #include "DatabaseEnv.h"
 #include "DBCStores.h"
 #include "GameObject.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "LFGMgr.h"
 #include "ObjectMgr.h"
 #include "QueryCallback.h"
@@ -86,6 +88,7 @@ public:
         }
         for (auto it = Recent.begin(); it != Recent.end(); )
             it = now >= it->second ? Recent.erase(it) : std::next(it);
+        RunErrands();
         if (!waiting || Polling || now < NextPoll)
             return;
         NextPoll = now + std::chrono::milliseconds(250);
@@ -172,7 +175,10 @@ private:
             if (!Acting)
                 return Answer(id, 2, "Not available now; answer from what you know.");
             Player* bot = Runtime::Managed(*owner, pair->binding.bot);
-            std::string text = bot ? DoAction(*ask, *owner, *bot, pair->binding, query, chat) :
+            std::string text = bot && Errands.count(bot->GetGUID().GetCounter()) && !Errands.at(bot->GetGUID().GetCounter()).finished &&
+                *ask != Lookup::Ask::Bags ?
+                "Not now: you are still on your way to " + Errands.at(bot->GetGUID().GetCounter()).vendorName + "." :
+                bot ? DoAction(*ask, *owner, *bot, pair->binding, query, chat) :
                 "You are not with " + owner->GetName() + " right now, so you cannot do that.";
             TC_LOG_INFO("server.legends", "Companion action %s for owner %u: %s", kind.c_str(), owner->GetGUID().GetCounter(),
                 text.c_str());
@@ -1684,6 +1690,7 @@ private:
         std::vector<std::string> swaps;
         bool shield = false;
         std::string weaponNote;
+        std::vector<Item*> chosen; // the items of this set
     };
 
     // The best set the companion could wear from what it wears and carries, scored with `spec`'s stat
@@ -1722,6 +1729,7 @@ private:
             for (std::size_t i = 0; i < list.size() && i < (pair ? 2u : 1u); ++i)
             {
                 set.score += std::max(list[i].first, 0.0f);
+                set.chosen.push_back(list[i].second);
                 uint8 const at = uint8(slot + i);
                 if (!worn(list[i].second) || (list[i].second->GetSlot() != slot && list[i].second->GetSlot() != slot + 1))
                     set.swaps.push_back(std::string(SlotName(at)) + " " + Quoted(list[i].second->GetTemplate()->Name1));
@@ -1778,6 +1786,9 @@ private:
         if (bestMh)
         {
             set.score += best;
+            set.chosen.push_back(bestMh);
+            if (bestOh)
+                set.chosen.push_back(bestOh);
             set.weapons = "main hand " + Held(bestMh) + (bestOh ? ", off hand " + Held(bestOh) : std::string());
             if (bestOh && bestOh->GetTemplate()->Class == ITEM_CLASS_WEAPON)
                 set.weapons += " (both weapons' stats count, so it scores high)";
@@ -1817,7 +1828,7 @@ private:
             if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
                 items.push_back(item);
         for (Item* item : Carried(*bot))
-            if (item->GetTemplate()->InventoryType != INVTYPE_NON_EQUIP && !item->IsBag() && bot->CanUseItem(item) == EQUIP_ERR_OK)
+            if (item->GetTemplate()->InventoryType != INVTYPE_NON_EQUIP && !item->IsBag() && Usable(*bot, item))
                 items.push_back(item);
         std::vector<SpecSet> sets;
         for (ClassSpec const& spec : SpecsOf(bot->GetClass()))
@@ -1881,6 +1892,9 @@ private:
             case Lookup::Ask::Equip: case Lookup::Ask::EquipConfirmed:
                 return Equip(owner, bot, query, chat, ask == Lookup::Ask::EquipConfirmed);
             case Lookup::Ask::Unequip: return Unequip(bot, query);
+            case Lookup::Ask::Sell: case Lookup::Ask::SellConfirmed:
+                return SellAt(owner, bot, query, chat, ask == Lookup::Ask::SellConfirmed);
+            case Lookup::Ask::Repair: return RepairAt(owner, bot);
             default: return "Not an action.";
         }
     }
@@ -1968,7 +1982,7 @@ private:
         {
             ItemTemplate const* proto = item->GetTemplate();
             uint16 dest = 0;
-            if (proto->InventoryType == INVTYPE_NON_EQUIP || item->IsBag() || bot.CanUseItem(item) != EQUIP_ERR_OK ||
+            if (proto->InventoryType == INVTYPE_NON_EQUIP || item->IsBag() || !Usable(bot, item) ||
                 bot.CanEquipItem(NULL_SLOT, dest, item, false) != EQUIP_ERR_OK || bot.GetItemByPos(dest))
                 continue;
             WorldPacket packet(CMSG_AUTOEQUIP_ITEM, 2);
@@ -2020,13 +2034,20 @@ private:
         return choices.size() == 1 ? found.front() : nullptr;
     }
 
+    // The core allows the item, and it is of use to the companion's class (no bows for warriors).
+    static bool Usable(Player& bot, Item* item)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        return bot.CanUseItem(item) == EQUIP_ERR_OK && !Act::UselessWeapon(bot.GetClass(), proto->Class, proto->SubClass);
+    }
+
     static std::string Wearable(Player& bot, std::vector<Item*> const& items)
     {
         std::vector<std::string> names;
         for (Item* item : items)
         {
             ItemTemplate const* proto = item->GetTemplate();
-            if (proto->InventoryType != INVTYPE_NON_EQUIP && proto->InventoryType != INVTYPE_BAG && bot.CanUseItem(item) == EQUIP_ERR_OK &&
+            if (proto->InventoryType != INVTYPE_NON_EQUIP && proto->InventoryType != INVTYPE_BAG && Usable(bot, item) &&
                 std::find(names.begin(), names.end(), Quoted(proto->Name1)) == names.end())
                 names.push_back(Quoted(proto->Name1));
         }
@@ -2059,6 +2080,8 @@ private:
             return name + ": " + Act::EquipReason(EQUIP_ERR_NOT_EQUIPPABLE);
         if (InventoryResult const use = bot.CanUseItem(item); use != EQUIP_ERR_OK)
             return name + ": " + Act::EquipReason(use, proto->RequiredLevel);
+        if (Act::UselessWeapon(bot.GetClass(), proto->Class, proto->SubClass))
+            return name + ": bows, guns and crossbows are hunters' weapons; they are no use to a " + ClassName(bot.GetClass()) + ".";
         if (!Runtime::Ready(bot))
             return Busy(bot);
         uint16 dest = 0;
@@ -2165,7 +2188,7 @@ private:
             if (proto->InventoryType != INVTYPE_NON_EQUIP && proto->InventoryType != INVTYPE_BAG)
             {
                 std::string line = Quoted(proto->Name1);
-                if (bot.CanUseItem(item) != EQUIP_ERR_OK)
+                if (!Usable(bot, item))
                     line += " (cannot use)";
                 else if (std::string const upgrade = Upgrade(bot, *proto); !upgrade.empty())
                     line += " (" + upgrade + ")";
@@ -2186,6 +2209,404 @@ private:
         text += " Money: " + std::to_string(money / 10000) + " gold, " + std::to_string(money / 100 % 100) + " silver, " +
             std::to_string(money % 100) + " copper.";
         return text;
+    }
+
+    // ---- Vendors (sell, repair) -------------------------------------------------------------------
+
+    static std::string Money(uint64 copper)
+    {
+        std::vector<std::string> parts;
+        if (copper >= 10000)
+            parts.push_back(std::to_string(copper / 10000) + " gold");
+        if (copper / 100 % 100)
+            parts.push_back(std::to_string(copper / 100 % 100) + " silver");
+        if (copper % 100 || parts.empty())
+            parts.push_back(std::to_string(copper % 100) + " copper");
+        return Lookup::List(parts, 3);
+    }
+
+    struct VendorCheck
+    {
+        Player const* bot;
+        uint32 flag;
+        bool operator()(Creature* npc) const
+        {
+            return npc->IsAlive() && npc->HasFlag(UNIT_FIELD_NPC_FLAGS, flag) && !npc->IsHostileTo(bot) && npc->IsVisible() &&
+                bot->IsWithinDistInMap(npc, Act::VendorReach) && npc->GetEntry() != 27914; // not the Ethereal Soul-Trader
+        }
+    };
+
+    static Creature* NearVendor(Player& bot, uint32 flag)
+    {
+        std::list<Creature*> found;
+        VendorCheck check{&bot, flag};
+        Trinity::CreatureListSearcher<VendorCheck> searcher(&bot, found, check);
+        bot.VisitNearbyGridObject(Act::VendorReach, searcher);
+        Creature* best = nullptr;
+        for (Creature* npc : found)
+            if (!best || bot.GetDistance(npc) < bot.GetDistance(best))
+                best = npc;
+        return best;
+    }
+
+    // No vendor within reach: the nearest friendly one on this map from the spawn data, as a hint.
+    static std::string FarVendor(Player& bot, uint32 flag, char const* kind)
+    {
+        FactionTemplateEntry const* mine = bot.GetFactionTemplateEntry();
+        CreatureData const* best = nullptr;
+        CreatureTemplate const* bestNpc = nullptr;
+        float bestDistance = 0.0f;
+        for (auto const& [spawn, data] : sObjectMgr->GetAllCreatureData())
+        {
+            if (data.mapId != bot.GetMapId() || !(data.phaseMask & bot.GetPhaseMask()))
+                continue;
+            CreatureTemplate const* npc = sObjectMgr->GetCreatureTemplate(data.id);
+            if (!npc || !(npc->npcflag & flag) || npc->Entry == 27914)
+                continue;
+            FactionTemplateEntry const* theirs = sFactionTemplateStore.LookupEntry(npc->faction);
+            if (!mine || !theirs || theirs->IsHostileTo(*mine))
+                continue;
+            float const distance = std::hypot(data.posX - bot.GetPositionX(), data.posY - bot.GetPositionY());
+            if (!best || distance < bestDistance)
+            {
+                best = &data;
+                bestNpc = npc;
+                bestDistance = distance;
+            }
+        }
+        std::string text = std::string("Not done: no ") + kind + " within " + std::to_string(int(Act::VendorReach)) +
+            " yards, and you do not wander off alone.";
+        if (!best)
+            return text + " You know of none nearby; ask to be led to one.";
+        std::string where = Lookup::Away(bot.GetPositionX(), bot.GetPositionY(), best->posX, best->posY);
+        float x = best->posX, y = best->posY;
+        uint32 const zone = bot.GetZoneId();
+        sDBCManager.Map2ZoneCoordinates(x, y, zone);
+        if (bestDistance < 1500.0f && x > 0.0f && x < 100.0f && y > 0.0f && y < 100.0f)
+            where += " (" + Lookup::MapPoint(x, y) + ")";
+        return text + " The nearest is " + bestNpc->Name + (bestNpc->SubName.empty() ? "" : " <" + bestNpc->SubName + ">") + ", " +
+            where + ". If they lead you there, you will do it.";
+    }
+
+    static bool QuestItem(ItemTemplate const& proto)
+    {
+        return proto.Class == ITEM_CLASS_QUEST || proto.Bonding == BIND_QUEST || proto.StartQuest;
+    }
+
+    static bool Sellable(Item* item)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        return proto->SellPrice > 0 && !QuestItem(*proto) && proto->Quality != ITEM_QUALITY_HEIRLOOM && !item->IsNotEmptyBag() &&
+            !item->HasFlag(ITEM_FIELD_DYNAMIC_FLAGS, ITEM_FLAG_REFUNDABLE) && !item->IsBroken();
+    }
+
+    // Gear no specialization of the companion would wear from what it has, or that it cannot use (not just
+    // not yet: higher-level gear it could use later stays), and grey items.
+    static std::vector<Item*> Spare(Player& bot)
+    {
+        std::vector<Item*> const carried = Carried(bot);
+        std::vector<Item*> items;
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+            if (Item* item = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                items.push_back(item);
+        for (Item* item : carried)
+            if (item->GetTemplate()->InventoryType != INVTYPE_NON_EQUIP && !item->IsBag() && Usable(bot, item))
+                items.push_back(item);
+        std::set<Item*> kept;
+        for (ClassSpec const& spec : SpecsOf(bot.GetClass()))
+            for (Item* item : BestSet(bot, spec, items).chosen)
+                kept.insert(item);
+        std::vector<Item*> spare;
+        for (Item* item : carried)
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            if (!Sellable(item))
+                continue;
+            bool const gear = (proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR) &&
+                proto->InventoryType != INVTYPE_NON_EQUIP && !item->IsBag();
+            bool const later = gear && bot.CanUseItem(item) == EQUIP_ERR_CANT_EQUIP_LEVEL_I &&
+                !Act::UselessWeapon(bot.GetClass(), proto->Class, proto->SubClass);
+            if (proto->Quality == ITEM_QUALITY_POOR || (gear && !later && !kept.count(item)))
+                spare.push_back(item);
+        }
+        return spare;
+    }
+
+    static uint64 Worth(std::vector<Item*> const& items)
+    {
+        uint64 total = 0;
+        for (Item* item : items)
+            total += uint64(item->GetTemplate()->SellPrice) * item->GetCount();
+        return total;
+    }
+
+    static std::vector<std::string> Names(std::vector<Item*> const& items)
+    {
+        std::vector<std::string> names;
+        for (Item* item : items)
+            names.push_back(Quoted(item->GetTemplate()->Name1) + (item->GetCount() > 1 ? " x" + std::to_string(item->GetCount()) : ""));
+        return names;
+    }
+
+    static uint32 FreeSlots(Player& bot)
+    {
+        uint32 free = 0;
+        for (uint8 i = INVENTORY_SLOT_ITEM_START; i < INVENTORY_SLOT_ITEM_END; ++i)
+            free += bot.GetItemByPos(INVENTORY_SLOT_BAG_0, i) ? 0 : 1;
+        for (uint8 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; ++i)
+            if (Bag* bag = bot.GetBagByPos(i))
+                free += bag->GetFreeSlots();
+        return free;
+    }
+
+    std::string SellAt(Player& owner, Player& bot, std::string const& query, uint64 chat, bool confirmed)
+    {
+        Act::Sell const what = Act::SellWhat(query);
+        std::vector<Item*> items;
+        std::string target;
+        if (what == Act::Sell::Named)
+        {
+            std::vector<std::string> choices;
+            Item* item = Pick(Carried(bot), query, choices);
+            if (!item && choices.size() > 1)
+                return "Which one? In your bags: " + Lookup::List(choices, 4) + ". Ask " + owner.GetName() + " which.";
+            if (!item)
+            {
+                std::vector<Item*> worn;
+                for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+                    if (Item* on = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                        worn.push_back(on);
+                std::vector<std::string> wornChoices;
+                if (Item* on = Pick(worn, query, wornChoices))
+                    return "Not done: you wear " + Quoted(on->GetTemplate()->Name1) + "; you sell only what is in your bags.";
+                return "There is no " + Quoted(query) + " in your bags.";
+            }
+            ItemTemplate const* proto = item->GetTemplate();
+            if (QuestItem(*proto))
+                return "Not done: " + Quoted(proto->Name1) + " is for a quest; it stays.";
+            if (!Sellable(item))
+                return "Not done: no merchant buys " + Quoted(proto->Name1) + ".";
+            items.push_back(item);
+            target = Lookup::Key(proto->Name1);
+        }
+        else
+        {
+            items = what == Act::Sell::Junk ? std::vector<Item*>{} : Spare(bot);
+            if (what == Act::Sell::Junk)
+                for (Item* item : Carried(bot))
+                    if (item->GetTemplate()->Quality == ITEM_QUALITY_POOR && Sellable(item))
+                        items.push_back(item);
+            target = what == Act::Sell::Junk ? "junk" : "spare";
+            if (items.empty())
+                return what == Act::Sell::Junk ? "Nothing to do: you carry no junk. To sell other things, say which, or sell your "
+                    "spare gear." : "Nothing to do: everything you carry is gear you would wear, gear for later, or not sellable.";
+        }
+        bool const allJunk = std::all_of(items.begin(), items.end(),
+            [](Item* item) { return item->GetTemplate()->Quality == ITEM_QUALITY_POOR; });
+        if (!Runtime::Ready(bot) || !owner.IsAlive())
+            return Busy(bot);
+        Creature* vendor = NearVendor(bot, UNIT_NPC_FLAG_VENDOR);
+        if (!vendor)
+            return FarVendor(bot, UNIT_NPC_FLAG_VENDOR, "merchant");
+        if (!allJunk)
+        {
+            auto const asked = Asks.find(bot.GetGUID().GetCounter());
+            if (!confirmed || !Act::Confirms(asked == Asks.end() ? std::nullopt : std::optional<Act::Asked>(asked->second), "sell",
+                target, chat, SteadyMs()))
+                return AskFirst(owner, bot, "sell", target, chat, "selling " + Lookup::List(Names(items), 8) + " to " + vendor->GetName() +
+                    " brings " + Money(Worth(items)) + "; a merchant buys things back only for a short while.", "sell " +
+                    (target == "spare" ? std::string("spare") : Quoted(items.front()->GetTemplate()->Name1)));
+        }
+        Asks.erase(bot.GetGUID().GetCounter());
+        Errand errand;
+        errand.owner = owner.GetGUID();
+        errand.vendor = vendor->GetGUID();
+        errand.vendorName = vendor->GetName();
+        for (Item* item : items)
+            errand.items.push_back(item->GetGUID());
+        return Begin(owner, bot, *vendor, std::move(errand), "sell " + Lookup::List(Names(items), 8) + " (worth " + Money(Worth(items)) + ")");
+    }
+
+    std::string RepairAt(Player& owner, Player& bot)
+    {
+        bool worn = false;
+        for (uint8 i = EQUIPMENT_SLOT_START; i < INVENTORY_SLOT_ITEM_END && !worn; ++i)
+            if (Item* item = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, i))
+                worn = item->GetUInt32Value(ITEM_FIELD_MAX_DURABILITY) &&
+                    item->GetUInt32Value(ITEM_FIELD_DURABILITY) < item->GetUInt32Value(ITEM_FIELD_MAX_DURABILITY);
+        if (!worn)
+            return "Nothing to do: none of your gear is damaged.";
+        if (!Runtime::Ready(bot) || !owner.IsAlive())
+            return Busy(bot);
+        Creature* vendor = NearVendor(bot, UNIT_NPC_FLAG_REPAIR);
+        if (!vendor)
+            return FarVendor(bot, UNIT_NPC_FLAG_REPAIR, "smith who repairs");
+        Errand errand;
+        errand.owner = owner.GetGUID();
+        errand.vendor = vendor->GetGUID();
+        errand.vendorName = vendor->GetName();
+        errand.repair = true;
+        return Begin(owner, bot, *vendor, std::move(errand), "repair your gear with your own money (you have " + Money(bot.GetMoney()) + ")");
+    }
+
+    struct Errand
+    {
+        ObjectGuid owner;
+        ObjectGuid vendor;
+        std::string vendorName;
+        bool repair = false;
+        std::vector<ObjectGuid> items;
+        bool restoreFollow = false;
+        int64 started = 0;
+        int64 moved = 0;
+        bool finished = false;
+        std::string report; // told once the chat answer about the errand is out
+    };
+
+    // Walk to the vendor (or act at once when already there); the companion tells its owner how it went.
+    std::string Begin(Player& owner, Player& bot, Creature& vendor, Errand errand, std::string const& what)
+    {
+        uint32 const id = bot.GetGUID().GetCounter();
+        if (bot.GetNPCIfCanInteractWith(vendor.GetGUID(), errand.repair ? UNIT_NPC_FLAG_REPAIR : UNIT_NPC_FLAG_VENDOR))
+        {
+            std::string const done = Finish(bot, errand);
+            return done;
+        }
+        auto* ai = GET_PLAYERBOT_AI(&bot);
+        if (!ai || ai->GetMaster() != &owner)
+            return "Not done: you are not following " + owner.GetName() + " right now.";
+        errand.restoreFollow = ai->HasStrategy("follow", BOT_STATE_NON_COMBAT);
+        if (errand.restoreFollow)
+            ai->ChangeStrategy("-follow", BOT_STATE_NON_COMBAT);
+        errand.started = errand.moved = SteadyMs();
+        int const yards = int(bot.GetDistance(&vendor) + 0.5f);
+        std::string const name = errand.vendorName;
+        Errands[id] = std::move(errand);
+        Walk(bot, vendor);
+        return "Under way: you are walking to " + name + " (" + std::to_string(yards) + " yards) to " + what +
+            ". It is not done yet; you will tell " + owner.GetName() + " when it is. Do not say it is done.";
+    }
+
+    static void Walk(Player& bot, Creature& vendor)
+    {
+        float x, y, z;
+        vendor.GetContactPoint(&bot, x, y, z, 1.5f);
+        bot.GetMotionMaster()->MovePoint(0, x, y, z);
+    }
+
+    // At the vendor: sell or repair. Returns what happened.
+    std::string Finish(Player& bot, Errand const& errand)
+    {
+        Creature* vendor = bot.GetNPCIfCanInteractWith(errand.vendor, errand.repair ? UNIT_NPC_FLAG_REPAIR : UNIT_NPC_FLAG_VENDOR);
+        if (!vendor)
+            return "Not done: " + errand.vendorName + " would not deal with you.";
+        bot.SetFacingToObject(vendor);
+        if (errand.repair)
+        {
+            uint64 const before = bot.GetMoney();
+            bot.DurabilityRepairAll(true, bot.GetReputationPriceDiscount(vendor), false);
+            uint64 const paid = before - bot.GetMoney();
+            bool left = false;
+            for (uint8 i = EQUIPMENT_SLOT_START; i < INVENTORY_SLOT_ITEM_END && !left; ++i)
+                if (Item* item = bot.GetItemByPos(INVENTORY_SLOT_BAG_0, i))
+                    left = item->GetUInt32Value(ITEM_FIELD_DURABILITY) < item->GetUInt32Value(ITEM_FIELD_MAX_DURABILITY);
+            bot.SaveToDB(false);
+            if (!paid)
+                return "Not done: you could not pay " + errand.vendorName + " for any repairs (you have " + Money(before) + ").";
+            return "Done: " + errand.vendorName + " repaired your gear for " + Money(paid) + (left ? ", but you could not pay for all of it" : "") +
+                ". You have " + Money(bot.GetMoney()) + " left.";
+        }
+        std::vector<std::string> sold;
+        uint64 earned = 0;
+        for (ObjectGuid const guid : errand.items)
+        {
+            Item* item = bot.GetItemByGuid(guid);
+            if (!item || !Sellable(item) || (item->GetBagSlot() == INVENTORY_SLOT_BAG_0 && item->GetSlot() < EQUIPMENT_SLOT_END))
+                continue;
+            ItemTemplate const* proto = item->GetTemplate();
+            uint32 const count = item->GetCount();
+            uint64 const money = uint64(proto->SellPrice) * count;
+            sold.push_back(Quoted(proto->Name1) + (count > 1 ? " x" + std::to_string(count) : ""));
+            bot.ItemRemovedQuestCheck(item->GetEntry(), count);
+            bot.RemoveItem(item->GetBagSlot(), item->GetSlot(), true);
+            item->RemoveFromUpdateQueueOf(&bot);
+            bot.AddItemToBuyBackSlot(item);
+            bot.ModifyMoney(int64(money));
+            earned += money;
+        }
+        bot.SaveToDB(false);
+        if (sold.empty())
+            return "Not done: those things were no longer in your bags.";
+        return "Done: sold " + Lookup::List(sold, 8) + " to " + errand.vendorName + " for " + Money(earned) + ". " +
+            std::to_string(FreeSlots(bot)) + " bag slots free now.";
+    }
+
+    // World thread, every update: errands walk on, finish at the vendor, or give up.
+    void RunErrands()
+    {
+        if (Errands.empty())
+            return;
+        int64 const now = SteadyMs();
+        for (auto it = Errands.begin(); it != Errands.end(); )
+        {
+            Errand& errand = it->second;
+            Player* owner = ObjectAccessor::FindConnectedPlayer(errand.owner);
+            if (errand.finished)
+            {
+                // A short walk ends before the companion has said it is going; tell after that.
+                if (now - errand.started < Act::ReportMs)
+                {
+                    ++it;
+                    continue;
+                }
+                Player* bot = owner ? ObjectAccessor::FindConnectedPlayer(ObjectGuid(HighGuid::Player, it->first)) : nullptr;
+                if (bot && bot->IsInWorld() && owner->IsInWorld())
+                    bot->Whisper(errand.report, LANG_UNIVERSAL, owner);
+                it = Errands.erase(it);
+                continue;
+            }
+            Player* bot = owner ? ObjectAccessor::FindConnectedPlayer(ObjectGuid(HighGuid::Player, it->first)) : nullptr;
+            auto* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+            bool const ours = ai && ai->GetMaster() == owner;
+            std::string result;
+            Creature* vendor = ours && bot->IsInWorld() ? ObjectAccessor::GetCreature(*bot, errand.vendor) : nullptr;
+            if (!ours || !bot->IsInWorld())
+                result = "";
+            else if (!bot->IsAlive() || bot->IsInCombat())
+                result = "I had to stop on the way to " + errand.vendorName + "; nothing was " + (errand.repair ? "repaired." : "sold.");
+            else if (!vendor || !vendor->IsAlive() || !bot->IsWithinDistInMap(vendor, Act::VendorReach + 20.0f))
+                result = "I lost sight of " + errand.vendorName + "; nothing was " + (errand.repair ? "repaired." : "sold.");
+            else if (bot->GetNPCIfCanInteractWith(errand.vendor, errand.repair ? UNIT_NPC_FLAG_REPAIR : UNIT_NPC_FLAG_VENDOR))
+                result = Finish(*bot, errand);
+            else if (now - errand.started > Act::ErrandMs)
+                result = "I could not reach " + errand.vendorName + "; nothing was " + (errand.repair ? "repaired." : "sold.");
+            else
+            {
+                if (!bot->isMoving() && now - errand.moved > 1000)
+                {
+                    errand.moved = now;
+                    Walk(*bot, *vendor);
+                }
+                ++it;
+                continue;
+            }
+            if (ours && errand.restoreFollow && !ai->HasStrategy("follow", BOT_STATE_NON_COMBAT))
+                ai->ChangeStrategy("+follow", BOT_STATE_NON_COMBAT);
+            if (ours && !result.empty())
+            {
+                TC_LOG_INFO("server.legends", "Companion errand for owner %u: %s", owner->GetGUID().GetCounter(), result.c_str());
+                // The world's own words, plain: "Done: sold ..." becomes "Sold ...".
+                std::string said = result.compare(0, 6, "Done: ") == 0 ? result.substr(6) : result.compare(0, 10, "Not done: ") == 0 ?
+                    result.substr(10) : result;
+                if (!said.empty())
+                    said[0] = char(std::toupper(static_cast<unsigned char>(said[0])));
+                errand.report = said.size() > 250 ? said.substr(0, 247) + "..." : said;
+                errand.finished = true;
+                ++it;
+                continue;
+            }
+            it = Errands.erase(it);
+        }
     }
 
     void Gear(Job& job, Player& owner)
@@ -2284,6 +2705,7 @@ private:
     bool Enabled = false;
     bool Acting = false;
     std::map<uint32, Act::Asked> Asks; // per companion: what it asked its owner to confirm
+    std::map<uint32, Errand> Errands;  // per companion: a walk to a vendor in progress
     bool Polling = false;
     Clock::time_point NextPoll{};
     QueryCallbackProcessor Queries;

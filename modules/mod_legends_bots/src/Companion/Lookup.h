@@ -22,7 +22,7 @@ namespace LegendsBots::Companion::Lookup
 {
 // Bags to Unequip are actions on the companion itself (Act.h), on their own switch.
 enum class Ask : uint8_t { Spell, Item, Npc, Quest, Zone, MyQuests, Next, MyGear, Me, Specs, Bags, Respec, RespecConfirmed, Equip,
-    EquipConfirmed, Unequip };
+    EquipConfirmed, Unequip, Sell, SellConfirmed, Repair };
 
 // The words the bridge sends in `kind`.
 inline std::optional<Ask> ParseAsk(std::string_view kind)
@@ -30,14 +30,15 @@ inline std::optional<Ask> ParseAsk(std::string_view kind)
     static constexpr std::pair<std::string_view, Ask> kinds[] = {{"spell", Ask::Spell}, {"item", Ask::Item},
         {"npc", Ask::Npc}, {"quest", Ask::Quest}, {"zone", Ask::Zone}, {"my_quests", Ask::MyQuests},
         {"next", Ask::Next}, {"my_gear", Ask::MyGear}, {"me", Ask::Me}, {"specs", Ask::Specs}, {"bags", Ask::Bags}, {"respec", Ask::Respec},
-        {"respec_ok", Ask::RespecConfirmed}, {"equip", Ask::Equip}, {"equip_ok", Ask::EquipConfirmed}, {"unequip", Ask::Unequip}};
+        {"respec_ok", Ask::RespecConfirmed}, {"equip", Ask::Equip}, {"equip_ok", Ask::EquipConfirmed}, {"unequip", Ask::Unequip},
+        {"sell", Ask::Sell}, {"sell_ok", Ask::SellConfirmed}, {"repair", Ask::Repair}};
     for (auto const& [word, ask] : kinds)
         if (kind == word)
             return ask;
     return std::nullopt;
 }
 
-inline bool NeedsName(Ask ask) { return ask <= Ask::Zone || ask >= Ask::Respec; }
+inline bool NeedsName(Ask ask) { return ask <= Ask::Zone || (ask >= Ask::Respec && ask <= Ask::Unequip); }
 
 inline bool IsAction(Ask ask) { return ask >= Ask::Bags; }
 

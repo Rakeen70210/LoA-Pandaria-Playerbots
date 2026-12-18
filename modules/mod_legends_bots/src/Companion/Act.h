@@ -131,6 +131,51 @@ inline int SlotWord(std::string_view query)
     return -1;
 }
 
+// Bows, guns and crossbows (weapon subclasses 2, 3, 18) are hunters' weapons in Mists of Pandaria; the
+// core still lets warriors and rogues equip them from old weapon skills, but they are of no use to them.
+inline bool HunterWeapon(unsigned itemClass, unsigned subClass)
+{
+    return itemClass == 2 && (subClass == 2 || subClass == 3 || subClass == 18);
+}
+
+inline bool UselessWeapon(unsigned playerClass, unsigned itemClass, unsigned subClass)
+{
+    return playerClass != 3 && HunterWeapon(itemClass, subClass);
+}
+
+// What to sell: junk (grey items), spare gear (also junk; gear no specialization of the companion
+// would wear, or cannot use), or the item named. Repairs and sales happen only at a vendor close by.
+enum class Sell { Junk, Spare, Named };
+
+inline Sell SellWhat(std::string_view query)
+{
+    std::string text;
+    for (auto const& word : Lookup::Words(query))
+        if (word != "the" && word != "your" && word != "my" && word != "all" && word != "of" && word != "stuff" && word != "items" &&
+            word != "things" && word != "sell" && word != "that")
+            text += (text.empty() ? "" : " ") + word;
+    static constexpr std::string_view junk[] = {"", "junk", "gray", "grey", "grays", "greys", "trash", "vendor trash", "rubbish",
+        "poor", "gray junk", "grey junk"};
+    for (auto const word : junk)
+        if (text == word)
+            return Sell::Junk;
+    if (text == "gear" || text == "bags" || text == "clean up" || text == "clean up bags" || text == "old gear")
+        return Sell::Spare;
+    for (auto const& word : Lookup::Words(text))
+        for (std::string_view const spare : {"spare", "spares", "extra", "extras", "unneeded", "unused", "everything", "need",
+            "needed", "useless"})
+            if (word == spare)
+                return Sell::Spare;
+    return Sell::Named;
+}
+
+// Within this many yards a companion walks to a vendor to sell or repair.
+constexpr float VendorReach = 40.0f;
+// An errand to a vendor gives up after this long.
+constexpr int64_t ErrandMs = 20000;
+// The companion tells how an errand went no sooner than this after it set out (after its chat answer).
+constexpr int64_t ReportMs = 7000;
+
 // Why an item cannot be worn, from the core's InventoryResult (Item.h), as the companion says it.
 inline std::string EquipReason(unsigned code, unsigned requiredLevel = 0)
 {

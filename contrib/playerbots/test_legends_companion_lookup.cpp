@@ -16,6 +16,12 @@ int main()
     assert(L::ParseAsk("spell") == L::Ask::Spell);
     assert(L::ParseAsk("my_gear") == L::Ask::MyGear);
     assert(L::ParseAsk("me") == L::Ask::Me && !L::NeedsName(L::Ask::Me) && L::ValidQuery(L::Ask::Me, ""));
+    assert(A::SellWhat("junk") == A::Sell::Junk && A::SellWhat("the grey stuff") == A::Sell::Junk && A::SellWhat("") == A::Sell::Junk);
+    assert(A::SellWhat("spare gear") == A::Sell::Spare && A::SellWhat("everything you don't need") == A::Sell::Spare);
+    assert(A::SellWhat("Worn Battleaxe") == A::Sell::Named && A::SellWhat("linen cloth") == A::Sell::Named);
+    assert(A::UselessWeapon(1, 2, 2) && !A::UselessWeapon(3, 2, 2) && !A::UselessWeapon(1, 2, 1) && !A::UselessWeapon(1, 4, 2));
+    assert(L::ParseAsk("sell") == L::Ask::Sell && L::IsAction(L::Ask::Sell) && L::IsAction(L::Ask::SellConfirmed) && L::IsAction(L::Ask::Repair));
+    assert(L::ValidQuery(L::Ask::Sell, "") && L::ValidQuery(L::Ask::Repair, "") && L::ValidQuery(L::Ask::SellConfirmed, "spare"));
     assert(L::ParseAsk("specs") == L::Ask::Specs && !L::NeedsName(L::Ask::Specs) && !L::IsAction(L::Ask::Specs) && L::ValidQuery(L::Ask::Specs, ""));
     assert(!L::ParseAsk("SPELL"));
     assert(!L::ParseAsk("drop table"));
