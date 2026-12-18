@@ -127,6 +127,31 @@ inline bool ActionRequest(std::string_view text)
     return first == "equip" || first == "unequip" || first == "respec";
 }
 
+// "go to a vendor and sell the junk", "help me clean up my bags": a sentence that only starts with a
+// one-word playerbots command whose sense is open ("go", "help", "talk", "who", "repair"). Four or more
+// words with an everyday small word after the first. Orders that mean the same as a sentence ("stay here
+// until I come back", "follow me to the inn") and commands taking a name ("cast mark of the wild") stay
+// commands.
+inline bool Sentence(std::string_view text)
+{
+    std::vector<std::string> const words = Words(Trim(text));
+    if (words.size() < 4)
+        return false;
+    std::string const first = Bare(words[0]);
+    if (first != "go" && first != "help" && first != "talk" && first != "who" && first != "repair")
+        return false;
+    static char const* const small[] = {"to", "the", "a", "an", "and", "some", "stuff", "please", "your", "me", "it", "them",
+        "that", "this", "for", "up", "can", "could", "would", "i", "we", "you", "our", "us", "my", "of", "out", "all", "with"};
+    for (std::size_t i = 1; i < words.size(); ++i)
+    {
+        std::string const word = Bare(words[i]);
+        for (char const* each : small)
+            if (word == each)
+                return true;
+    }
+    return false;
+}
+
 // Would playerbots (PlayerbotAI::HandleCommand, ExternalEventHelper::ParseChatCommand)
 // run this line from the bot's master as a command? `trigger(name)` answers for a
 // lower-case chat trigger name. Only the master's lines can be commands for a
@@ -177,7 +202,8 @@ bool IsCommand(std::string_view text, std::string_view prefix, std::string_view 
         if (found == std::string::npos || !found)
             break;
         if (trigger(lower.substr(0, found)))
-            return true;
+            // A one-word command at the start of a sentence: the sentence is meant for the companion.
+            return lower.find(' ') != found || !Sentence(text);
         i = found - 1;
     }
     return false;

@@ -15,7 +15,7 @@ using namespace std::chrono_literals;
 namespace
 {
 std::set<std::string> const Triggers = {"who", "follow", "stay", "co", "nc", "help", "attack", "tell", "talents",
-    "move from group", "max dps", "summon", "release", "rti"};
+    "move from group", "max dps", "summon", "release", "rti", "go", "cast", "s", "use", "repair"};
 
 bool Command(std::string const& text, std::string const& prefix = "", std::string const& separator = "\\\\")
 {
@@ -66,6 +66,15 @@ int main()
     assert(Command("!follow", "!"));
     assert(Command("!how are you?", "!"));
     assert(!Command("follow", "!"));
+    // Sentences that only start with a one-word command are for the companion.
+    assert(!Command("go to a vendor and sell stuff to clean up bag space"));
+    assert(!Command("help me clean up my bags"));
+    assert(Command("follow me to the inn please") && Command("stay here until I come back"));
+    assert(!Command("repair your gear at the smith"));
+    assert(Command("go 45,60") && Command("go Innkeeper Farley") && Command("follow me please") && Command("s gray"));
+    assert(Command("cast mark of the wild") && Command("use the hearthstone now") && Command("attack my target"));
+    assert(Command("move from group to the left") && Command("s all the gray junk"));
+    assert(T::Sentence("go to the inn now") && !T::Sentence("go to inn") && !T::Sentence("cast mark of the wild"));
     assert(T::Question("are you ok?"));
     assert(!T::Question("ok?"));
     assert(!T::Question("are you ok"));
