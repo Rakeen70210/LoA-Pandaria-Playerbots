@@ -20,6 +20,11 @@ bool SfkWorgenSpiritTrigger::IsActive()
     return CataSfk::WorgenSpiritFocus(botAI, bot) != nullptr;
 }
 
+bool SfkSpectreVictimTrigger::IsActive()
+{
+    return CataSfk::SpectreVictim(botAI, bot) != nullptr;
+}
+
 bool SfkWorgenChannelTrigger::IsActive()
 {
     return CataSfk::WorgenInterruptTarget(botAI, bot) != nullptr;

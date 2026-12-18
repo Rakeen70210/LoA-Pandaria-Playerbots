@@ -93,6 +93,7 @@ constexpr float BARRAGE_CONE_RANGE        = 62.0f;  // 93564: 60 yd
 constexpr float FLEE_MARGIN               = 1.5f;
 constexpr float SCAN_RANGE                = 40.0f;
 constexpr float FOCUS_RANGE               = 40.0f;
+constexpr float SPECTRE_SAVE_PCT          = 60.0f;
 constexpr float INTERRUPT_SCAN            = 35.0f;
 constexpr float KEEP_MOVING_STEP          = 8.0f;   // ~1.1 s of running, so the bot is moving on most 1 s Coagulant ticks
 // The cauldron spells reach 100 yd here (93617 / 93689 radius 12, SpellMgr.cpp:4413-4422); Walden's room is ~45 yd across.
@@ -134,9 +135,18 @@ bool IsClassInterrupt(std::string const& spellName);
 // Baron Ashbury: interrupt his Pain and Suffering channel (Wowpedia heroic: "should be interrupted or dispelled").
 Unit* AshburyInterruptTarget(PlayerbotAI* botAI, Player* bot);
 
-// Baron Silverlaine: damage dealers kill the summoned Worgen spirits (Rethilgore first: Soul Drain heals twice what it
-// drains; then Odo, Razorclaw, Nandos and his Lupine Spectres) before Silverlaine (Wowpedia: "killed before resuming DPS").
+// Baron Silverlaine: damage dealers kill the summoned Worgen spirits before Silverlaine (Wowpedia: "killed before
+// resuming DPS"): Nandos's Lupine Spectres first, then Rethilgore (Soul Drain heals twice what it drains), Odo, Razorclaw
+// and Nandos. The three spectres come at once when Nandos engages and die to two Frostbolts each, but on Normal each hits
+// for about 450 (creature_template_difficulty DamageModifier 32.5; Silverlaine himself hits for about 50): staging (lane
+// sfk, Dec 16), level 23, they killed the 1,731-health tank two seconds after they came while the mages shot Nandos, and
+// every run in which Nandos came wiped (3 of 3).
 Unit* WorgenSpiritFocus(PlayerbotAI* botAI, Player* bot);
+
+// Baron Silverlaine: the party member below SPECTRE_SAVE_PCT health that Lupine Spectres are hitting (the lowest), for a
+// paladin that can cast Lay on Hands on it; nullptr otherwise. The class strategy saves it for critical health, which a
+// tank under three spectres skips: 94% to 53% in one round of swings, dead in the next.
+Player* SpectreVictim(PlayerbotAI* botAI, Player* bot);
 
 // Baron Silverlaine: interrupt Rethilgore's Soul Drain (immobilises, heals him twice the drain) and Odo's Blinding
 // Shadows.

@@ -364,11 +364,11 @@ void TestWings(RouteRow const& good, SegmentRow const& path, std::vector<PointRo
 
 void TestRouteRows()
 {
-    // The shipped rows: five clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
-    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Deadmines (Normal) and Stormwind Stockade (Normal),
-    // as accepted on staging.
+    // The shipped rows: seven clean routes, the whole of Utgarde Keep (Normal) and of Ragefire Chasm
+    // (Normal), Blackfathom Deeps (Normal) to Aku'mai, and the whole Deadmines (Normal), Shadowfang Keep (Normal),
+    // Stormwind Stockade (Normal) and Gnomeregan (Normal), as accepted on staging.
     Assembly const shipped = ShippedRoutes();
-    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 5);
+    assert(shipped.problems.empty() && shipped.disabled.empty() && shipped.routes.size() == 7);
     Route const& uk = shipped.routes.front();
     assert(uk.id == 1 && uk.map == 574 && uk.difficulty == 1 && uk.minLevel == 68 && uk.segments.size() == 17);
     assert(uk.name == "Utgarde Keep (Normal)" && CompletesDungeon(uk));
@@ -431,9 +431,31 @@ void TestRouteRows()
         if (segment.kind == SegmentKind::Boss)
             bosses.push_back(segment.boss);
     assert((bosses == std::vector<uint32_t>{47162, 47297, 43778, 47626, 47739}));
+    // Shadowfang Keep: Baron Silverlaine's dining hall must be cleared, with the tank holding its ground, before
+    // Silverlaine, whose party spot is in the cleared hall; the bosses are fought by their death (no instance data).
+    Route const& sfk = shipped.routes[4];
+    assert(sfk.id == 6 && sfk.map == 33 && sfk.difficulty == 1 && sfk.minLevel == 23 && sfk.segments.size() == 14);
+    assert(sfk.name == "Shadowfang Keep (Normal)" && CompletesDungeon(sfk));
+    for (size_t k = 0; k < sfk.segments.size(); ++k)
+    {
+        assert(sfk.segments[k].clear == (k == 4));
+        assert(sfk.segments[k].hold == (k == 4));
+    }
+    Segment const& hall = sfk.segments[4];
+    assert(hall.name == "Baron Silverlaine's dining hall" && hall.corridor == 30.0f);
+    assert((hall.entries == std::vector<uint32_t>{3875, 47231}) && (hall.avoid == std::vector<uint32_t>{3887}));
+    assert(sfk.segments[5].boss == 3887 && Distance(hall.anchors.back(), sfk.segments[5].partySpot) < 0.01f);
+    bosses.clear();
+    for (Segment const& segment : sfk.segments)
+        if (segment.kind == SegmentKind::Boss)
+        {
+            bosses.push_back(segment.boss);
+            assert(segment.encounterData == 0);
+        }
+    assert((bosses == std::vector<uint32_t>{46962, 3887, 4278, 46963, 46964}));
     // The Stockade: the north cells and Hogger's room must be cleared before Hogger; Hogger, Lord Overheat and Randolph
     // Moloch are fought by the boss's death (no instance data).
-    Route const& stocks = shipped.routes[4];
+    Route const& stocks = shipped.routes[5];
     assert(stocks.id == 7 && stocks.map == 34 && stocks.difficulty == 1 && stocks.minLevel == 27 && stocks.segments.size() == 8);
     assert(stocks.name == "Stormwind Stockade (Normal)" && CompletesDungeon(stocks));
     assert(!stocks.segments[0].clear && stocks.segments[1].clear && stocks.segments[2].clear && stocks.segments[2].name == "Hogger's room");
@@ -446,6 +468,26 @@ void TestRouteRows()
             assert(segment.encounterData == 0);
         }
     assert((bosses == std::vector<uint32_t>{46254, 46264, 46383}));
+    // Gnomeregan: four bosses fought by their death (the instance script keeps no boss data), and the tank opens the
+    // Final Chamber door (a quick-open lock any player clicks) before Mekgineer Thermaplugg. Grubbis is not on it.
+    Route const& gnomeregan = shipped.routes[6];
+    assert(gnomeregan.id == 8 && gnomeregan.map == 90 && gnomeregan.difficulty == 1 && gnomeregan.minLevel == 28 &&
+        gnomeregan.segments.size() == 14);
+    assert(gnomeregan.name == "Gnomeregan (Normal)" && CompletesDungeon(gnomeregan));
+    Segment const& finalChamber = gnomeregan.segments[12];
+    assert(finalChamber.kind == SegmentKind::Interact && finalChamber.object == 142207 && finalChamber.door == 142207 &&
+        finalChamber.timeout == 40);
+    bosses.clear();
+    for (Segment const& segment : gnomeregan.segments)
+    {
+        assert(!segment.clear && !segment.hold && segment.minPull == 0.0f);
+        if (segment.kind == SegmentKind::Boss)
+        {
+            bosses.push_back(segment.boss);
+            assert(segment.encounterData == 0);
+        }
+    }
+    assert((bosses == std::vector<uint32_t>{7079, 6235, 6229, 7800}));
     assert(Defeated(keleseth.name) == "Prince Keleseth is defeated.");
     assert(Defeated(twins.name) == "Skarvald the Constructor and Dalronn the Controller are defeated.");
 

@@ -21,6 +21,7 @@ public:
         creators["sfk interrupt pain and suffering"] = &CataDungeonSfkActionContext::sfk_interrupt_pain_and_suffering;
         creators["sfk kill worgen spirit"] = &CataDungeonSfkActionContext::sfk_kill_worgen_spirit;
         creators["sfk interrupt worgen"] = &CataDungeonSfkActionContext::sfk_interrupt_worgen;
+        creators["sfk spectre lay on hands"] = &CataDungeonSfkActionContext::sfk_spectre_lay_on_hands;
         creators["sfk leave desecration"] = &CataDungeonSfkActionContext::sfk_leave_desecration;
         creators["sfk interrupt empowerment"] = &CataDungeonSfkActionContext::sfk_interrupt_empowerment;
         creators["sfk leave shield cone"] = &CataDungeonSfkActionContext::sfk_leave_shield_cone;
@@ -36,6 +37,7 @@ private:
     static Action* sfk_interrupt_pain_and_suffering(PlayerbotAI* botAI) { return new SfkInterruptPainAndSufferingAction(botAI); }
     static Action* sfk_kill_worgen_spirit(PlayerbotAI* botAI) { return new SfkKillWorgenSpiritAction(botAI); }
     static Action* sfk_interrupt_worgen(PlayerbotAI* botAI) { return new SfkInterruptWorgenAction(botAI); }
+    static Action* sfk_spectre_lay_on_hands(PlayerbotAI* botAI) { return new SfkSpectreLayOnHandsAction(botAI); }
     static Action* sfk_leave_desecration(PlayerbotAI* botAI) { return new SfkLeaveDesecrationAction(botAI); }
     static Action* sfk_interrupt_empowerment(PlayerbotAI* botAI) { return new SfkInterruptEmpowermentAction(botAI); }
     static Action* sfk_leave_shield_cone(PlayerbotAI* botAI) { return new SfkLeaveShieldConeAction(botAI); }
