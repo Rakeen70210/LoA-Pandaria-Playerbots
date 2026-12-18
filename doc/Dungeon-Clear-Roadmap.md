@@ -204,6 +204,23 @@ Progress (Dec 16, morning): the Deadmines is on live (not yet run in a client).
 - **Staging runs on that exact binary.** Startup: 35 features, 0 failed; "Dungeon Clear routes: 5 loaded, 0 switched off, 0 refused". Utgarde Keep at 72: dungeon complete, 35 pulls, 6 unplanned fights, no deaths. The Deadmines at 18: dungeon complete, 26 pulls, 13 unplanned fights, no deaths, about 27.5 minutes. No Stockade run on this binary; its north-cell stall (above) is unchanged.
 - **Live: deployed Dec 16, 09:51 MST**, with no human player online. The live `LegendsBots.DungeonClear.Routes` is now `"574:1, 389:1, 48:1, 34:1, 36:1"`, and the route tables gained route 5 and the `hold` column (Ironclad Cove, the only held section). The log read "Module content: 35 features, 3 changed, 0 failed" and "Dungeon Clear routes: 5 loaded, 0 switched off, 0 refused". The companion tables were unchanged. The first attempt rolled back automatically and the previous binary came back up. The deploy script expected one changed feature, but when DungeonRoutes changes, ModuleContent also re-applies the module's later features (CompanionRole and CompanionChat, which only create missing tables). The script was corrected and the second attempt passed.
 
+Progress (Dec 16-17): Gnomeregan clears three times in a row at level 28 (staging only, not on live).
+- **Route 8, Gnomeregan (Normal), front entrance to Mekgineer Thermaplugg.** It runs through the Hall of Gears (the upper ring, the ramp past the Clean Zone, the floor), Viscous Fallout, the west tunnel and the Engineering Labs ring, Electrocutioner 6000 on the central platform, the workshop and the Launch Bay, Crowd Pummeler 9-60, then back across the Engineering Labs floor and down the Dark Iron tunnel to the Final Chamber door and Thermaplugg. It has 14 sections and about 2,900 yards of walking.
+  - The Final Chamber door is closed until someone clicks it. Its lock needs no key and no skill, so the tank opens it (an `interact` section, as with the Deadmines' Defias Cannon).
+  - Grubbis is not on the route. He is summoned only by Blastmaster Emi Shortfuse's escort, which Dungeon Clear does not run, and he is optional. The route still ends with "dungeon complete", because Thermaplugg is the last boss.
+  - The instance script keeps no boss data, so each boss's death counts.
+  - Thermaplugg's buttons are not used.
+- **Survey.** The navmesh tiles generated on Dec 11 join every boss to the entrance. The pull lists were drafted offline, from the creature spawns within 26 yards of each leg's navmesh path (the same path build the server uses). The friendly Mecha-Marines, Holdouts and gnome vendors are excluded. `dungeon_route_tool.py check` on staging: all legs walk.
+- **Runs.** Level 28 (the dungeon-finder target; range 24-34), quest gear with an average item level of about 28. All runs were on `worldserver-dmlive1`, the Dec 16 live build, with no engine change. The route rows came from the lane's `install.sql`.
+  - gn28-1: dungeon complete, 39 planned pulls, 11 unplanned fights, no deaths, 35.4 minutes. The lowest health of any member in a fight was 61%.
+  - gn28-2: dungeon complete with no deaths (41 pulls), but the host was suspended for almost two hours in the middle of it, so it is not counted.
+  - gn28-3: dungeon complete, 39 pulls, 13 unplanned fights, no deaths, 35.1 minutes, lowest health 56%.
+  - gn28-4 (after a host reboot): dungeon complete, 42 pulls, 8 unplanned fights, no deaths, 36.3 minutes, lowest health 50%.
+  - So the gate is met at the target level: three clean runs in a row, with no pauses.
+- **Left alone.** Every run left the same units alone: one Leprous Defender on the way to the Launch Bay, and in the Dark Iron tunnel two Arcane Nullifier X-21, four Dark Iron Agents, a Mobile Alert System and a Dark Iron Land Mine. In two of the four runs the Dark Iron Ambassador (a rare) was left alone too.
+- **Closest call.** In gn28-2, right after the host woke up, a mage fell to 13% health in a fight with an Arcane Nullifier X-21 (which casts Reflection Field and Mass Nullify). The cause was not looked into.
+- **Shipped switched off.** Route 8 is in the DungeonRoutes `install.sql` with minimum level 28. It runs only where `90:1` is added to `LegendsBots.DungeonClear.Routes`. Nothing changed on live.
+
 1. **Finish Utgarde Keep (Normal).** Add Skarvald and Dalronn, then Ingvar and the final doors. This proves a route can run a whole dungeon to completion: the session ends when the last boss's instance state reads done, and status reports "dungeon complete".
 2. **A fair bar for level and gear.** Re-run Utgarde Keep with a party at the dungeon's recommended level in quest-level gear (green and blue items), not tier 6. Every later dungeon is accepted at its own level, in level-appropriate gear. Without this, a passing run says nothing about real players.
 3. **Pulls that work at any level.** The tank currently opens with Heroic Throw, which a level-15 warrior does not have. Pick the opener by what the tank's class and level actually has:
@@ -349,7 +366,7 @@ Steps:
 | 4 | Shadowfang Keep | 16–26 | 33 | 5 | cata-sfk | A | Cata revamp |
 | 5 | Blackfathom Deeps | 20–30 | 48 | 7 | none | B | Aku'mai gate opens after lighting the braziers; navmesh: Lady Sarevess and Old Serra'kis not connected, pool floors are islands. **Route on live since Dec 14 (no in-client run yet); three staging clears in a row at level 24**, with the instance script fix that unlocks the fires |
 | 6 | Stormwind Stockade | 20–30 | 34 | 3 | none | A | **Route on live since Dec 14, minimum level 27 (no in-client run yet); three staging clears at 27**; can stall at the north cells (Dec 15) |
-| 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional; Thermaplugg buttons |
+| 7 | Gnomeregan | 24–34 | 90 | 5 | none | B | Grubbis escort is optional (not on the route); Thermaplugg buttons not needed. **Route 8 shipped switched off (Dec 17), minimum level 28; three staging clears in a row at 28** |
 | 8 | Scarlet Halls | 26–36 | 1001 | 3 | mop-sh | A | MoP revamp of Scarlet Monastery |
 | 9 | Scarlet Monastery | 28–38 | 1004 | 3 | mop-sm | A | MoP revamp |
 | 10 | Razorfen Kraul | 30–40 | 47 | 6 | none | A |  |
