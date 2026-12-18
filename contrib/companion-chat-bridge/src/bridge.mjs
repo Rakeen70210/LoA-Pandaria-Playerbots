@@ -105,9 +105,14 @@ export function createBridge({ store, model, config, web = null, log = () => {},
         if (request.name === "companion_action") {
             const action = String(args.action ?? "");
             const target = String(args.target ?? "").replace(/[\u0000-\u001f|]/g, " ").trim().slice(0, 100);
+            if (action === "cannot") {
+                looked.push("cannot");
+                log({ event: "declined", scene: String(row.scene), seq: row.seq, asked: target.slice(0, 60) });
+                return P.CANNOT;
+            }
             const kind = P.actionKind(action, args.confirm === true);
             if (!kind) return "Unknown action.";
-            if (action !== "bags" && !target) return "Say what: the specialization, item or slot.";
+            if (P.actionNeedsTarget(action) && !target) return "Say what: the specialization, item or slot.";
             const wait = Math.min(lookups.timeoutMs, deadline - clock() - 2000);
             const found = wait > 0 ? await store.lookup(row.id, kind, target, wait) : null;
             looked.push(kind);

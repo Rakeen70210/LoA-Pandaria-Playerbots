@@ -48,11 +48,15 @@ made in a call of its own). Model output is used as plain chat text only.
   rounds of tool calls per answer; after that it must answer.
 - **Acting on itself (owner only):** when the world also allows actions (`"actions": true`
   in the row's context, world switch `LegendsBots.CompanionChat.Actions`), the model gets
-  `companion_action`: `bags`, `respec`, `equip` or `unequip` with a target, and `confirm`
-  once the owner has said yes. It goes to the world as a `legends_companion_lookup` row
-  (`respec_ok` and `equip_ok` when confirmed); the world checks, acts and says what
-  happened or why not. `prompts/actions.md` keeps it from acting on musings and from
-  claiming anything the world did not report as done.
+  `companion_action`: `bags`, `respec`, `equip`, `unequip`, `sell` (junk, spare gear or an
+  item, at a merchant within 40 yards) or `repair` (at a smith within 40 yards) with a
+  target, and `confirm` once the owner has said yes. It goes to the world as a
+  `legends_companion_lookup` row (`respec_ok`, `equip_ok`, `sell_ok` when confirmed); the
+  world checks, acts and says what happened or why not. A walk to a vendor answers "Under
+  way"; the companion whispers the outcome itself a few seconds later. `cannot` (what the
+  owner asked, in a few words) never reaches the world: the bridge logs a `declined` event
+  and tells the model to say no. `prompts/actions.md` keeps it from acting on musings and
+  from claiming anything the world did not report as done.
 - **Web search:** `web_lookup` (`src/web.mjs`) makes one separate call to Anthropic's
   server-side web search with the same model, limited to `LOA_CHAT_WEB_DOMAINS`
   (wowhead.com, icy-veins.com, warcraft.wiki.gg, wowpedia.fandom.com) and

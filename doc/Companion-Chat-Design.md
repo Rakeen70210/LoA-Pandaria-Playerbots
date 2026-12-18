@@ -82,6 +82,48 @@ when it cannot. A new specialization asks the owner first.
   intended (bags, a wand it cannot use, a weaker cloak asked then worn, taken off, Protection asked
   then switched, Holy refused), about 2.5 s an answer. Not tried in a game client.
 
+## Selling, repairs and saying no (Dec 17, later)
+
+Decided Dec 17 (user, "yes do 1-3") after the live companion was told "go to a vendor and sell stuff to
+clean up bag space" and playerbots took it as its `go` command.
+
+1. **Sentences reach the companion.** An owner line of four or more words that only starts with an
+   open one-word playerbots command (`go`, `help`, `talk`, `who`, `repair`) and has an everyday small
+   word after it ("to", "the", "my", "please"...) is chat (`Talk::Sentence`). Orders such as "follow me
+   to the inn" or "stay here until I come back", and commands taking a name ("cast mark of the wild"),
+   stay commands.
+2. **Saying no.** `companion_action` `cannot` (target: what was asked) is answered by the bridge with an
+   instruction to say no in character and offer what it can do; logged as a `declined` event (the
+   target, at most 60 characters) so the most wanted requests show up. `system.md`: never pretend or
+   promise what it cannot do.
+3. **Sell and repair.** Kinds `sell`, `sell_ok`, `repair`; target `junk` (default), `spare`, or an item.
+   - Junk (grey, sellable) goes without asking. Spare gear (carried weapons and armour that no
+     specialization's best set from worn and carried gear uses, or that it cannot use; higher-level gear
+     it could use later stays) and named items need the owner's yes. Never quest items, heirlooms,
+     refundable, broken or unsellable items, or anything worn.
+   - Only at a friendly vendor (repair: a repairer) within 40 yards (`Act::VendorReach`). Otherwise it
+     says so and names the nearest one on the map from spawn data, with direction and map coordinates;
+     it never wanders off alone.
+   - At arm's length it deals at once ("Done: ..."). Otherwise follow is paused, it walks there
+     (`MovePoint`, re-issued if stopped), deals on arrival, follows again, and the answer is "Under way".
+     It whispers the outcome itself (world text, plain) no sooner than 7 s after setting out, so after its
+     chat answer. It gives up after 20 s, in combat, on death, or if the vendor is gone. Other actions
+     wait while it walks.
+   - Sales go through the buyback slots (the core's sell path: quest item check, buyback, money); repairs
+     use the core's `DurabilityRepairAll` with reputation discount and the companion's own money. Gold is
+     never moved to the owner.
+   - Bows, guns and crossbows are hunters' only (`Act::UselessWeapon`): "cannot use" in bags, refused for
+     equip, ignored by `specs`, sold as spare. The core still allows them from old weapon skills.
+- **Staging (Dec 17, `worldserver-vend2`):** fake model `vendors_inn` 34 PASS (sell junk at once at
+  Toddrick, named gear asks, no smith near names Andrew Krighton, `cannot` logged, a "go ..." sentence
+  answered by chat), `vendors_walk` 27 PASS (walks 12 and 25 yards, sells junk, repairs, asks before spare
+  gear and keeps the axes Fury wields, follows again); actions 69, lookups 82, specs 16 PASS. Real
+  Sonnet: "go to a vendor and sell stuff..." sold the junk, "sell any gear you do not need" asked then
+  sold after "yes", repair walked to the smith, "run to Stormwind and buy me a sword" declined. Not tried
+  in a game client.
+- **Not yet:** walking to vendors farther away, buying, trading, mail, and the errand result in the chat
+  history (the whisper is not stored, so the model does not know later how an errand ended).
+
 ## Which specialization suits it (Dec 17)
 
 Decided Dec 17 (user): a companion asked "would Arms or Fury suit you better?" checks its own gear first.

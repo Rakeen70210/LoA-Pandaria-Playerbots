@@ -475,7 +475,12 @@ test("actions are offered only when the world allows them, and map to the world'
     assert.equal(P.actionKind("equip", true), "equip_ok");
     assert.equal(P.actionKind("unequip", true), "unequip");
     assert.equal(P.actionKind("bags", false), "bags");
-    assert.equal(P.actionKind("sell", false), null);
+    assert.equal(P.actionKind("sell", false), "sell");
+    assert.equal(P.actionKind("sell", true), "sell_ok");
+    assert.equal(P.actionKind("repair", true), "repair");
+    assert.equal(P.actionKind("cannot", false), null);
+    assert.equal(P.actionKind("trade", false), null);
+    assert.ok(!P.actionNeedsTarget("sell") && P.actionNeedsTarget("equip"));
     for (const [ctx, tools] of [[{ lookups: true }, ["realm_lookup", "web_lookup"]],
         [{ lookups: true, actions: true }, ["realm_lookup", "companion_action", "web_lookup"]]]) {
         const store = fakeStore({ rows: [row({ context: context(ctx) })], personas: persona });
@@ -517,4 +522,21 @@ test("an action without a target is refused in the bridge; bags need none", asyn
     assert.deepEqual(store.lookups.map((l) => l.kind), ["bags"]);
     const results = model.calls[1].user.filter((m) => m.role === "toolResult").map((m) => m.content[0].text);
     assert.deepEqual(results, ["Say what: the specialization, item or slot.", "Your bags: 3 of 16 slots used."]);
+});
+
+test("cannot is answered in the bridge and logged; selling junk needs no target", async () => {
+    const rows = [row({ id: 1, text: "go buy me some bread", context: context({ lookups: true, actions: true }) }),
+        row({ id: 2, scene: "101", text: "sell your junk", context: context({ lookups: true, actions: true }) })];
+    const store = fakeStore({ rows, personas: persona });
+    store.facts = "Under way: you are walking to Joshua Maclure (12 yards) to sell \"Torn Bear Pelt\".";
+    const logs = [];
+    const model = fakeModel([{ tools: [act("cannot", "buy bread")] }, "I can't shop for you.", { tools: [act("sell", "")] }, "Off I go."]);
+    const bridge = createBridge({ store, model, config: lookupConfig, log: (e) => logs.push(e) });
+    await bridge.poll();
+    await bridge.idle();
+    await bridge.poll();
+    await bridge.idle();
+    assert.deepEqual(store.lookups.map((l) => [l.chatId, l.kind, l.query]), [[2, "sell", ""]]);
+    assert.equal(model.calls[1].user.at(-1).content[0].text, P.CANNOT);
+    assert.deepEqual(logs.filter((e) => e.event === "declined").map((e) => e.asked), ["buy bread"]);
 });

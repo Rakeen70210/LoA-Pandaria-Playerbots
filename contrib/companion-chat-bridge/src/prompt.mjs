@@ -141,20 +141,26 @@ export function realmTool(owner) {
 }
 
 // Actions on the companion itself (doc: "Actions"). The world checks each one and says why not.
-export const ACTIONS = ["bags", "respec", "equip", "unequip"];
+export const ACTIONS = ["bags", "respec", "equip", "unequip", "sell", "repair", "cannot"];
+
+// Things a companion cannot do yet, said back to the model by the bridge (no world call; logged).
+export const CANNOT = "Say no, briefly and in your own words, and why if you know; do not pretend or promise it. Say what you can " +
+    "do instead if it helps: show your bags, change specialization, put on or take off gear, sell or repair at a merchant close by.";
 
 export function actionTool(owner) {
     return {
         name: "companion_action",
         description: `Act on yourself when ${owner} clearly asks you to: bags (see what you carry and could wear), respec (take another ` +
-            `specialization; target is its name or a role), equip (put on an item from your bags; target is its name) or unequip (take ` +
-            `off an item; target is its name or the slot). The result says what happened or why not. Set confirm only when ${owner} has ` +
-            `said yes, in a later message, to a change you asked them about.`,
+            `specialization; target is its name or a role), equip (put on an item from your bags; target is its name), unequip (take ` +
+            `off an item; target is its name or the slot), sell (at a merchant close by; target: junk, spare for gear you do not need, ` +
+            `or an item's name), repair (your gear, at a smith close by, with your own money), or cannot (${owner} asks for something ` +
+            `none of these does; target: what they asked, in a few words). The result says what happened or why not. Set confirm ` +
+            `only when ${owner} has said yes, in a later message, to a change you asked them about.`,
         parameters: {
             type: "object",
             properties: {
                 action: { type: "string", enum: ACTIONS },
-                target: { type: "string", description: "The specialization, role, item or slot, as said" },
+                target: { type: "string", description: "The specialization, role, item, slot, what to sell, or what was asked" },
                 confirm: { type: "boolean", description: `true only when ${owner} has just agreed to a change you asked about` },
             },
             required: ["action"],
@@ -162,10 +168,15 @@ export function actionTool(owner) {
     };
 }
 
-// The world's kind for an action request.
+// The world's lookup kind for an action; null for unknown ones and for "cannot" (answered by the bridge).
 export function actionKind(action, confirm) {
-    if (!ACTIONS.includes(action)) return null;
-    return confirm && (action === "respec" || action === "equip") ? `${action}_ok` : action;
+    if (!ACTIONS.includes(action) || action === "cannot") return null;
+    return confirm && (action === "respec" || action === "equip" || action === "sell") ? `${action}_ok` : action;
+}
+
+// Actions that need a target; sell without one means junk.
+export function actionNeedsTarget(action) {
+    return action === "respec" || action === "equip" || action === "unequip";
 }
 
 export function actionRules({ owner }) {
