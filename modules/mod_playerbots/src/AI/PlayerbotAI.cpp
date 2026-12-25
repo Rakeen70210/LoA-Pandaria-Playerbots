@@ -1548,9 +1548,14 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 // Defined in strategy/actions/MovementActions.cpp (#590).
 void RefreshBotLiquidMovementFlags(Player* bot);
 
+bool (*PlayerbotAI::PreUpdateHook)(PlayerbotAI* botAI, uint32 elapsed, bool minimal) = nullptr;
+
 void PlayerbotAI::UpdateAIInternal([[maybe_unused]] uint32 elapsed, bool minimal)
 {
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
+        return;
+
+    if (PreUpdateHook && PreUpdateHook(this, elapsed, minimal))
         return;
 
     // Diagnostic (issue #61): dump the roaming/AI state of AiPlayerbot.DebugBotNames every 10 s.
@@ -2293,8 +2298,7 @@ void PlayerbotAI::UpdateAIGroupMaster()
 
         if (newMaster && (!master || master != newMaster) && bot != newMaster)
         {
-            master = newMaster;
-            botAI->SetMaster(newMaster);
+            SetMaster(newMaster);
             botAI->ResetStrategies();
 
             // ResetStrategies() rebuilds from AiFactory, which deliberately omits "follow" while the
@@ -3053,6 +3057,20 @@ bool PlayerbotAI::IsInRealGuild()
         return false;
 
     return PlayerbotGuildMgr::instance().IsRealGuild(bot->GetGuildId());
+}
+
+void PlayerbotAI::SetMaster(Player* newMaster)
+{
+    masterGuid = newMaster ? newMaster->GetGUID() : ObjectGuid::Empty;
+    master = newMaster;
+}
+
+void PlayerbotAI::DetachDisconnectedMaster()
+{
+    // The group leader can log out before the bot's owner dismisses it.
+    // Never read the cached pointer to recover its GUID, even on a relog.
+    if (master && ObjectAccessor::FindConnectedPlayer(masterGuid) != master)
+        SetMaster(nullptr);
 }
 
 bool PlayerbotAI::HasActivePlayerMaster()

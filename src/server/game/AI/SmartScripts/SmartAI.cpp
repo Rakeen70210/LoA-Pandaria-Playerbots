@@ -127,7 +127,12 @@ void SmartAI::StartPath(bool run/* = false*/, uint32 pathId/* = 0*/, bool repeat
     // guard dropped every "On Just Summoned - Start WP" of summons that aggro on spawn (Angershade/Gharsul 8488, Kalecgos
     // 36689, Civilian Recruit 25220): they never walked their scripted path.
     if (HasEscortState(SMART_ESCORT_ESCORTING))
+    {
+        // the new path replaces the running one: without this EndPath() starts a repeating path again right away, the
+        // LoadPath() below refuses the new path while escorting and the creature keeps looping the old one
+        mCanRepeatPath = false;
         StopPath();
+    }
  
     if (pathId){
         if (!LoadPath(pathId))
@@ -530,14 +535,8 @@ void SmartAI::MoveInLineOfSight(Unit* who)
     if (me->HasReactState(REACT_PASSIVE) || AssistPlayerInCombat(who))
         return;
 
-    // Only an AGGRESSIVE creature engages on sight, as CreatureAI::MoveInLineOfSight (#803) and upstream TrinityCore: a
-    // DEFENSIVE one (SMART_ACTION_SET_REACT_STATE 1) fights back when attacked but starts nothing. Without this the block
-    // below made every defensive SmartAI creature pull like an aggressive one.
     if (!me->HasReactState(REACT_AGGRESSIVE))
-    {
-        CreatureAI::MoveInLineOfSight(who);
         return;
-    }
 
     if (!CanAIAttack(who))
         return;
@@ -672,7 +671,7 @@ void SmartAI::JustReachedHome()
     GetScript()->ProcessEventsFor(SMART_EVENT_REACHED_HOME);
 
     CreatureGroup* formation = me->GetFormation();
-    if (!formation || formation->GetLeader() == me || !formation->IsFormed())
+    if (!formation || !formation->IsFormed() || !formation->FollowsLeader(me))
     {
         // if (me->GetMotionMaster()->GetCurrentMovementGeneratorType(MOTION_SLOT_IDLE) != WAYPOINT_MOTION_TYPE) // MOTION_SLOT_DEFAULT hack
         // {
@@ -682,7 +681,7 @@ void SmartAI::JustReachedHome()
 
         me->ResumeMovement();
     }
-    else if (formation->IsFormed())
+    else
         me->GetMotionMaster()->MoveIdle(); // wait the order of leader
 
 }
